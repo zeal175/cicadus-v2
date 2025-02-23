@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Inter } from "next/font/google"
+import { Sidebar } from "@/components/sidebar"
 
 const inter = Inter({ subsets: ["latin"] })
 
@@ -13,8 +14,11 @@ export const metadata = {
 export default function Layout({ children }) {
   return (
     <html lang="en">
-      <body className={cn("flex min-h-svh flex-col antialiased bg-[#1E1E1E]", inter.className)}>
-        <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+      <body className={cn("flex min-h-svh antialiased bg-[#1E1E1E]", inter.className)}>
+        <Sidebar className="hidden md:flex" />
+        <main className="flex-1">
+          <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+        </main>
       </body>
     </html>
   )

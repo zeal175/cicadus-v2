@@ -8,15 +8,19 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/comp
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
 import { HackathonInfo } from "@/components/HackathonInfo";
+import { TypingAnimation } from "@/components/typing-animation"
+import { StopIcon } from "@radix-ui/react-icons"
 
 export function ChatForm({ className, ...props }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
   
   // Add ref for the messages container
   const messagesEndRef = useRef(null);
   const scrollContainerRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   // Scroll to bottom function
   const scrollToBottom = () => {
@@ -28,16 +32,29 @@ export function ChatForm({ className, ...props }) {
     scrollToBottom();
   }, [messages]);
 
+  const handleStopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setIsGenerating(false);
+      setIsLoading(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
 
+    setInput("");
+    setIsLoading(true);
+    setIsGenerating(true);
+
+    // Create new AbortController for this request
+    abortControllerRef.current = new AbortController();
+
     try {
-      setIsLoading(true);
       // Add user message
       const userMessage = { role: "user", content: input, id: crypto.randomUUID() };
       setMessages(prev => [...prev, userMessage]);
-      setInput("");
 
       // Send to API
       const response = await fetch("/api/chat", {
@@ -45,7 +62,8 @@ export function ChatForm({ className, ...props }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
           messages: [...messages, userMessage]
-        })
+        }),
+        signal: abortControllerRef.current.signal
       });
 
       if (!response.ok) throw new Error('Failed to get response');
@@ -56,9 +74,15 @@ export function ChatForm({ className, ...props }) {
       setMessages(prev => [...prev, data]);
 
     } catch (error) {
-      console.error("Error:", error);
+      if (error.name === 'AbortError') {
+        console.log('Generation stopped by user');
+      } else {
+        console.error('Error:', error);
+      }
     } finally {
       setIsLoading(false);
+      setIsGenerating(false);
+      abortControllerRef.current = null;
     }
   };
 
@@ -135,19 +159,16 @@ export function ChatForm({ className, ...props }) {
 
   return (
     <TooltipProvider>
-      <main className={cn(
+      <div className={cn(
         "relative flex h-svh flex-col w-full max-w-4xl mx-auto",
         className
       )} {...props}>
         <div 
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden pb-20 scroll-smooth"
+          className="flex-1 overflow-y-auto overflow-x-hidden pb-20 scroll-smooth scrollbar-none"
           style={{ 
             msOverflowStyle: 'none',
             scrollbarWidth: 'none',
-            '::-webkit-scrollbar': {
-              display: 'none'
-            }
           }}
         >
           <div className="flex flex-col space-y-6 w-full pt-4">
@@ -167,25 +188,30 @@ export function ChatForm({ className, ...props }) {
                       : "bg-transparent text-gray-100"
                   )}
                 >
-                  <ReactMarkdown
-                    components={{
-                      p: ({ node, ...props }) => <p className="mb-4 last:mb-0" {...props} />,
-                      ul: ({ node, ...props }) => <ul className="mb-4 list-disc list-inside" {...props} />,
-                      ol: ({ node, ...props }) => <ol className="mb-4 list-decimal list-inside" {...props} />,
-                      li: ({ node, ...props }) => <li className="mb-2" {...props} />,
-                      h1: ({ node, ...props }) => <h1 className="text-xl font-bold mb-4" {...props} />,
-                      h2: ({ node, ...props }) => <h2 className="text-lg font-bold mb-3" {...props} />,
-                      h3: ({ node, ...props }) => <h3 className="text-base font-bold mb-2" {...props} />,
-                      code: ({ node, inline, ...props }) => (
-                        <code className="bg-black/20 rounded px-1 py-0.5" {...props} />
-                      ),
-                      pre: ({ node, ...props }) => (
-                        <pre className="bg-black/20 rounded p-3 overflow-x-auto my-4" {...props} />
-                      ),
-                    }}
-                  >
-                    {message.content}
-                  </ReactMarkdown>
+                  {message.role === "assistant" ? (
+                    <TypingAnimation 
+                      text={message.content}
+                      className="prose prose-invert max-w-none"
+                    />
+                  ) : (
+                    <ReactMarkdown
+                      components={{
+                        p: ({ children }) => <p className="mb-4 last:mb-0">{children}</p>,
+                        ul: ({ children }) => <ul className="list-disc list-inside mb-4">{children}</ul>,
+                        ol: ({ children }) => <ol className="list-decimal list-inside mb-4">{children}</ol>,
+                        li: ({ children }) => <li className="mb-2">{children}</li>,
+                        h1: ({ children }) => <h1 className="text-2xl font-bold mb-4">{children}</h1>,
+                        h2: ({ children }) => <h2 className="text-xl font-bold mb-3">{children}</h2>,
+                        h3: ({ children }) => <h3 className="text-lg font-bold mb-2">{children}</h3>,
+                        strong: ({ children }) => <strong className="font-bold">{children}</strong>,
+                        em: ({ children }) => <em className="italic">{children}</em>,
+                        code: ({ children }) => <code className="bg-gray-800 rounded px-1">{children}</code>,
+                        pre: ({ children }) => <pre className="bg-gray-800 rounded p-4 mb-4 overflow-x-auto">{children}</pre>,
+                      }}
+                    >
+                      {message.content}
+                    </ReactMarkdown>
+                  )}
                 </div>
               </div>
             ))}
@@ -203,7 +229,7 @@ export function ChatForm({ className, ...props }) {
           </div>
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 bg-[#1E1E1E] py-4">
+        <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-4 md:left-64">
           <div className="mx-auto max-w-3xl px-4">
             <form
               onSubmit={handleSubmit}
@@ -216,23 +242,40 @@ export function ChatForm({ className, ...props }) {
                 className="min-h-[44px] w-full resize-none bg-transparent px-4 py-[10px] focus:outline-none text-white"
                 rows={1}
               />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button 
-                    type="submit" 
-                    size="icon"
-                    className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
-                    disabled={isLoading}
-                  >
-                    <ArrowUpIcon className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Send message</TooltipContent>
-              </Tooltip>
+              
+              {isGenerating ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button 
+                      type="button"
+                      size="icon"
+                      onClick={handleStopGeneration}
+                      className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
+                    >
+                      <StopIcon className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Stop generating</TooltipContent>
+                </Tooltip>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button 
+                      type="submit" 
+                      size="icon"
+                      className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
+                      disabled={isLoading}
+                    >
+                      <ArrowUpIcon className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Send message</TooltipContent>
+                </Tooltip>
+              )}
             </form>
           </div>
         </div>
-      </main>
+      </div>
     </TooltipProvider>
   );
 }
