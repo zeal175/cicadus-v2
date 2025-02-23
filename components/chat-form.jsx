@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect } from "react";
-import { ArrowUpIcon } from "lucide-react";
+import { ArrowUpIcon, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
@@ -16,6 +16,7 @@ export function ChatForm({ className, ...props }) {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [currentMessageId, setCurrentMessageId] = useState(null);
   
   // Add ref for the messages container
   const messagesEndRef = useRef(null);
@@ -24,7 +25,18 @@ export function ChatForm({ className, ...props }) {
 
   // Scroll to bottom function
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (scrollContainerRef.current) {
+      const { scrollHeight, clientHeight, scrollTop } = scrollContainerRef.current;
+      const maxScrollTop = scrollHeight - clientHeight;
+      
+      // Only auto-scroll if user is near bottom (within 100px)
+      if (maxScrollTop - scrollTop < 100) {
+        scrollContainerRef.current.scrollTo({
+          top: scrollHeight,
+          behavior: 'smooth'
+        });
+      }
+    }
   };
 
   // Scroll to bottom when messages change
@@ -33,17 +45,17 @@ export function ChatForm({ className, ...props }) {
   }, [messages]);
 
   const handleStopGeneration = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      setIsGenerating(false);
-      setIsLoading(false);
-    }
+    setIsGenerating(false);
+    setIsLoading(false);
+    // Add your API call cancellation logic here
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
 
+    const newMessageId = Date.now().toString();
+    setCurrentMessageId(newMessageId);
     setInput("");
     setIsLoading(true);
     setIsGenerating(true);
@@ -53,7 +65,7 @@ export function ChatForm({ className, ...props }) {
 
     try {
       // Add user message
-      const userMessage = { role: "user", content: input, id: crypto.randomUUID() };
+      const userMessage = { role: "user", content: input, id: newMessageId };
       setMessages(prev => [...prev, userMessage]);
 
       // Send to API
@@ -167,8 +179,9 @@ export function ChatForm({ className, ...props }) {
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto overflow-x-hidden pb-20 scroll-smooth scrollbar-none"
           style={{ 
-            msOverflowStyle: 'none',
-            scrollbarWidth: 'none',
+            msOverflowStyle: 'none',  // IE and Edge
+            scrollbarWidth: 'none',   // Firefox
+            '&::-webkit-scrollbar': { display: 'none' }  // Chrome, Safari and Opera
           }}
         >
           <div className="flex flex-col space-y-6 w-full pt-4">
@@ -191,26 +204,18 @@ export function ChatForm({ className, ...props }) {
                   {message.role === "assistant" ? (
                     <TypingAnimation 
                       text={message.content}
-                      className="prose prose-invert max-w-none"
+                      speed={50}
+                      scrollRef={scrollContainerRef}
+                      isGenerating={isGenerating && message.id === currentMessageId}
+                      onComplete={() => {
+                        if (message.id === currentMessageId) {
+                          setIsGenerating(false);
+                          setIsLoading(false);
+                        }
+                      }}
                     />
                   ) : (
-                    <ReactMarkdown
-                      components={{
-                        p: ({ children }) => <p className="mb-4 last:mb-0">{children}</p>,
-                        ul: ({ children }) => <ul className="list-disc list-inside mb-4">{children}</ul>,
-                        ol: ({ children }) => <ol className="list-decimal list-inside mb-4">{children}</ol>,
-                        li: ({ children }) => <li className="mb-2">{children}</li>,
-                        h1: ({ children }) => <h1 className="text-2xl font-bold mb-4">{children}</h1>,
-                        h2: ({ children }) => <h2 className="text-xl font-bold mb-3">{children}</h2>,
-                        h3: ({ children }) => <h3 className="text-lg font-bold mb-2">{children}</h3>,
-                        strong: ({ children }) => <strong className="font-bold">{children}</strong>,
-                        em: ({ children }) => <em className="italic">{children}</em>,
-                        code: ({ children }) => <code className="bg-gray-800 rounded px-1">{children}</code>,
-                        pre: ({ children }) => <pre className="bg-gray-800 rounded p-4 mb-4 overflow-x-auto">{children}</pre>,
-                      }}
-                    >
-                      {message.content}
-                    </ReactMarkdown>
+                    <div>{message.content}</div>
                   )}
                 </div>
               </div>
@@ -231,6 +236,18 @@ export function ChatForm({ className, ...props }) {
 
         <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-4 md:left-64">
           <div className="mx-auto max-w-3xl px-4">
+            {isGenerating ? (
+              <div className="flex justify-center mb-4">
+                <Button
+                  onClick={handleStopGeneration}
+                  variant="outline"
+                  className="bg-transparent border-gray-700 text-gray-300 hover:bg-gray-700"
+                >
+                  <Square className="h-4 w-4 mr-2" />
+                  Stop generating
+                </Button>
+              </div>
+            ) : null}
             <form
               onSubmit={handleSubmit}
               className="relative flex items-center rounded-xl border border-gray-700 bg-[#2d2d2d] shadow-lg"
@@ -242,36 +259,19 @@ export function ChatForm({ className, ...props }) {
                 className="min-h-[44px] w-full resize-none bg-transparent px-4 py-[10px] focus:outline-none text-white"
                 rows={1}
               />
-              
-              {isGenerating ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button 
-                      type="button"
-                      size="icon"
-                      onClick={handleStopGeneration}
-                      className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
-                    >
-                      <StopIcon className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Stop generating</TooltipContent>
-                </Tooltip>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button 
-                      type="submit" 
-                      size="icon"
-                      className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
-                      disabled={isLoading}
-                    >
-                      <ArrowUpIcon className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Send message</TooltipContent>
-                </Tooltip>
-              )}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button 
+                    type="submit" 
+                    size="icon"
+                    className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
+                    disabled={isLoading}
+                  >
+                    <ArrowUpIcon className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Send message</TooltipContent>
+              </Tooltip>
             </form>
           </div>
         </div>
