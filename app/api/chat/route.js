@@ -1,46 +1,26 @@
-import { NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-// Move API key check outside of the route handler
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) {
-  throw new Error("GEMINI_API_KEY is not configured in environment variables");
-}
-
-const genAI = new GoogleGenerativeAI(apiKey);
-const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" }); // Note: changed to gemini-pro as gemini-2.0-flash might not be correct
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
 export async function POST(req) {
   try {
-    // Extract messages from request body
     const { messages } = await req.json();
-    
-    // Get the last user message
-    const lastUserMessage = messages
-      ?.filter((msg) => msg.role === "user")
-      .pop()?.content;
+    const lastMessage = messages[messages.length - 1];
 
-    if (!lastUserMessage) {
-      return NextResponse.json(
-        { error: "No user message found" },
-        { status: 400 }
-      );
-    }
+    const result = await model.generateContent(lastMessage.content);
+    const response = await result.response.text();
 
-    // Generate response
-    const result = await model.generateContent(lastUserMessage);
-    const geminiReply = await result.response.text();
-
-    // Return in the format expected by useChat
-    return NextResponse.json({
+    // Return a properly formatted chat message
+    return Response.json({
       role: "assistant",
-      content: geminiReply.trim(),
-      id: Date.now().toString(),
+      content: response,
+      id: crypto.randomUUID(),
     });
 
   } catch (error) {
-    console.error("Error generating content:", error);
-    return NextResponse.json(
+    console.error('Error:', error);
+    return Response.json(
       { error: error.message },
       { status: 500 }
     );
