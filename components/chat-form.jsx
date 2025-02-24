@@ -130,7 +130,7 @@ export function ChatForm({ className, ...props }) {
     <TooltipProvider>
       <div className="flex h-screen">
         {/* Fixed Sidebar */}
-        <div className="w-64 fixed left-0 top-0 h-full bg-[#1E1E1E] border-r border-gray-800">
+        <div className="w-64 fixed left-0 top-0 h-full bg-[#191919]">
           <div className="p-4">
             <h2 className="text-white mb-4">Recent</h2>
             <p className="text-gray-400">Previous Chat 1</p>
@@ -193,7 +193,7 @@ export function ChatForm({ className, ...props }) {
               </div>
 
               {/* Fixed Input Container */}
-              <div className="fixed bottom-0 left-64 right-0 bg-[#1E1E1E] py-8">
+              <div className="fixed bottom-0 left-64 right-0 bg-[#1E1E1E] py-6">
                 <div className="max-w-[800px] mx-auto px-8">
                   <form
                     onSubmit={handleSubmit}
@@ -215,7 +215,7 @@ export function ChatForm({ className, ...props }) {
                     />
                     
                     {/* Bottom Bar */}
-                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-4 py-3 bg-transparent">
+                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
                       {/* Left Actions */}
                       <div className="flex items-center gap-1">
                         <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
