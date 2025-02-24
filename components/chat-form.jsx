@@ -2,277 +2,254 @@
 
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect } from "react";
-import { ArrowUpIcon, Square } from "lucide-react";
+import { ArrowUpIcon, Square, PlusIcon, SearchIcon, MoreHorizontalIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
 import { HackathonInfo } from "@/components/HackathonInfo";
-import { TypingAnimation } from "@/components/typing-animation"
-import { StopIcon } from "@radix-ui/react-icons"
+import { TypingAnimation } from "./typing-animation";
 
 export function ChatForm({ className, ...props }) {
   const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentMessageId, setCurrentMessageId] = useState(null);
-  
-  // Add ref for the messages container
-  const messagesEndRef = useRef(null);
   const scrollContainerRef = useRef(null);
-  const abortControllerRef = useRef(null);
+  const messagesEndRef = useRef(null);
+  const SCROLL_OFFSET = "80vh"; // This controls the empty space when starting new message
 
-  // Scroll to bottom function
-  const scrollToBottom = () => {
+  const scrollToBottom = (smooth = false) => {
     if (scrollContainerRef.current) {
-      const { scrollHeight, clientHeight, scrollTop } = scrollContainerRef.current;
-      const maxScrollTop = scrollHeight - clientHeight;
-      
-      // Only auto-scroll if user is near bottom (within 100px)
-      if (maxScrollTop - scrollTop < 100) {
-        scrollContainerRef.current.scrollTo({
-          top: scrollHeight,
-          behavior: 'smooth'
-        });
-      }
+      scrollContainerRef.current.scrollTo({
+        top: scrollContainerRef.current.scrollHeight,
+        behavior: smooth ? 'smooth' : 'auto'
+      });
     }
-  };
-
-  // Scroll to bottom when messages change
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
-
-  const handleStopGeneration = () => {
-    setIsGenerating(false);
-    setIsLoading(false);
-    // Add your API call cancellation logic here
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
 
-    const newMessageId = Date.now().toString();
+    const userMessage = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: input.trim()
+    };
+
+    const newMessageId = (Date.now() + 1).toString();
     setCurrentMessageId(newMessageId);
-    setInput("");
+    
+    setMessages(prev => [...prev, userMessage]);
+    setInput('');
     setIsLoading(true);
     setIsGenerating(true);
-
-    // Create new AbortController for this request
-    abortControllerRef.current = new AbortController();
+    
+    setTimeout(() => scrollToBottom(true), 100);
 
     try {
-      // Add user message
-      const userMessage = { role: "user", content: input, id: newMessageId };
-      setMessages(prev => [...prev, userMessage]);
-
-      // Send to API
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          messages: [...messages, userMessage]
-        }),
-        signal: abortControllerRef.current.signal
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ messages: [...messages, userMessage] }),
       });
 
-      if (!response.ok) throw new Error('Failed to get response');
+      if (!response.ok) throw new Error('API request failed');
 
       const data = await response.json();
       
-      // Add AI response
-      setMessages(prev => [...prev, data]);
+      setMessages(prev => [...prev, {
+        id: newMessageId,
+        role: 'assistant',
+        content: data.message || data.content
+      }]);
 
     } catch (error) {
-      if (error.name === 'AbortError') {
-        console.log('Generation stopped by user');
-      } else {
-        console.error('Error:', error);
-      }
+      console.error('Error:', error);
+      setMessages(prev => [...prev, {
+        id: newMessageId,
+        role: 'assistant',
+        content: 'Sorry, I encountered an error. Please try again.'
+      }]);
     } finally {
       setIsLoading(false);
-      setIsGenerating(false);
-      abortControllerRef.current = null;
     }
   };
 
-  const header = (
-    <header className="m-auto flex max-w-96 flex-col gap-5 text-center">
-      <h1 className="text-2xl font-semibold leading-none tracking-tight text-white">
-        AI Chatbot with Generative UI
-      </h1>
-      <p className="text-muted-foreground text-sm text-white">
-        This is an AI chatbot app template built with{" "}
-        <span className="text-foreground text-white">Next.js</span>, the{" "}
-        <span className="text-white">Vercel AI SDK</span>, and{" "}
-        <span className="text-white">Vercel KV</span>.
-      </p>
-      <p className="text-white text-sm">
-        Connect an API Key from your provider and send a message to get started. Ask how many people attended the world's shortest hackathon to test it out!
-      </p>
-    </header>
-  );
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
 
-  const messageList = (
-    <div className="flex h-fit min-h-full flex-col gap-4">
-      {messages.map((message) => (
-        <div
-          key={message.id}
-          className={cn(
-            "flex w-full",
-            message.role === "user" ? "justify-end" : "justify-start"
-          )}
-        >
-          <div
-            className={cn(
-              "rounded-lg px-4 py-2",
-              "prose prose-sm dark:prose-invert break-words whitespace-pre-wrap",
-              "inline-block",
-              message.role === "user"
-                ? "bg-[#7AB627] text-white prose-headings:text-white prose-strong:text-white prose-code:text-white"
-                : "bg-transparent text-white",
-              "max-w-[85%]"
-            )}
-          >
-            <ReactMarkdown
-              components={{
-                p: ({ node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
-                ul: ({ node, ...props }) => <ul className="mb-2 list-disc list-inside" {...props} />,
-                ol: ({ node, ...props }) => <ol className="mb-2 list-decimal list-inside" {...props} />,
-                li: ({ node, ...props }) => <li className="mb-1" {...props} />,
-                h1: ({ node, ...props }) => <h1 className="text-lg font-bold mb-2" {...props} />,
-                h2: ({ node, ...props }) => <h2 className="text-md font-bold mb-2" {...props} />,
-                h3: ({ node, ...props }) => <h3 className="text-sm font-bold mb-2" {...props} />,
-                code: ({ node, inline, ...props }) => (
-                  <code className="bg-black/10 dark:bg-white/10 rounded px-1 py-0.5" {...props} />
-                ),
-                pre: ({ node, ...props }) => (
-                  <pre className="bg-black/10 dark:bg-white/10 rounded p-2 overflow-x-auto" {...props} />
-                ),
-              }}
-            >
-              {message.content}
-            </ReactMarkdown>
-          </div>
-        </div>
-      ))}
-
-      {isLoading && (
-        <div className="flex justify-start w-full">
-          <div className="rounded-lg px-4 py-2 inline-block bg-gray-100">
-            Thinking...
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  const markdownComponents = {
+    p: ({ children }) => (
+      <p className="text-[#C5C5C5] mb-6 leading-relaxed text-base">{children}</p>
+    ),
+    ul: ({ children }) => (
+      <ul className="list-none space-y-4 mb-8">{children}</ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="list-none space-y-4 mb-8">{children}</ol>
+    ),
+    li: ({ children }) => (
+      <li className="flex gap-3 text-[#C5C5C5] mb-2">
+        <span className="text-[#7AB627] mt-[2px]">•</span>
+        <span className="text-base">{children}</span>
+      </li>
+    ),
+    h2: ({ children }) => (
+      <h2 className="text-[#7AB627] text-2xl font-semibold mt-8 mb-4">{children}</h2>
+    ),
+    strong: ({ children }) => (
+      <strong className="font-semibold text-[#FFF] text-base">{children}</strong>
+    ),
+    em: ({ children }) => (
+      <em className="text-[#7AB627] not-italic text-base">{children}</em>
+    ),
+    code: ({ children, className }) => {
+      const isInline = !className;
+      return isInline ? (
+        <code className="bg-gray-800 rounded px-1 py-0.5 text-[#C5C5C5]">{children}</code>
+      ) : (
+        <code className="block bg-gray-800 rounded p-3 mb-4 text-[#C5C5C5] overflow-x-auto">
+          {children}
+        </code>
+      );
+    },
+    a: ({ children, href }) => (
+      <a href={href} className="text-[#7AB627] hover:underline">
+        {children}
+      </a>
+    ),
+  };
 
   return (
     <TooltipProvider>
-      <div className={cn(
-        "relative flex h-svh flex-col w-full max-w-4xl mx-auto",
-        className
-      )} {...props}>
-        <div 
-          ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden pb-20 scroll-smooth scrollbar-none"
-          style={{ 
-            msOverflowStyle: 'none',  // IE and Edge
-            scrollbarWidth: 'none',   // Firefox
-            '&::-webkit-scrollbar': { display: 'none' }  // Chrome, Safari and Opera
-          }}
-        >
-          <div className="flex flex-col space-y-6 w-full pt-4">
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={cn(
-                  "w-full px-4 md:px-8 lg:px-12",
-                  message.role === "user" ? "flex justify-end" : ""
-                )}
-              >
-                <div
-                  className={cn(
-                    "relative max-w-2xl py-3 px-4 rounded-lg",
-                    message.role === "user" 
-                      ? "bg-[#7AB627] text-white ml-auto" 
-                      : "bg-transparent text-gray-100"
-                  )}
-                >
-                  {message.role === "assistant" ? (
-                    <TypingAnimation 
-                      text={message.content}
-                      speed={50}
-                      scrollRef={scrollContainerRef}
-                      isGenerating={isGenerating && message.id === currentMessageId}
-                      onComplete={() => {
-                        if (message.id === currentMessageId) {
-                          setIsGenerating(false);
-                          setIsLoading(false);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <div>{message.content}</div>
-                  )}
-                </div>
-              </div>
-            ))}
-            
-            {isLoading && (
-              <div className="w-full px-4 md:px-8 lg:px-12">
-                <div className="relative max-w-2xl py-3 px-4 rounded-lg bg-transparent">
-                  <div className="text-gray-100">
-                    Thinking...
-                  </div>
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
+      <div className="flex h-screen">
+        {/* Fixed Sidebar */}
+        <div className="w-64 fixed left-0 top-0 h-full bg-[#1E1E1E] border-r border-gray-800">
+          <div className="p-4">
+            <h2 className="text-white mb-4">Recent</h2>
+            <p className="text-gray-400">Previous Chat 1</p>
           </div>
         </div>
 
-        <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-4 md:left-64">
-          <div className="mx-auto max-w-3xl px-4">
-            {isGenerating ? (
-              <div className="flex justify-center mb-4">
-                <Button
-                  onClick={handleStopGeneration}
-                  variant="outline"
-                  className="bg-transparent border-gray-700 text-gray-300 hover:bg-gray-700"
-                >
-                  <Square className="h-4 w-4 mr-2" />
-                  Stop generating
-                </Button>
+        {/* Main Chat Container */}
+        <div className="flex-1 ml-[10vh]">
+          <div className="h-full flex flex-col">
+            <div className="container mx-auto max-w-4xl px-4 text-">
+              {/* Scrollable Messages Container */}
+              <div 
+                ref={scrollContainerRef}
+                className="flex-1 overflow-y-auto scrollbar-none"
+              >
+                <div className="min-h-full py-4">
+                  {messages.map((message) => (
+                    <div
+                      key={message.id}
+                      className={cn(
+                        "w-full py-6",
+                        message.role === "user" ? "flex justify-end pr-20" : ""
+                      )}
+                    >
+                      <div
+                        className={cn(
+                          "relative max-w-[85%]",
+                          message.role === "user" 
+                            ? "bg-[#393939] text-white ml-auto py-3 px-4 rounded-3xl  mr-8"
+                            : "bg-transparent text-[#C5C5C5] py-3 px-4"
+                        )}
+                      >
+                        {message.role === "assistant" ? (
+                          message.id === currentMessageId ? (
+                            <TypingAnimation 
+                              text={message.content}
+                              speed={30}
+                              scrollRef={scrollContainerRef}
+                              isGenerating={isGenerating}
+                              onComplete={() => {
+                                setIsGenerating(false);
+                                setCurrentMessageId(null);
+                              }}
+                            />
+                          ) : (
+                            <div className="prose prose-invert max-w-none">
+                              <ReactMarkdown components={markdownComponents}>
+                                {message.content}
+                              </ReactMarkdown>
+                            </div>
+                          )
+                        ) : (
+                          <div>{message.content}</div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <div ref={messagesEndRef} style={{ height: '0px' }} />
+                </div>
               </div>
-            ) : null}
-            <form
-              onSubmit={handleSubmit}
-              className="relative flex items-center rounded-xl border border-gray-700 bg-[#2d2d2d] shadow-lg"
-            >
-              <AutoResizeTextarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Type a message..."
-                className="min-h-[44px] w-full resize-none bg-transparent px-4 py-[10px] focus:outline-none text-white"
-                rows={1}
-              />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button 
-                    type="submit" 
-                    size="icon"
-                    className="absolute right-2 h-8 w-8 bg-transparent hover:bg-gray-700"
-                    disabled={isLoading}
+
+              {/* Fixed Input Container */}
+              <div className="fixed bottom-0 left-64 right-0 bg-[#1E1E1E] py-8">
+                <div className="max-w-[800px] mx-auto px-8">
+                  <form
+                    onSubmit={handleSubmit}
+                    className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg"
                   >
-                    <ArrowUpIcon className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Send message</TooltipContent>
-              </Tooltip>
-            </form>
+                    {/* Message Input */}
+                    <AutoResizeTextarea
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder="Ask anything"
+                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
+                      rows={1}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSubmit(e);
+                        }
+                      }}
+                    />
+                    
+                    {/* Bottom Bar */}
+                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-4 py-3 bg-transparent">
+                      {/* Left Actions */}
+                      <div className="flex items-center gap-1">
+                        <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
+                          <PlusIcon className="h-5 w-5 text-gray-400" />
+                        </button>
+                        <button type="button" className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md">
+                          <SearchIcon className="h-5 w-5 text-gray-400" />
+                          <span className="text-sm text-gray-400">Search</span>
+                        </button>
+                      </div>
+
+                      {/* Right Actions */}
+                      <div className="flex items-center gap-1">
+                        <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
+                          <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
+                        </button>
+                        <button 
+                          type="submit"
+                          disabled={!input.trim() || isLoading}
+                          className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <ArrowUpIcon className="h-5 w-5 text-gray-400" />
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+
+                  {/* Info Text */}
+                  <div className="text-center mt-2 text-xs text-gray-300">
+                    Cicadus can make mistakes. Check important info.
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>

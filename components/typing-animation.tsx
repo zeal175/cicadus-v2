@@ -1,8 +1,8 @@
 "use client"
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { cn } from "@/lib/utils";
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { Components } from 'react-markdown';
 
 interface TypingAnimationProps {
   text: string;
@@ -11,85 +11,130 @@ interface TypingAnimationProps {
   scrollRef?: React.RefObject<HTMLDivElement>;
   onComplete?: () => void;
   isGenerating?: boolean;
-  onStopGeneration?: () => void;
+  messageId: string;
 }
+
+// Move markdownComponents outside the component
+const markdownComponents: Partial<Components> = {
+  h1: ({ children }) => (
+    <h1 className="text-2xl font-semibold text-gray-100 mt-5 mb-3">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="text-xl font-semibold text-[#C5C5C5] mt-5 mb-2">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="text-lg font-semibold text-[#C5C5C5] mt-3 mb-2">{children}</h3>
+  ),
+  p: ({ children }) => (
+    <p className="text-base text-[#C5C5C5] mb-2 leading-relaxed">{children}</p>
+  ),
+  ul: ({ children }) => (
+    <ul className="list-none space-y-1.5 mb-3">{children}</ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="list-none space-y-1.5 mb-3">{children}</ol>
+  ),
+  li: ({ children }) => (
+    <li className="flex gap-3 text-[#C5C5C5]">
+      <span className="text-[#7AB627]">•</span>
+      <span>{children}</span>
+    </li>
+  ),
+  strong: ({ children }) => (
+    <strong className="font-semibold text-[#C5C5C5]">{children}</strong>
+  ),
+  em: ({ children }) => (
+    <em className="text-[#7AB627] not-italic">{children}</em>
+  ),
+  code: ({ children, className }) => {
+    const isInline = !className;
+    return isInline ? (
+      <code className="bg-gray-800/50 rounded-md px-1.5 py-0.5 text-[#C5C5C5] font-mono text-sm">
+        {children}
+      </code>
+    ) : (
+      <code className="block bg-gray-800/50 rounded-md p-3 mb-4 text-[#C5C5C5] font-mono text-sm overflow-x-auto">
+        {children}
+      </code>
+    );
+  },
+  a: ({ children, href }) => (
+    <a href={href} className="text-[#7AB627] hover:underline">
+      {children}
+    </a>
+  ),
+};
 
 export function TypingAnimation({ 
   text, 
   className, 
-  speed = 30,
+  speed = 1,
   scrollRef,
   onComplete,
   isGenerating,
-  onStopGeneration 
+  messageId
 }: TypingAnimationProps) {
   const [displayedText, setDisplayedText] = useState('');
+  const [hasAnimated, setHasAnimated] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   
   useEffect(() => {
-    if (isGenerating) {
+    if (messageId) {
+      setHasAnimated(false);
       setDisplayedText('');
     }
-  }, [text, isGenerating]);
+  }, [messageId]);
 
   useEffect(() => {
-    if (!isGenerating) {
-      setDisplayedText(text);
-      if (onComplete) onComplete();
+    if (hasAnimated || !text) {
       return;
     }
 
-    const words = text.split(/(\s+|\*\*|\*|`|#|\n)/g).filter(Boolean);
+    let timer: NodeJS.Timeout;
     let currentIndex = 0;
+    const chunkSize = 5;
 
-    const animateText = () => {
-      if (currentIndex < words.length) {
-        setDisplayedText(prev => prev + words[currentIndex]);
-        currentIndex++;
-
-        if (scrollRef?.current) {
-          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    const animate = () => {
+      if (currentIndex < text.length) {
+        const nextIndex = Math.min(currentIndex + chunkSize, text.length);
+        setDisplayedText(text.slice(0, nextIndex));
+        currentIndex = nextIndex;
+        
+        // Scroll to the bottom with extra padding
+        if (containerRef.current) {
+          const scrollHeight = containerRef.current.scrollHeight;
+          containerRef.current.scrollTop = scrollHeight + 100; // Add extra padding
         }
-
-        setTimeout(animateText, speed);
-      } else if (onComplete) {
-        onComplete();
+      } else {
+        clearInterval(timer);
+        setHasAnimated(true);
+        onComplete?.();
       }
     };
 
-    const timeoutId = setTimeout(animateText, speed);
-
-    return () => clearTimeout(timeoutId);
-  }, [text, speed, scrollRef, isGenerating, onComplete]);
+    timer = setInterval(animate, speed);
+    return () => clearInterval(timer);
+  }, [text, speed, isGenerating, onComplete, hasAnimated]);
 
   return (
-    <div className={cn("whitespace-pre-wrap", className)}>
-      <ReactMarkdown
-        components={{
-          p: ({ children }) => <p className="mb-4 last:mb-0">{children}</p>,
-          ul: ({ children }) => <ul className="list-disc ml-4 mb-4">{children}</ul>,
-          ol: ({ children }) => <ol className="list-decimal ml-4 mb-4">{children}</ol>,
-          li: ({ children }) => <li className="mb-2">{children}</li>,
-          h1: ({ children }) => <h1 className="text-2xl font-bold mb-4">{children}</h1>,
-          h2: ({ children }) => <h2 className="text-xl font-bold mb-3">{children}</h2>,
-          h3: ({ children }) => <h3 className="text-lg font-bold mb-2">{children}</h3>,
-          strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
-          em: ({ children }) => <em className="italic">{children}</em>,
-          code: ({ children, className }) => {
-            const isInline = !className;
-            return isInline ? (
-              <code className="bg-gray-800 rounded px-1">{children}</code>
-            ) : (
-              <code className="block bg-gray-800 rounded p-2 mb-4 overflow-x-auto">
-                {children}
-              </code>
-            );
-          },
-          sup: ({ children }) => <sup className="text-xs">{children}</sup>,
-          pre: ({ children }) => <pre className="bg-gray-800 rounded p-4 mb-4 overflow-x-auto">{children}</pre>,
-        }}
-      >
-        {displayedText}
-      </ReactMarkdown>
+    <div 
+      ref={containerRef}
+      className={cn(
+        "prose prose-invert max-w-none rounded-xl overflow-y-auto",
+        "prose-headings:text-[#C5C5C5]",
+        "prose-p:text-[#C5C5C5]",
+        "prose-li:text-[#C5C5C5]",
+        "scrollbar-none",
+        "max-h-[calc(100vh-200px)]",
+        "pb-20", // Add bottom padding for better scroll experience
+        className
+      )}
+    >
+      <div className="px-4 py-2">
+        <ReactMarkdown components={markdownComponents}>
+          {hasAnimated ? text : displayedText}
+        </ReactMarkdown>
+      </div>
     </div>
   );
-} 
+}
