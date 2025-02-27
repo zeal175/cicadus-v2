@@ -5,10 +5,16 @@ const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
 export async function POST(req) {
   try {
-    const { messages } = await req.json();
+    const { messages, fileContent, fileName } = await req.json();
     const lastMessage = messages[messages.length - 1];
 
-    const result = await model.generateContent(lastMessage.content);
+    // Prepare the prompt with file content if present
+    let prompt = lastMessage.content;
+    if (fileContent) {
+      prompt = `File content from "${fileName}":\n\n${fileContent}\n\n${prompt || 'Please analyze this file content and provide a comprehensive summary.'}`
+    }
+
+    const result = await model.generateContent(prompt);
     const response = await result.response.text();
 
     // Return a properly formatted chat message
