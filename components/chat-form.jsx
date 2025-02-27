@@ -2,23 +2,102 @@
 
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect } from "react";
-import { ArrowUpIcon, Square, PlusIcon, SearchIcon, MoreHorizontalIcon } from "lucide-react";
+import { ArrowUpIcon, Square, PlusIcon, SearchIcon, MoreHorizontalIcon, Trash2Icon, LogOutIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
-import { HackathonInfo } from "@/components/HackathonInfo";
 import { TypingAnimation } from "./typing-animation";
+import { chatService } from "@/lib/chatService";
+import { useAuth } from "@/contexts/AuthContext";
+import { useRouter } from "next/navigation";
 
-export function ChatForm({ className, ...props }) {
+export function ChatForm({ onSubmit = () => {} }) {
   const [messages, setMessages] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [currentConversationId, setCurrentConversationId] = useState(null);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentMessageId, setCurrentMessageId] = useState(null);
+  const [error, setError] = useState(null);
   const scrollContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const { user, loading: authLoading, signOut } = useAuth();
+  const router = useRouter();
   const SCROLL_OFFSET = "80vh"; // This controls the empty space when starting new message
+
+  useEffect(() => {
+    if (!user && !authLoading) {
+      router.push('/login');
+      return;
+    }
+
+    if (user && !authLoading) {
+      loadConversations();
+    }
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    if (currentConversationId && user) {
+      loadMessages(currentConversationId);
+    }
+  }, [currentConversationId, user]);
+
+  const loadConversations = async () => {
+    try {
+      setError(null);
+      const data = await chatService.getConversations();
+      setConversations(data);
+    } catch (error) {
+      console.error('Error loading conversations:', error);
+      setError('Failed to load conversations. Please try again.');
+    }
+  };
+
+  const loadMessages = async (conversationId) => {
+    try {
+      setError(null);
+      const data = await chatService.getConversation(conversationId);
+      setMessages(data);
+    } catch (error) {
+      console.error('Error loading messages:', error);
+      setError('Failed to load messages. Please try again.');
+    }
+  };
+
+  const createNewChat = async () => {
+    try {
+      const conversation = await chatService.createConversation();
+      setConversations(prev => [conversation, ...prev]);
+      setCurrentConversationId(conversation.id);
+      setMessages([]);
+    } catch (error) {
+      console.error('Error creating conversation:', error);
+    }
+  };
+
+  const deleteConversation = async (conversationId) => {
+    try {
+      await chatService.deleteConversation(conversationId);
+      setConversations(prev => prev.filter(conv => conv.id !== conversationId));
+      if (currentConversationId === conversationId) {
+        setCurrentConversationId(null);
+        setMessages([]);
+      }
+    } catch (error) {
+      console.error('Error deleting conversation:', error);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+      router.push('/login');
+    } catch (error) {
+      console.error('Error signing out:', error);
+    }
+  };
 
   const scrollToBottom = (smooth = false) => {
     if (scrollContainerRef.current) {
@@ -31,50 +110,71 @@ export function ChatForm({ className, ...props }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!input.trim() || isLoading) return;
-
-    const userMessage = {
-      id: Date.now().toString(),
-      role: 'user',
-      content: input.trim()
-    };
-
-    const newMessageId = (Date.now() + 1).toString();
-    setCurrentMessageId(newMessageId);
-    
-    setMessages(prev => [...prev, userMessage]);
-    setInput('');
-    setIsLoading(true);
-    setIsGenerating(true);
-    
-    setTimeout(() => scrollToBottom(true), 100);
+    if (!input.trim() || isLoading || !user) return;
 
     try {
+      // Create new conversation if none exists
+      if (!currentConversationId) {
+        const conversation = await chatService.createConversation();
+        setCurrentConversationId(conversation.id);
+        setConversations(prev => [conversation, ...prev]);
+      }
+
+      const userMessage = {
+        id: Date.now().toString(),
+        role: 'user',
+        content: input.trim(),
+        conversation_id: currentConversationId
+      };
+
+      // Add user message to UI immediately
+      setMessages(prev => [...prev, userMessage]);
+      setInput('');
+      setIsLoading(true);
+
+      // Save user message to Supabase
+      await chatService.saveMessage(
+        currentConversationId,
+        userMessage.content,
+        userMessage.role
+      );
+
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ messages: [...messages, userMessage] }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [...messages, userMessage]
+        })
       });
 
       if (!response.ok) throw new Error('API request failed');
 
       const data = await response.json();
       
-      setMessages(prev => [...prev, {
-        id: newMessageId,
+      const assistantMessage = {
+        id: data.id || Date.now().toString(),
         role: 'assistant',
-        content: data.message || data.content
-      }]);
+        content: data.content,
+        conversation_id: currentConversationId
+      };
 
+      setIsGenerating(true);
+      setCurrentMessageId(assistantMessage.id);
+      setMessages(prev => [...prev, assistantMessage]);
+
+      // Save assistant message to Supabase
+      await chatService.saveMessage(
+        currentConversationId,
+        assistantMessage.content,
+        assistantMessage.role
+      );
+
+      if (onSubmit) {
+        onSubmit(data);
+      }
     } catch (error) {
       console.error('Error:', error);
-      setMessages(prev => [...prev, {
-        id: newMessageId,
-        role: 'assistant',
-        content: 'Sorry, I encountered an error. Please try again.'
-      }]);
+      setError('Failed to send message. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -126,32 +226,94 @@ export function ChatForm({ className, ...props }) {
     ),
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#1E1E1E]">
+        <div className="text-white">Loading...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return null;
+  }
+
   return (
     <TooltipProvider>
       <div className="flex h-screen">
-        {/* Fixed Sidebar */}
-        <div className="w-64 fixed left-0 top-0 h-full bg-[#191919]">
+        {/* Sidebar */}
+        <div className="w-[256px] fixed left-0 top-0 h-full bg-[#191919] overflow-y-auto">
           <div className="p-4">
-            <h2 className="text-white mb-4">Recent</h2>
-            <p className="text-gray-400">Previous Chat 1</p>
+            <Button
+              onClick={createNewChat}
+              className="w-full mb-4 bg-[#404040] text-white hover:bg-[#505050]"
+            >
+              <PlusIcon className="mr-2 h-4 w-4" />
+              New Chat
+            </Button>
+            
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-white">Recent Chats</h2>
+              <Button
+                onClick={handleSignOut}
+                variant="ghost"
+                size="sm"
+                className="text-gray-400 hover:text-white"
+              >
+                <LogOutIcon className="h-4 w-4" />
+              </Button>
+            </div>
+
+            {error && (
+              <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4">
+                {error}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {conversations.map((conv) => (
+                <div
+                  key={conv.id}
+                  className={cn(
+                    "flex items-center justify-between p-2 rounded cursor-pointer",
+                    currentConversationId === conv.id
+                      ? "bg-[#404040]"
+                      : "hover:bg-[#303030]"
+                  )}
+                  onClick={() => setCurrentConversationId(conv.id)}
+                >
+                  <span className="text-gray-300 truncate">{conv.title}</span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteConversation(conv.id);
+                    }}
+                    className="p-1 hover:bg-[#505050] rounded"
+                  >
+                    <Trash2Icon className="h-4 w-4 text-gray-400" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
         {/* Main Chat Container */}
-        <div className="flex-1 ml-[10vh]">
+        <div className="flex-1 ml-[256px]">
           <div className="h-full flex flex-col">
-            <div className="container mx-auto max-w-4xl px-4 text-">
-              {/* Scrollable Messages Container */}
+            <div className="container mx-auto max-w-4xl px-4">
+              {/* Messages Container */}
               <div 
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto scrollbar-none"
+                className="flex-1 overflow-y-auto scrollbar-none pb-32"
               >
-                <div className="min-h-full py-4">
+                <div className="min-h-full py-4 space-y-6">
                   {messages.map((message) => (
                     <div
                       key={message.id}
+                      data-message
                       className={cn(
-                        "w-full py-6",
+                        "w-full",
                         message.role === "user" ? "flex justify-end pr-20" : ""
                       )}
                     >
@@ -159,47 +321,46 @@ export function ChatForm({ className, ...props }) {
                         className={cn(
                           "relative max-w-[85%]",
                           message.role === "user" 
-                            ? "bg-[#393939] text-white ml-auto py-3 px-4 rounded-3xl  mr-8"
+                            ? "bg-[#393939] text-white ml-auto py-3 px-4 rounded-3xl mr-8"
                             : "bg-transparent text-[#C5C5C5] py-3 px-4"
                         )}
                       >
-                        {message.role === "assistant" ? (
-                          message.id === currentMessageId ? (
-                            <TypingAnimation 
-                              text={message.content}
-                              speed={30}
-                              scrollRef={scrollContainerRef}
-                              isGenerating={isGenerating}
-                              onComplete={() => {
-                                setIsGenerating(false);
-                                setCurrentMessageId(null);
-                              }}
-                            />
-                          ) : (
-                            <div className="prose prose-invert max-w-none">
+                        {message.role === "assistant" && message.id === currentMessageId ? (
+                          <TypingAnimation 
+                            text={message.content}
+                            speed={30}
+                            scrollRef={scrollContainerRef}
+                            isGenerating={isGenerating}
+                            onComplete={() => {
+                              setIsGenerating(false);
+                              setCurrentMessageId(null);
+                            }}
+                          />
+                        ) : (
+                          <div className={message.role === "assistant" ? "prose prose-invert max-w-none" : ""}>
+                            {message.role === "assistant" ? (
                               <ReactMarkdown components={markdownComponents}>
                                 {message.content}
                               </ReactMarkdown>
-                            </div>
-                          )
-                        ) : (
-                          <div>{message.content}</div>
+                            ) : (
+                              message.content
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
                   ))}
-                  <div ref={messagesEndRef} style={{ height: '0px' }} />
+                  <div ref={messagesEndRef} style={{ height: '100px' }} />
                 </div>
               </div>
 
-              {/* Fixed Input Container */}
-              <div className="fixed bottom-0 left-64 right-0 bg-[#1E1E1E] py-6">
+              {/* Input Container */}
+              <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-6">
                 <div className="max-w-[800px] mx-auto px-8">
                   <form
                     onSubmit={handleSubmit}
                     className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg"
                   >
-                    {/* Message Input */}
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
@@ -216,7 +377,6 @@ export function ChatForm({ className, ...props }) {
                     
                     {/* Bottom Bar */}
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
-                      {/* Left Actions */}
                       <div className="flex items-center gap-1">
                         <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
                           <PlusIcon className="h-5 w-5 text-gray-400" />
@@ -227,7 +387,6 @@ export function ChatForm({ className, ...props }) {
                         </button>
                       </div>
 
-                      {/* Right Actions */}
                       <div className="flex items-center gap-1">
                         <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
                           <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
@@ -243,7 +402,6 @@ export function ChatForm({ className, ...props }) {
                     </div>
                   </form>
 
-                  {/* Info Text */}
                   <div className="text-center mt-2 text-xs text-gray-300">
                     Cicadus can make mistakes. Check important info.
                   </div>
