@@ -14,14 +14,15 @@ export async function middleware(req: NextRequest) {
   const publicRoutes = ['/login', '/signup']
   const isPublicRoute = publicRoutes.includes(req.nextUrl.pathname)
 
-  // If there's no session and trying to access a protected route
-  if (!session && !isPublicRoute) {
+  // 🔥 FIX: Allow API routes to bypass authentication
+  const isApiRoute = req.nextUrl.pathname.startsWith('/api/')
+
+  if (!session && !isPublicRoute && !isApiRoute) {
     const redirectUrl = req.nextUrl.clone()
     redirectUrl.pathname = '/login'
     return NextResponse.redirect(redirectUrl)
   }
 
-  // If there's a session and trying to access login/signup
   if (session && isPublicRoute) {
     const redirectUrl = req.nextUrl.clone()
     redirectUrl.pathname = '/'

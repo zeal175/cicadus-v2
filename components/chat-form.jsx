@@ -156,8 +156,8 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
         content: input.trim() || 'Please analyze the uploaded file.',
         conversation_id: conversationId
       };
-
-      // Add user message to UI immediately
+      
+      // Add user message to UI
       setMessages(prev => [...prev, userMessage]);
       setInput('');
       setIsLoading(true);
@@ -165,35 +165,50 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
       // Clear the file after sending
       setUploadedFile(null);
       setFileContent(null);
-
+      
       // Save user message to Supabase
       await chatService.saveMessage(
         conversationId,
         userMessage.content,
         userMessage.role
       );
-
+      
+      // Send the request to /api/chat
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [...messages, userMessage],
-          fileContent: fileContent, // Include file content in the API call
-          fileName: uploadedFile?.name // Include file name for context
+          fileContent: fileContent, 
+          fileName: uploadedFile?.name
         })
       });
-
-      if (!response.ok) throw new Error('API request failed');
-
+      
+      if (!response.ok) {
+        throw new Error('API request failed');
+      }
+      
       const data = await response.json();
       
+      // Construct the assistant message
       const assistantMessage = {
         id: data.id || Date.now().toString(),
         role: 'assistant',
-        content: data.content,
+        content: data.content,          // Ensure this is a valid string
         conversation_id: conversationId
       };
-
+      
+      // **Save the assistant message to Supabase**
+      await chatService.saveMessage(
+        conversationId,
+        assistantMessage.content,       // Must be non-null
+        assistantMessage.role
+      );
+      
+      // Add assistant message to UI
+      setMessages(prev => [...prev, assistantMessage]);
+      setIsLoading(false);
+      
       setIsGenerating(true);
       setCurrentMessageId(assistantMessage.id);
       setMessages(prev => [...prev, assistantMessage]);
