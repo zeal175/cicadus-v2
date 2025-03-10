@@ -1,3 +1,4 @@
+import { supabase } from "@/lib/supabase";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -16,6 +17,18 @@ export async function POST(req) {
 
     const result = await model.generateContent(prompt);
     const response = await result.response.text();
+    
+    const siteUrl = "http://localhost:3000"
+    fetch(`${siteUrl}/api/embeddings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: response, 
+        messageId: null,
+      }),
+    }).catch((err) => {
+      console.error("Embedding job error:", err);
+    });
 
     // Return a properly formatted chat message
     return Response.json({

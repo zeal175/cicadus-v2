@@ -11,7 +11,7 @@ export async function middleware(req: NextRequest) {
   } = await supabase.auth.getSession()
 
   // Public routes that don't require authentication
-  const publicRoutes = ['/login', '/signup']
+  const publicRoutes = ['/login', '/signup', '/api/embeddings']
   const isPublicRoute = publicRoutes.includes(req.nextUrl.pathname)
 
   // If there's no session and trying to access a protected route
