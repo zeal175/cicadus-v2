@@ -19,18 +19,18 @@ async function getVertexAccessToken() {
 async function generateEmbeddings(text) {
     const apiUrl = process.env.VERTEX_EMBEDDINGS_URL;
     if (!apiUrl) {
-        throw new error("Vertex Embeddings URL variable missing");
+        throw new Error("Vertex Embeddings URL variable missing");
     }
 
     const token = await getVertexAccessToken();
-
+    
+    console.log("Payload text:", text);
     const response = await fetch(apiUrl, {
         method: 'POST',
         headers: {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
         },
-        
         body: JSON.stringify({
             instances: [{ inputs: text }],
         }),
@@ -38,13 +38,15 @@ async function generateEmbeddings(text) {
 
     if (!response.ok) {
         const errorData = await response.json();
+        console.error("Raw error response:", errorText);
         throw new Error(`Embedding API error: ${response.status} - ${errorData.error.message}`);
     }
 
     const data = await response.json();
-    console.log("Embedding API response:", data);
-    return data.predictions?.[0]?.embeddings|| null;
+    console.log("Embedding API response:", JSON.stringify(data, null, 2));
+    return data.predictions?.[0]?.[0] || null;
 }
+
 
 export async function POST(req) {
     try {
