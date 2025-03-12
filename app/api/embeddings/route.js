@@ -38,7 +38,7 @@ async function generateEmbeddings(text) {
 
     if (!response.ok) {
         const errorData = await response.json();
-        console.error("Raw error response:", errorText);
+        console.error("Raw error response:", errorData);
         throw new Error(`Embedding API error: ${response.status} - ${errorData.error.message}`);
     }
 
