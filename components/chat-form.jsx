@@ -11,6 +11,10 @@ import { TypingAnimation } from "./typing-animation";
 import { chatService } from "@/lib/chatService";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
+import { isResearchQuery } from '@/lib/queryClassifier';
+
+
+
 
 /**
  * @typedef {Object} ChatFormProps
@@ -123,13 +127,22 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
     }
   };
 
+ 
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
-
-    let userMessage;
+  
+    // Build the user message object.
+    let userMessage = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: input.trim() || 'Please analyze the uploaded file.',
+      conversation_id: currentConversationId,
+    };
+  
     try {
-      // Create new conversation if none exists
+      // Create a new conversation if none exists.
       let conversationId = currentConversationId;
       if (!conversationId) {
         const conversation = await chatService.createConversation();
@@ -137,108 +150,92 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
         setCurrentConversationId(conversationId);
         setConversations(prev => [conversation, ...prev]);
       }
-
-      // If there's a file, create a file indicator message first
+  
+      // Optionally, add file indicator messages.
       if (uploadedFile) {
         const fileMessage = {
           id: Date.now().toString() + '-file',
           role: 'user',
           content: uploadedFile.name,
           conversation_id: conversationId,
-          isFileIndicator: true
+          isFileIndicator: true,
         };
         setMessages(prev => [...prev, fileMessage]);
       }
-
-      userMessage = {
-        id: Date.now().toString(),
-        role: 'user',
-        content: input.trim() || 'Please analyze the uploaded file.',
-        conversation_id: conversationId
-      };
-
-      // Add user message to UI immediately
+  
+      // Add the user message to your local state.
       setMessages(prev => [...prev, userMessage]);
       setInput('');
       setIsLoading(true);
-      
-      // Clear the file after sending
+  
+      // Clear file states.
       setUploadedFile(null);
       setFileContent(null);
-
-      // Save user message to Supabase
-      await chatService.saveMessage(
-        conversationId,
-        userMessage.content,
-        userMessage.role
-      );
-
-      const response = await fetch('/api/chat', {
+  
+      // Save the user message to Supabase.
+      await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
+  
+      // Determine whether the message is research-related.
+      const isResearch = isResearchQuery(userMessage.content);
+      const endpoint = isResearch ? '/api/research' : '/api/chat';
+  
+      // Build payload based on the endpoint.
+      const payload = isResearch
+        ? {
+            message: userMessage.content,
+            fileContent,
+            fileName: uploadedFile?.name,
+          }
+        : {
+            messages: [...messages, userMessage],
+            fileContent,
+            fileName: uploadedFile?.name,
+          };
+  
+      // Send the payload.
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [...messages, userMessage],
-          fileContent: fileContent, // Include file content in the API call
-          fileName: uploadedFile?.name // Include file name for context
-        })
+        body: JSON.stringify(payload),
       });
-
-      if (!response.ok) throw new Error('API request failed');
-
+  
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'API request failed');
+      }
+  
       const data = await response.json();
-      
+      const assistantContent = data.content && data.content.trim() ? data.content : "No response received.";
       const assistantMessage = {
         id: data.id || Date.now().toString(),
         role: 'assistant',
-        content: data.content,
-        conversation_id: conversationId
+        content: assistantContent,
+        conversation_id: conversationId,
       };
-
+  
       setIsGenerating(true);
       setCurrentMessageId(assistantMessage.id);
       setMessages(prev => [...prev, assistantMessage]);
-
-      // Save assistant message to Supabase
-      await chatService.saveMessage(
-        conversationId,
-        assistantMessage.content,
-        assistantMessage.role
-      );
-
+  
+      await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
+  
       if (onSubmit) {
         onSubmit(data);
       }
     } catch (error) {
-      console.error('Error:', JSON.stringify(error, null, 2));
-      let errorMessage = 'An unexpected error occurred. Please try again.';
-      
-      // Handle Supabase errors
-      if (error?.code) {
-        switch (error.code) {
-          case '42P01':
-            errorMessage = 'Database table not found. Please check your database setup.';
-            break;
-          case '42501':
-            errorMessage = 'Permission denied. Please check your database permissions.';
-            break;
-          case '23505':
-            errorMessage = 'Duplicate entry. This item already exists.';
-            break;
-          case '23503':
-            errorMessage = 'Referenced record not found.';
-            break;
-          default:
-            errorMessage = error.message || 'Database error. Please try again.';
-        }
-      }
-      
-      setError(errorMessage);
-      setMessages(prev => prev.filter(msg => msg.id !== userMessage?.id)); // Remove failed message
+      console.error('Error in handleSubmit:', error);
+      // Your error handling code...
+      setError('An error occurred. Please try again.');
+      setMessages(prev => prev.filter(msg => msg.id !== userMessage?.id));
     } finally {
       setIsLoading(false);
       setIsGenerating(false);
     }
   };
+  
+  
+  
+
 
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
