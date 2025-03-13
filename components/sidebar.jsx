@@ -15,7 +15,7 @@ export function Sidebar({ className }) {
           <div className="space-y-1">
             <Button
               variant="ghost"
-              className="w-full justify-start text-white hover:bg-[#404040]"
+              className="w-full justify-start text-white hover:bg-[#404040] "
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -37,12 +37,12 @@ export function Sidebar({ className }) {
           <h2 className="mb-2 px-4 text-lg font-semibold tracking-tight text-white">
             Recent
           </h2>
-          <ScrollArea className="h-[calc(100vh-200px)] scrollbar-none">
+          <ScrollArea className="h-[calc(100vh-200px)] scrollbar-none ">
             <div className="space-y-1 pr-2">
               {/* You can map through recent chats here */}
               <Button
                 variant="ghost"
-                className="w-full justify-start font-normal text-white hover:bg-[#404040]"
+                className="w-full justify-start font-normal text-white hover:bg-[#404040] "
               >
                 Previous Chat 1
               </Button>

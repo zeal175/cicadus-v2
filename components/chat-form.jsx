@@ -16,6 +16,8 @@ import { isResearchQuery } from '@/lib/queryClassifier';
 
 
 
+
+
 /**
  * @typedef {Object} ChatFormProps
  * @property {() => void} [onSubmit]
@@ -26,6 +28,7 @@ import { isResearchQuery } from '@/lib/queryClassifier';
  * Chat form component that handles messages and conversations
  * @param {ChatFormProps} props
  */
+
 export function ChatForm({ onSubmit = () => {}, conversationId: initialConversationId = null }) {
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -218,13 +221,21 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
       setMessages(prev => [...prev, assistantMessage]);
   
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-  
+      
+      if(!isResearch && !currentConversationId) {
+        const title = await chatService.generateTitleForConversation(userMessage.content);
+        await chatService.updateConversationTitle(conversationId, title);
+
+        setConversations(prev => 
+          prev.map(conv => conv.id === conversationId ? { ...conv, title } : conv)
+        );
+
+      }
       if (onSubmit) {
         onSubmit(data);
       }
     } catch (error) {
       console.error('Error in handleSubmit:', error);
-      // Your error handling code...
       setError('An error occurred. Please try again.');
       setMessages(prev => prev.filter(msg => msg.id !== userMessage?.id));
     } finally {
@@ -235,8 +246,6 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
   
   
   
-
-
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
