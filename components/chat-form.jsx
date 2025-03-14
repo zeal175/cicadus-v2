@@ -29,7 +29,7 @@ import { isResearchQuery } from '@/lib/queryClassifier';
  * @param {ChatFormProps} props
  */
 
-export function ChatForm({ onSubmit = () => {}, conversationId: initialConversationId = null }) {
+export function ChatForm({ onSubmit = () => { }, conversationId: initialConversationId = null }) {
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [currentConversationId, setCurrentConversationId] = useState(initialConversationId);
@@ -130,30 +130,32 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
     }
   };
 
- 
+
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
-  
+
     // Build the user message object.
-    let userMessage = {
+    const userMessage = {
       id: Date.now().toString(),
       role: 'user',
       content: input.trim() || 'Please analyze the uploaded file.',
       conversation_id: currentConversationId,
     };
-  
+
     try {
       // Create a new conversation if none exists.
+      let conversationWasNew = false;
       let conversationId = currentConversationId;
       if (!conversationId) {
         const conversation = await chatService.createConversation();
         conversationId = conversation.id;
+        conversationWasNew = true;
         setCurrentConversationId(conversationId);
         setConversations(prev => [conversation, ...prev]);
       }
-  
+
       // Optionally, add file indicator messages.
       if (uploadedFile) {
         const fileMessage = {
@@ -165,48 +167,49 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
         };
         setMessages(prev => [...prev, fileMessage]);
       }
-  
+
       // Add the user message to your local state.
       setMessages(prev => [...prev, userMessage]);
       setInput('');
       setIsLoading(true);
-  
+
       // Clear file states.
       setUploadedFile(null);
       setFileContent(null);
-  
+
       // Save the user message to Supabase.
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
-  
+
       // Determine whether the message is research-related.
       const isResearch = isResearchQuery(userMessage.content);
       const endpoint = isResearch ? '/api/research' : '/api/chat';
-  
+
       // Build payload based on the endpoint.
       const payload = isResearch
         ? {
-            message: userMessage.content,
-            fileContent,
-            fileName: uploadedFile?.name,
-          }
+          message: userMessage.content,
+          fileContent,
+          fileName: uploadedFile?.name,
+        }
         : {
-            messages: [...messages, userMessage],
-            fileContent,
-            fileName: uploadedFile?.name,
-          };
-  
+          messages: [...messages, userMessage],
+          fileContent,
+          fileName: uploadedFile?.name,
+        };
+      console.log("Sending payload to", endpoint, payload);
+
       // Send the payload.
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-  
+
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(errorData.error || 'API request failed');
       }
-  
+
       const data = await response.json();
       const assistantContent = data.content && data.content.trim() ? data.content : "No response received.";
       const assistantMessage = {
@@ -215,21 +218,19 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
         content: assistantContent,
         conversation_id: conversationId,
       };
-  
+
       setIsGenerating(true);
       setCurrentMessageId(assistantMessage.id);
       setMessages(prev => [...prev, assistantMessage]);
-  
+
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-      
-      if(!isResearch && !currentConversationId) {
+
+      if (!isResearch && conversationWasNew) {
         const title = await chatService.generateTitleForConversation(userMessage.content);
         await chatService.updateConversationTitle(conversationId, title);
-
-        setConversations(prev => 
-          prev.map(conv => conv.id === conversationId ? { ...conv, title } : conv)
+        setConversations((prev) =>
+          prev.map((conv) => conv.id === conversationId ? { ...conv, title } : conv)
         );
-
       }
       if (onSubmit) {
         onSubmit(data);
@@ -243,9 +244,9 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
       setIsGenerating(false);
     }
   };
-  
-  
-  
+
+
+
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -416,7 +417,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
               <PlusIcon className="mr-2 h-4 w-4" />
               New Chat
             </Button>
-            
+
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-white">Recent Chats</h2>
               <Button
@@ -465,7 +466,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
 
         {/* Main Chat Container */}
         <div className="flex-1 ml-[256px]">
-          <div 
+          <div
             ref={dropZoneRef}
             className={cn(
               "h-full flex flex-col relative",
@@ -486,7 +487,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
 
             <div className="h-full flex flex-col">
               {/* Messages Container */}
-              <div 
+              <div
                 ref={scrollContainerRef}
                 className="flex-1 overflow-y-auto scrollbar-none pb-32"
               >
@@ -503,7 +504,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
                       <div
                         className={cn(
                           "max-w-[85%] w-fit",
-                          message.role === "user" 
+                          message.role === "user"
                             ? message.isFileIndicator
                               ? "bg-[#2D2D2D] text-gray-300 py-2 px-3 rounded-xl border border-[#404040]"
                               : "bg-[#393939] text-white py-3 px-4 rounded-3xl"
@@ -511,7 +512,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
                         )}
                       >
                         {message.role === "assistant" && message.id === currentMessageId ? (
-                          <TypingAnimation 
+                          <TypingAnimation
                             text={message.content}
                             speed={30}
                             scrollRef={scrollContainerRef}
@@ -578,7 +579,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
                         }
                       }}
                     />
-                    
+
                     {/* Bottom Bar */}
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
                       <div className="flex items-center gap-1">
@@ -589,8 +590,8 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
                           className="hidden"
                           accept=".txt,.js,.jsx,.ts,.tsx,.md,.json,.csv,.py"
                         />
-                        <button 
-                          type="button" 
+                        <button
+                          type="button"
                           onClick={() => fileInputRef.current?.click()}
                           className="p-1 hover:bg-gray-800 rounded-md"
                         >
@@ -606,7 +607,7 @@ export function ChatForm({ onSubmit = () => {}, conversationId: initialConversat
                         <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
                           <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
                         </button>
-                        <button 
+                        <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
                           className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
