@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect } from "react";
-import { ArrowUpIcon, Square, PlusIcon, SearchIcon, MoreHorizontalIcon, Trash2Icon, LogOutIcon, PaperclipIcon, Clipboard, ThumbsUp, ThumbsDown, Check } from "lucide-react";
+import { ArrowUpIcon, Square, SearchIcon, MoreHorizontalIcon, Trash2Icon, LogOutIcon, PaperclipIcon, Clipboard, ThumbsUp, ThumbsDown, Check, DiamondPlus, GridIcon, MessageSquare, ImageIcon, Palette, Layout, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
@@ -121,6 +121,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
         setConversations(prev => [conversation, ...prev]);
       }
 
+
       if (uploadedFile) {
         const fileMessage = {
           id: Date.now().toString() + '-file',
@@ -170,13 +171,6 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       setMessages(prev => [...prev, assistantMessage]);
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
 
-      if (!isResearch && conversationWasNew) {
-        const title = await chatService.generateTitleForConversation(userMessage.content);
-        await chatService.updateConversationTitle(conversationId, title);
-        setConversations(prev =>
-          prev.map(conv => conv.id === conversationId ? { ...conv, title } : conv)
-        );
-      }
       if (onSubmit) onSubmit(data);
     } catch (error) {
       console.error('Error in handleSubmit:', error);
@@ -208,7 +202,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       console.error("Error saving feedback:", err);
     }
   }
-  
+
 
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
@@ -345,48 +339,99 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
   return (
     <TooltipProvider>
       <div className="flex h-screen">
+        {/* ------------------- Sidebar Start ------------------- */}
         <div className="w-[256px] fixed left-0 top-0 h-full bg-[#191919] overflow-y-auto">
-          <div className="p-4">
-            <Button onClick={createNewChat} className="w-full mb-4 bg-[#404040] text-white hover:bg-[#505050] text-sm">
-              <PlusIcon className="mr-2 h-4 w-4" />
-              New Chat
-            </Button>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-white">Recent Chats</h2>
-              <Button onClick={handleSignOut} variant="ghost" size="sm" className="text-gray-400 hover:text-white">
-                <LogOutIcon className="h-4 w-4" />
-              </Button>
+          <div className="p-4 flex flex-col h-full">
+
+            {/* Brand / Title Row */}
+            <div className="flex items-center justify-end mb-4">
+              <div className="flex items-center">
+                <Button
+                  onClick={handleSignOut}
+                  variant="ghost"
+                  size=""
+                  className="text-gray-400 hover:text-white"
+                >
+                  <LogOutIcon className="h-4 w-4" />
+                </Button>
+
+                <Button
+                  onClick={createNewChat}
+                  variant="ghost"
+                  className="flex items-center text-gray-300 hover:bg-[#2D2D2D]"
+                >
+                  <DiamondPlus className="h-6 w-6" />
+                </Button>
+              </div>
+
             </div>
-            {error && (
-              <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4">
-                {error}
+
+            {/* New Project Button (does nothing on click) */}
+            <h2 className="text-white text-xs mb-2 text-left">Projects</h2>
+
+            {/* New Project Button */}
+            <Button
+              onClick={() => { }}
+              variant="ghost"
+              className="flex items-center justify-start gap-2 text-gray-300 hover:bg-[#2D2D2D] w-full px-2 py-2 mb-6"
+            >
+              <Layout className="h-4 w-4" />
+              <span className="text-sm">New project</span>
+            </Button>
+
+            {/* Recent Chats Heading */}
+            {conversations.length > 0 && (
+              <>
+                <div className="w-full flex items-center justify-between mb-3">
+                  <h2 className="text-white text-xs text-left">Recent Chats</h2>
+                </div>
+
+                {error && (
+                  <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                    {error}
+                  </div>
+                )}
+
+                <div className="space-y-2 w-full">
+                  {conversations.map((conv) => (
+                    <div
+                      key={conv.id}
+                      className={cn(
+                        "flex items-center justify-between p-2 rounded-md cursor-pointer",
+                        currentConversationId === conv.id ? "bg-[#404040]" : "hover:bg-[#303030]"
+                      )}
+                      onClick={() => setCurrentConversationId(conv.id)}
+                    >
+                      <span className="text-gray-300 text-sm truncate text-left">
+                        {conv.title}
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteConversation(conv.id);
+                        }}
+                        className="p-1 hover:bg-[#505050] rounded"
+                      >
+                        <Trash2Icon className="h-4 w-4 text-gray-400" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {/* If no conversations */}
+            {conversations.length === 0 && (
+              <div className="text-gray-500 text-sm text-left mt-4">
+                No chats yet.
               </div>
             )}
-            <div className="space-y-2">
-              {conversations.map((conv) => (
-                <div
-                  key={conv.id}
-                  className={cn(
-                    "flex items-center justify-between p-2 rounded cursor-pointer",
-                    currentConversationId === conv.id ? "bg-[#404040]" : "hover:bg-[#303030]"
-                  )}
-                  onClick={() => setCurrentConversationId(conv.id)}
-                >
-                  <span className="text-gray-300 truncate">{conv.title}</span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteConversation(conv.id);
-                    }}
-                    className="p-1 hover:bg-[#505050] rounded"
-                  >
-                    <Trash2Icon className="h-4 w-4 text-gray-400" />
-                  </button>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
+
+        {/* ------------------- Sidebar End ------------------- */}
+
+        {/* ------------------- Main Chat Container Start ------------------- */}
         <div className="flex-1 ml-[256px]">
           <div
             ref={dropZoneRef}
@@ -406,7 +451,6 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                 </div>
               </div>
             )}
-
             <div className="h-full flex flex-col">
               <div ref={scrollContainerRef} className="flex-1 overflow-y-auto scrollbar-none pb-32">
                 <div className="min-h-full py-4 space-y-6 max-w-[800px] mx-auto px-4">
@@ -458,6 +502,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                   <div ref={messagesEndRef} style={{ height: '100px' }} />
                 </div>
               </div>
+
               <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-6">
                 <div className="max-w-[800px] mx-auto px-4">
                   <form onSubmit={handleSubmit} className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg">
@@ -506,12 +551,15 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                       </div>
                     </div>
                   </form>
-                  <div className="text-center mt-2 text-xs text-gray-300">Cicadus can make mistakes. Check important info.</div>
+                  <div className="text-center mt-2 text-xs text-gray-300">
+                    Cicadus can make mistakes. Check important info.
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
+        {/* ------------------- Main Chat Container End ------------------- */}
       </div>
     </TooltipProvider>
   );

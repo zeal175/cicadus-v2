@@ -3,130 +3,137 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
-import { Button } from '@/components/ui/button'
 import Link from 'next/link'
+import { cn } from '@/lib/utils'
+import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 
-export default function SignUpPage() {
+export default function LoginPage() {
+  // --- Copying the functionalities (auth logic & state) ---
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
-  const [success, setSuccess] = useState(false)
+
   const router = useRouter()
-  const { signUp } = useAuth()
+  const { signIn } = useAuth()
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     try {
       setError(null)
       setLoading(true)
-      const { error } = await signUp({ 
-        email, 
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/login`
-        }
-      })
+      const { error } = await signIn({ email, password })
       if (error) throw error
-      setSuccess(true)
-    } catch (error) {
-      setError(error.message)
+      router.push('/')
+    } catch (err) {
+      setError(err.message)
     } finally {
       setLoading(false)
     }
   }
 
-  if (success) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#1E1E1E]">
-        <div className="max-w-md w-full space-y-8 p-8 bg-[#2D2D2D] rounded-xl shadow-lg">
-          <div className="space-y-4">
-            <h2 className="text-center text-3xl font-extrabold text-white">
-              Check your email
-            </h2>
-            <p className="text-center text-gray-400">
-              We've sent you an email with a link to confirm your account.
-            </p>
-            <div className="text-center">
-              <Link 
-                href="/login"
-                className="text-green-500 hover:text-green-400"
-              >
-                Back to login
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
+  // --- New layout with side-by-side Card ---
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#1E1E1E]">
-      <div className="max-w-md w-full space-y-8 p-8 bg-[#2D2D2D] rounded-xl shadow-lg">
-        <div className="space-y-2">
-          <h2 className="text-center text-3xl font-extrabold text-white">
-            Create your account
-          </h2>
-          <p className="text-center text-sm text-gray-400">
-            Already have an account?{' '}
-            <Link href="/login" className="text-green-500 hover:text-green-400">
-              Sign in
-            </Link>
-          </p>
-        </div>
-        <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-          {error && (
-            <div className="bg-red-500 text-white p-3 rounded">
-              {error}
-            </div>
-          )}
-          <div className="rounded-md shadow-sm -space-y-px">
-            <div>
-              <label htmlFor="email-address" className="sr-only">
-                Email address
-              </label>
-              <input
-                id="email-address"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-700 bg-[#353535] text-white placeholder-gray-400 rounded-t-md focus:outline-none focus:ring-green-500 focus:border-green-500 focus:z-10 sm:text-sm"
-                placeholder="Email address"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="password" className="sr-only">
-                Password
-              </label>
-              <input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                required
-                className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-700 bg-[#353535] text-white placeholder-gray-400 rounded-b-md focus:outline-none focus:ring-green-500 focus:border-green-500 focus:z-10 sm:text-sm"
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-          </div>
+    <div className="flex min-h-screen items-center justify-center bg-[#191919]">
+      <Card className="overflow-hidden w-full max-w-4xl bg-[#7AB627]">
+        <CardContent className="grid p-0 md:grid-cols-2">
+          <form className="p-6 md:p-8" onSubmit={handleSubmit}>
+            <div className="flex flex-col gap-6">
+              {/* Title & Subtitle */}
+              <div className="flex flex-col items-center text-center">
+                <h1 className="text-2xl font-bold text-white">Greetings</h1>
+                <p className="text-muted-foreground text-black">
+                  Sign up for your Cicadus account
+                </p>
+              </div>
 
-          <div>
-            <Button
-              type="submit"
-              disabled={loading}
-              className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
-            >
-              {loading ? 'Creating account...' : 'Sign up'}
-            </Button>
+              {/* Error Message */}
+              {error && (
+                <div className="bg-red-500 text-white p-2 rounded">
+                  {error}
+                </div>
+              )}
+
+              {/* Email Field */}
+              <div className="grid gap-2 text-white">
+                <Label htmlFor="email">Email</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  placeholder="m@example.com"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+
+              {/* Password Field */}
+              <div className="grid gap-2 text-white">
+                <div className="flex items-center">
+                  <Label htmlFor="password">Password</Label>
+                  <Link
+                    href="#"
+                    className="ml-auto underline-offset-2 hover:underline text-sm"
+                  >
+                    Forgot your password?
+                  </Link>
+                </div>
+                <Input
+                  id="password"
+                  type="password"
+                  required
+                  value={password}
+                  className='text-black'
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+
+              {/* Submit Button */}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={loading}
+              >
+                {loading ? 'Signing in...' : 'Sign up'}
+              </Button>
+
+              {/* Divider & Social Buttons (Optional) */}
+              <div className="relative text-center after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t after:border-border">
+                <span className="relative z-10 bg-[#7AB627] px-2 text-black">
+                  Or continue with
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <Button variant="outline" className="w-full">Apple</Button>
+                <Button variant="outline" className="w-full">Google</Button>
+                <Button variant="outline" className="w-full">Meta</Button>
+              </div>
+
+              {/* Sign Up Link */}
+              <div className="text-center">
+                Already have an account?{' '}
+                <Link href="/login" className="underline underline-offset-4">
+                  Login
+                </Link>
+              </div>
+            </div>
+          </form>
+
+          {/* Image Column */}
+          <div className="relative hidden md:block bg-black">
+            <img
+              src="/placeholder.svg"
+              alt="Placeholder"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
           </div>
-        </form>
-      </div>
+        </CardContent>
+      </Card>
+
+      {/* Footer or Terms */}
     </div>
   )
-} 
+}

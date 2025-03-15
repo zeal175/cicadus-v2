@@ -25,7 +25,7 @@ export function Sidebar({ className }) {
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="mr-2 h-4 w-4"
+                className="mr-2 h-4 w-4 text-sm"
               >
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
               </svg>
@@ -42,7 +42,7 @@ export function Sidebar({ className }) {
               {/* You can map through recent chats here */}
               <Button
                 variant="ghost"
-                className="w-full justify-start font-normal text-white hover:bg-[#404040] "
+                className="w-full justify-start font-normal text-white text-sm hover:bg-[#404040] "
               >
                 Previous Chat 1
               </Button>

@@ -66,6 +66,7 @@ export default function LoginPage() {
                   placeholder="m@example.com"
                   required
                   value={email}
+                  className='text-black'
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
@@ -86,6 +87,7 @@ export default function LoginPage() {
                   type="password"
                   required
                   value={password}
+                  className='text-black'
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
@@ -96,7 +98,7 @@ export default function LoginPage() {
                 className="w-full"
                 disabled={loading}
               >
-                {loading ? 'Signing in...' : 'Sign in'}
+                {loading ? 'Signing in...' : 'Log in'}
               </Button>
 
               {/* Divider & Social Buttons (Optional) */}
