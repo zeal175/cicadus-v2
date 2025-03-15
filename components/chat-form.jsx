@@ -344,12 +344,15 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
           <div className="p-4 flex flex-col h-full">
 
             {/* Brand / Title Row */}
-            <div className="flex items-center justify-end mb-4">
-              <div className="flex items-center">
+            <div className="mb-8 flex flex-col  space-y-12">
+              {/* Title / Image on top */}
+              <img src="cicadus.png" alt="Cicadus" className="h-8 w-max items-center justify-center" />
+
+              {/* Buttons underneath */}
+              <div className="flex  items-center justify-end">
                 <Button
                   onClick={handleSignOut}
                   variant="ghost"
-                  size=""
                   className="text-gray-400 hover:text-white"
                 >
                   <LogOutIcon className="h-4 w-4" />
@@ -363,8 +366,8 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                   <DiamondPlus className="h-6 w-6" />
                 </Button>
               </div>
-
             </div>
+
 
             {/* New Project Button (does nothing on click) */}
             <h2 className="text-white text-xs mb-2 text-left">Projects</h2>
@@ -373,7 +376,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
             <Button
               onClick={() => { }}
               variant="ghost"
-              className="flex items-center justify-start gap-2 text-gray-300 hover:bg-[#2D2D2D] w-full px-2 py-2 mb-6"
+              className="flex items-center justify-start gap-2 text-gray-300 hover:bg-[#2D2D2D] w-full px-2 py-2 mb-6 "
             >
               <Layout className="h-4 w-4" />
               <span className="text-sm">New project</span>
@@ -392,7 +395,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                   </div>
                 )}
 
-                <div className="space-y-2 w-full">
+                <div className="space-y-1 w-full">
                   {conversations.map((conv) => (
                     <div
                       key={conv.id}
@@ -412,7 +415,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                         }}
                         className="p-1 hover:bg-[#505050] rounded"
                       >
-                        <Trash2Icon className="h-4 w-4 text-gray-400" />
+                        <Trash2Icon className="h-4 w-4 text-gray-400 " />
                       </button>
                     </div>
                   ))}
