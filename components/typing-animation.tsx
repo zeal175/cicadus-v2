@@ -1,4 +1,4 @@
-"use client"
+"use client";
 
 import React, { useState, useEffect, useRef } from 'react';
 import { cn } from "@/lib/utils";
@@ -14,7 +14,6 @@ interface TypingAnimationProps {
   messageId: string;
 }
 
-// Move markdownComponents outside the component
 const markdownComponents: Partial<Components> = {
   h1: ({ children }) => (
     <h1 className="text-2xl font-semibold text-gray-100 mt-5 mb-3">{children}</h1>
@@ -65,9 +64,9 @@ const markdownComponents: Partial<Components> = {
   ),
 };
 
-export function TypingAnimation({ 
-  text, 
-  className, 
+export function TypingAnimation({
+  text,
+  className,
   speed = 1,
   scrollRef,
   onComplete,
@@ -77,7 +76,7 @@ export function TypingAnimation({
   const [displayedText, setDisplayedText] = useState('');
   const [hasAnimated, setHasAnimated] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  
+
   useEffect(() => {
     if (messageId) {
       setHasAnimated(false);
@@ -86,9 +85,7 @@ export function TypingAnimation({
   }, [messageId]);
 
   useEffect(() => {
-    if (hasAnimated || !text) {
-      return;
-    }
+    if (hasAnimated || !text) return;
 
     let timer: NodeJS.Timeout;
     let currentIndex = 0;
@@ -99,16 +96,10 @@ export function TypingAnimation({
         const nextIndex = Math.min(currentIndex + chunkSize, text.length);
         setDisplayedText(text.slice(0, nextIndex));
         currentIndex = nextIndex;
-        
-        // Scroll to the bottom with extra padding
-        if (containerRef.current) {
-          const scrollHeight = containerRef.current.scrollHeight;
-          containerRef.current.scrollTop = scrollHeight + 100; // Add extra padding
-        }
       } else {
         clearInterval(timer);
         setHasAnimated(true);
-        onComplete?.();
+        if (onComplete) onComplete();
       }
     };
 
@@ -126,7 +117,7 @@ export function TypingAnimation({
         "prose-li:text-[#C5C5C5]",
         "scrollbar-none",
         "max-h-[calc(100vh-200px)]",
-        "pb-20", // Add bottom padding for better scroll experience
+        "pb-20",
         className
       )}
     >
