@@ -171,6 +171,30 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       setMessages(prev => [...prev, assistantMessage]);
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
 
+
+      if (conversationWasNew) {
+        const titleRes = await fetch('/api/generateTitle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: userMessage.content })
+        });
+        
+        if (titleRes.ok) {
+          const titleData = await titleRes.json();
+          if (titleData.title) {
+            await chatService.updateConversationTitle(conversationId, titleData.title);
+            setConversations(prev =>
+              prev.map(conv => conv.id === conversationId ? { ...conv, title: titleData.title } : conv)
+            );
+          } else {
+            console.error("Title data is missing a title.");
+          }
+        } else {
+          console.error("Failed to generate title");
+        }
+        
+      }
+
       if (onSubmit) onSubmit(data);
     } catch (error) {
       console.error('Error in handleSubmit:', error);
@@ -396,29 +420,35 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                 )}
 
                 <div className="space-y-1 w-full">
-                  {conversations.map((conv) => (
-                    <div
-                      key={conv.id}
-                      className={cn(
-                        "flex items-center justify-between p-2 rounded-md cursor-pointer",
-                        currentConversationId === conv.id ? "bg-[#404040]" : "hover:bg-[#303030]"
-                      )}
-                      onClick={() => setCurrentConversationId(conv.id)}
-                    >
-                      <span className="text-gray-300 text-sm truncate text-left">
-                        {conv.title}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteConversation(conv.id);
-                        }}
-                        className="p-1 hover:bg-[#505050] rounded"
+                  {conversations.map((conv) => {
+                    // Use conversation title if it exists, otherwise generate a custom title.
+                    const customTitle = conv.title || generateTitle(conv.messages || "");
+                    return (
+                      <div
+                        key={conv.id}
+                        className={cn(
+                          "flex items-center justify-between p-2 rounded-md cursor-pointer",
+                          currentConversationId === conv.id
+                            ? "bg-[#404040]"
+                            : "hover:bg-[#303030]"
+                        )}
+                        onClick={() => setCurrentConversationId(conv.id)}
                       >
-                        <Trash2Icon className="h-4 w-4 text-gray-400 " />
-                      </button>
-                    </div>
-                  ))}
+                        <span className="text-gray-300 text-sm truncate text-left">
+                          {customTitle}
+                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteConversation(conv.id);
+                          }}
+                          className="p-1 hover:bg-[#505050] rounded"
+                        >
+                          <Trash2Icon className="h-4 w-4 text-gray-400" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}

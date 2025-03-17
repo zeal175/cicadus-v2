@@ -16,12 +16,11 @@ function formatPaper(paper, index) {
   const abstract = paper.abstract || "No abstract available.";
   let link = "No link available";
   if (paper.source === "Arxiv") {
-    // For arXiv, assume paper.doi is either a full URL or an identifier
     if (paper.doi) {
       link = paper.doi.startsWith("http") ? paper.doi : `https://arxiv.org/abs/${paper.doi}`;
     }
   } else {
-    // For Semantic Scholar/CrossRef, use DOI to create a link
+  
     if (paper.doi) {
       link = `${paper.doi}`;
     }

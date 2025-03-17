@@ -14,9 +14,11 @@ export async function POST(request) {
             );
         }
 
-        const prompt = `Generate a concise conversation summarizing the following content:\n\n${content}`;
+        const prompt = `Generate a single concise title to display as chat title summarizing the following content:\n\n${content}`;
+        console.log("Generating title for content:", content);
         const result = await model.generateContent(prompt);
         const title = (await result.response.text()).trim();
+        console.log("Generated title:", title);
         return NextResponse.json({ title });
     } catch(error) {
         console.error("Failed to generate title:", error);
