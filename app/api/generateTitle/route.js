@@ -14,9 +14,9 @@ export async function POST(request) {
             );
         }
 
-        const prompt = `Generate a single concise title to display as chat title summarizing the following content:\n\n${content}`;
-        console.log("Generating title for content:", content);
+        const prompt = `Generate a three word concise title that summarizes the following research query.Return only plain text without any Markdown symbols like ** or _:\n\n${content}`;
         const result = await model.generateContent(prompt);
+        console.log("Generated content:", result.response);
         const title = (await result.response.text()).trim();
         console.log("Generated title:", title);
         return NextResponse.json({ title });

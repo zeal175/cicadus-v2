@@ -33,6 +33,8 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
   const [isDragging, setIsDragging] = useState(false);
   const dropZoneRef = useRef(null);
   const [copiedMessageId, setCopiedMessageId] = useState(null);
+  const [conversationWasNew, setConversationWasNew] = useState(false);
+
 
   useEffect(() => {
     if (!user && !authLoading) router.push('/login');
@@ -71,10 +73,13 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       setConversations(prev => [conversation, ...prev]);
       setCurrentConversationId(conversation.id);
       setMessages([]);
+      setConversationWasNew(true);
     } catch (error) {
       console.error('Error creating conversation:', error);
     }
   };
+  
+  
 
   const deleteConversation = async (conversationId) => {
     try {
@@ -102,26 +107,26 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
-
+  
     const userMessage = {
       id: Date.now().toString(),
       role: 'user',
       content: input.trim() || 'Please analyze the uploaded file.',
       conversation_id: currentConversationId,
     };
-
+  
     try {
-      let conversationWasNew = false;
+      // Use a local flag to indicate whether the conversation is new.
       let conversationId = currentConversationId;
+      let isNewConversation = false;
       if (!conversationId) {
         const conversation = await chatService.createConversation();
         conversationId = conversation.id;
-        conversationWasNew = true;
+        isNewConversation = true; // mark locally that it's new
         setCurrentConversationId(conversationId);
         setConversations(prev => [conversation, ...prev]);
       }
-
-
+  
       if (uploadedFile) {
         const fileMessage = {
           id: Date.now().toString() + '-file',
@@ -132,21 +137,21 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
         };
         setMessages(prev => [...prev, fileMessage]);
       }
-
+  
       setMessages(prev => [...prev, userMessage]);
       setInput('');
       setIsLoading(true);
       setUploadedFile(null);
       setFileContent(null);
-
+  
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
-
+  
       const isResearch = isResearchQuery(userMessage.content);
       const endpoint = isResearch ? '/api/research' : '/api/chat';
       const payload = isResearch
         ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name }
         : { messages: [...messages, userMessage], fileContent, fileName: uploadedFile?.name };
-
+  
       console.log("Sending payload to", endpoint, payload);
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -157,6 +162,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
         const errorData = await response.json();
         throw new Error(errorData.error || 'API request failed');
       }
+  
       const data = await response.json();
       const assistantContent = data.content && data.content.trim() ? data.content : "No response received.";
       const assistantMessage = {
@@ -165,20 +171,21 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
         content: assistantContent,
         conversation_id: conversationId,
       };
-
+  
       setIsGenerating(true);
       setCurrentMessageId(assistantMessage.id);
       setMessages(prev => [...prev, assistantMessage]);
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-
-
-      if (conversationWasNew) {
+  
+      // Only generate title if this is a new conversation.
+      if (isNewConversation) {
+        console.log("Generating title for content:", userMessage.content);
         const titleRes = await fetch('/api/generateTitle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: userMessage.content })
         });
-        
+  
         if (titleRes.ok) {
           const titleData = await titleRes.json();
           if (titleData.title) {
@@ -192,9 +199,8 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
         } else {
           console.error("Failed to generate title");
         }
-        
       }
-
+  
       if (onSubmit) onSubmit(data);
     } catch (error) {
       console.error('Error in handleSubmit:', error);
@@ -205,7 +211,8 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       setIsGenerating(false);
     }
   };
-
+  
+  
   function handleCopy(messageId, text) {
     navigator.clipboard.writeText(text)
       .then(() => setCopiedMessageId(messageId))
@@ -491,7 +498,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
                     <div key={message.id} data-message className={cn("w-full flex", message.role === "user" ? "justify-end" : "justify-start")}>
                       <div className={cn("max-w-[85%] w-fit", message.role === "user" ? (message.isFileIndicator ? "bg-[#2D2D2D] text-gray-300 py-2 px-3 rounded-xl border border-[#404040]" : "bg-[#393939] text-white py-3 px-4 rounded-3xl") : "bg-transparent text-[#C5C5C5] py-3 px-4")}>
                         {message.role === "assistant" && message.id === currentMessageId ? (
-                          <TypingAnimation text={message.content} speed={30} scrollRef={scrollContainerRef} isGenerating={isGenerating} onComplete={() => { setIsGenerating(false); setCurrentMessageId(null); }} />
+                          <TypingAnimation text={message.content} speed={30} isGenerating={isGenerating} onComplete={() => { setIsGenerating(false); setCurrentMessageId(null); }} />
                         ) : (
                           <div className={message.role === "assistant" ? "prose prose-invert max-w-none" : ""}>
                             {message.role === "assistant" ? (
