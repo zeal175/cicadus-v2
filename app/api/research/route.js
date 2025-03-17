@@ -83,7 +83,7 @@ export async function POST(request) {
     console.log("Formatted paper data string:", paperDataString);
 
     // Build the final prompt for Gemini
-    const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, abstract, authors, and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
+    const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, authors,a simplified abstract and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
     console.log("Constructed final prompt for Gemini:", finalPrompt);
 
     // Call Gemini's generative model with the final prompt

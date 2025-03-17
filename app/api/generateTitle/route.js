@@ -14,7 +14,7 @@ export async function POST(request) {
             );
         }
 
-        const prompt = `Generate a three word concise title that summarizes the following research query.Return only plain text without any Markdown symbols like ** or _:\n\n${content}`;
+        const prompt = `Generate a short, concise and unique title that summarizes the following research query.Return only plain text without any Markdown symbols like ** or _:\n\n${content}`;
         const result = await model.generateContent(prompt);
         console.log("Generated content:", result.response);
         const title = (await result.response.text()).trim();

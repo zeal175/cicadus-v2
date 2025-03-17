@@ -145,39 +145,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       setFileContent(null);
   
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
-  
-      const isResearch = isResearchQuery(userMessage.content);
-      const endpoint = isResearch ? '/api/research' : '/api/chat';
-      const payload = isResearch
-        ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name }
-        : { messages: [...messages, userMessage], fileContent, fileName: uploadedFile?.name };
-  
-      console.log("Sending payload to", endpoint, payload);
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'API request failed');
-      }
-  
-      const data = await response.json();
-      const assistantContent = data.content && data.content.trim() ? data.content : "No response received.";
-      const assistantMessage = {
-        id: data.id || Date.now().toString(),
-        role: 'assistant',
-        content: assistantContent,
-        conversation_id: conversationId,
-      };
-  
-      setIsGenerating(true);
-      setCurrentMessageId(assistantMessage.id);
-      setMessages(prev => [...prev, assistantMessage]);
-      await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-  
-      // Only generate title if this is a new conversation.
+      
       if (isNewConversation) {
         console.log("Generating title for content:", userMessage.content);
         const titleRes = await fetch('/api/generateTitle', {
@@ -185,7 +153,7 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: userMessage.content })
         });
-  
+      
         if (titleRes.ok) {
           const titleData = await titleRes.json();
           if (titleData.title) {
@@ -200,6 +168,38 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
           console.error("Failed to generate title");
         }
       }
+      
+      // After generating a title (if any), proceed to chat/research logic
+      const isResearch = isResearchQuery(userMessage.content);
+      const endpoint = isResearch ? '/api/research' : '/api/chat';
+      const payload = isResearch
+        ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name }
+        : { messages: [...messages, userMessage], fileContent, fileName: uploadedFile?.name };
+      
+      console.log("Sending payload to", endpoint, payload);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'API request failed');
+      }
+      
+      const data = await response.json();
+      const assistantContent = data.content && data.content.trim() ? data.content : "No response received.";
+      const assistantMessage = {
+        id: data.id || Date.now().toString(),
+        role: 'assistant',
+        content: assistantContent,
+        conversation_id: conversationId,
+      };
+  
+      setIsGenerating(true);
+      setCurrentMessageId(assistantMessage.id);
+      setMessages(prev => [...prev, assistantMessage]);
+      await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
   
       if (onSubmit) onSubmit(data);
     } catch (error) {
