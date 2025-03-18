@@ -79,7 +79,6 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
     }
   };
   
-  
 
   const deleteConversation = async (conversationId) => {
     try {
@@ -107,7 +106,9 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
-  
+    let conversationId = currentConversationId;
+    let isNewConversation = false;
+
     const userMessage = {
       id: Date.now().toString(),
       role: 'user',
@@ -116,9 +117,30 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
     };
   
     try {
-      // Use a local flag to indicate whether the conversation is new.
-      let conversationId = currentConversationId;
-      let isNewConversation = false;
+      const conversation = conversations.find((conv) => conv.id === conversationId);
+      if (createNewChat ||(conversation && conversation.messages && conversation.messages.length === 1) ) {          
+          const titleRes = await fetch('/api/generateTitle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: userMessage.content })
+        });
+      
+        if (titleRes.ok) {
+          const titleData = await titleRes.json();
+          if (titleData.title) {
+            await chatService.updateConversationTitle(conversationId, titleData.title);
+            setConversations(prev =>
+              prev.map(conv => conv.id === conversationId ? { ...conv, title: titleData.title } : conv)
+            );
+          } else {
+            console.error("Title data is missing a title.");
+          }
+        } else {
+          console.error("Failed to generate title");
+        }
+      }
+
+      
       if (!conversationId) {
         const conversation = await chatService.createConversation();
         conversationId = conversation.id;
@@ -146,28 +168,6 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
   
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
       
-      if (isNewConversation) {
-        console.log("Generating title for content:", userMessage.content);
-        const titleRes = await fetch('/api/generateTitle', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content: userMessage.content })
-        });
-      
-        if (titleRes.ok) {
-          const titleData = await titleRes.json();
-          if (titleData.title) {
-            await chatService.updateConversationTitle(conversationId, titleData.title);
-            setConversations(prev =>
-              prev.map(conv => conv.id === conversationId ? { ...conv, title: titleData.title } : conv)
-            );
-          } else {
-            console.error("Title data is missing a title.");
-          }
-        } else {
-          console.error("Failed to generate title");
-        }
-      }
       
       // After generating a title (if any), proceed to chat/research logic
       const isResearch = isResearchQuery(userMessage.content);
@@ -314,14 +314,14 @@ export function ChatForm({ onSubmit = () => { }, conversationId: initialConversa
       </li>
     ),
     h2: ({ children }) => <h2 className="text-[#7AB627] text-2xl font-semibold mt-8 mb-4">{children}</h2>,
-    strong: ({ children }) => <strong className="font-semibold text-[#FFF] text-base">{children}</strong>,
+    strong: ({ children }) => <strong className="font-semibold text-[#FFF] text-base ">{children}</strong>,
     em: ({ children }) => <em className="text-[#7AB627] not-italic text-base">{children}</em>,
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-gray-800 rounded px-1 py-0.5 text-[#C5C5C5]">{children}</code>
+        <code className="bg-black rounded px-1 py-0.5 text-[#C5C5C5]">{children}</code>
       ) : (
-        <code className="block bg-gray-800 rounded p-3 mb-4 text-[#C5C5C5] overflow-x-auto">{children}</code>
+        <code className="block bg-black rounded p-3 mb-4 text-[#C5C5C5] overflow-x-auto">{children}</code>
       );
     },
     a: ({ children, href }) => <a href={href} className="text-[#7AB627] hover:underline">{children}</a>,
