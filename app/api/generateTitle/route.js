@@ -21,7 +21,7 @@ export async function POST(request) {
         console.log("Generated title:", title);
         return NextResponse.json({ title });
     } catch(error) {
-        console.error("Failed to generate title:", error);
+        console.error("Failed to generate title:", error.message);
         return NextResponse.json(
             { error: error.message || "Internal server error" },
             { status: 500 }
