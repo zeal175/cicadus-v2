@@ -3,7 +3,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { extractTopic } from "@/lib/topicExtractor";
 import { searchArxiv } from "@/lib/paper_search/arxiv";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
-
+import { supabase } from "@/lib/supabase";
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
@@ -81,6 +81,33 @@ export async function POST(request) {
       .map((paper, idx) => formatPaper(paper, idx))
       .join("\n\n");
     console.log("Formatted paper data string:", paperDataString);
+    
+    for (const paper of papers) {
+      const { title, authors, abstract, link } = paper;
+    
+      const { data, error } = await supabase
+        .from("research_papers")
+        .upsert(
+          {
+            title,
+            authors,
+            abstract,
+            link,
+          },
+          {
+            onConflict: "title", 
+            ignoreDuplicates: true, 
+          }
+        )
+        .select("*");
+    
+      if (error) {
+        console.error("Upsert error:", error);
+      } else {
+        console.log("Inserted or skipped paper:", data);
+      }
+    }
+    
 
     // Build the final prompt for Gemini
     const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, authors,a simplified abstract and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
