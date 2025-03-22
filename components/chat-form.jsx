@@ -29,7 +29,9 @@ import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
 import { TypingAnimation } from "./typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-
+import CitationTreePopup from "@/components/citationTree/citationTreePopup";
+import { TreeNodeHorizontal }  from "@/components/citationTree/treeNodeHorizontal";
+import SplitLayout from "@/components/layouts/SplitLayout";
 
 
 export function ChatForm() {
@@ -46,6 +48,10 @@ export function ChatForm() {
   const [fileContent, setFileContent] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState(null);
+  const [showCitationPopup, setShowCitationPopup] = useState(false);
+  const [citationTreeData, setCitationTreeData] = useState(null);
+  const [isSplitLayout, setIsSplitLayout] = useState(false);
+  
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -200,7 +206,7 @@ export function ChatForm() {
       const isResearch = isResearchQuery(userMessage.content);
       const endpoint = isResearch ? "/api/research" : "/api/chat";
       const payload = isResearch
-        ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name }
+        ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name, includeCitationTree:true}
         : {
             messages: [
               ...messages,
@@ -239,7 +245,11 @@ export function ChatForm() {
   
       // Save assistant message to DB
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-
+       // If this is a research query and a citation tree was returned, store it in state
+      if (isResearch && data.citationTree) {
+        setCitationTreeData(data.citationTree)
+        setIsSplitLayout(true);
+      }
     } catch (error) {
       console.error("Error in handleSubmit:", error);
       setError("An error occurred. Please try again.");
@@ -251,6 +261,9 @@ export function ChatForm() {
     }
   };
   
+  function handleCloseSplit() {
+    setIsSplitLayout(false)
+  }
 
   function handleCopy(messageId, text) {
     navigator.clipboard.writeText(text)
@@ -405,296 +418,423 @@ export function ChatForm() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen">
-        <div className="w-[256px] fixed left-0 top-0 h-full bg-[#191919] overflow-y-auto">
-          <div className="p-4 flex flex-col h-full">
-            <div className="mb-8 flex flex-col space-y-12">
-              <img src="cicadus.png" alt="Cicadus" className="h-8 w-max items-center justify-center" />
-              <div className="flex items-center justify-end">
-                <Button onClick={handleSignOut} variant="ghost" className="text-gray-400 hover:text-white">
-                  <LogOutIcon className="h-4 w-4" />
-                </Button>
-                <Button onClick={createNewChat} variant="ghost" className="flex items-center text-gray-300 hover:bg-[#2D2D2D]">
-                  <DiamondPlus className="h-6 w-6" />
-                </Button>
-              </div>
+    <div className="flex h-screen relative">
+      {/* Sidebar */}
+      <div className="w-[256px] fixed left-0 top-0 h-full bg-[#191919] overflow-y-auto">
+        <div className="p-4 flex flex-col h-full">
+          <div className="mb-8 flex flex-col space-y-12">
+            <img
+              src="cicadus.png"
+              alt="Cicadus"
+              className="h-8 w-max items-center justify-center"
+            />
+            <div className="flex items-center justify-end">
+              <Button
+                onClick={handleSignOut}
+                variant="ghost"
+                className="text-gray-400 hover:text-white"
+              >
+                <LogOutIcon className="h-4 w-4" />
+              </Button>
+              <Button
+                onClick={createNewChat}
+                variant="ghost"
+                className="flex items-center text-gray-300 hover:bg-[#2D2D2D]"
+              >
+                <DiamondPlus className="h-6 w-6" />
+              </Button>
             </div>
-            <h2 className="text-white text-xs mb-2 text-left">Projects</h2>
-            <Button
-              onClick={() => {}}
-              variant="ghost"
-              className="flex items-center justify-start gap-2 text-gray-300 hover:bg-[#2D2D2D] w-full px-2 py-2 mb-6"
-            >
-              <Layout className="h-4 w-4" />
-              <span className="text-sm">New project</span>
-            </Button>
-            {conversations.length > 0 && (
-              <>
-                <div className="w-full flex items-center justify-between mb-3">
-                  <h2 className="text-white text-xs text-left">Recent Chats</h2>
-                </div>
-                {error && (
-                  <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
-                    {error}
-                  </div>
-                )}
-                <div className="space-y-1 w-full">
-                  {conversations.map((conv) => {
-                    const customTitle = conv.title || "Untitled Chat";
-                    return (
-                      <div
-                        key={conv.id}
-                        className={cn(
-                          "flex items-center justify-between p-2 rounded-md cursor-pointer",
-                          currentConversationId === conv.id ? "bg-[#404040]" : "hover:bg-[#303030]"
-                        )}
-                        onClick={() => {
-                          setCurrentConversationId(conv.id);
-                          setConversationWasNew(false);
-                        }}
-                      >
-                        <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteConversation(conv.id);
-                          }}
-                          className="p-1 hover:bg-[#505050] rounded"
-                        >
-                          <Trash2Icon className="h-4 w-4 text-gray-400" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {conversations.length === 0 && <div className="text-gray-500 text-sm text-left mt-4">No chats yet.</div>}
           </div>
-        </div>
-        <div className="flex-1 ml-[256px] flex flex-col">
-          {conversationWasNew ? (
-           <div className="flex flex-col h-full bg-[#1e1e1e] text-white">
-           <header className="flex items-center justify-end p-4">
-             <div className="flex items-center gap-2">
-               <Avatar className="h-8 w-8 bg-orange-500">
-                 <AvatarFallback>A</AvatarFallback>
-               </Avatar>
-             </div>
-           </header>
-           <main className="flex-1 flex flex-col items-center justify-center p-4">
-             <h1 className="text-3xl font-semibold mb-8">What can I help with?</h1>
-             <div className="w-full max-w-3xl relative">
-             <form onSubmit={handleSubmit} className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg">
-                 {uploadedFile && (
-                   <div className="px-4 pt-3">
-                     <div className={cn("inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm", getFileTypeStyles(uploadedFile.name))}>
-                       <PaperclipIcon className="h-3.5 w-3.5" />
-                       <span>{uploadedFile.name}</span>
-                       <button type="button" onClick={() => setUploadedFile(null)} className="ml-1 hover:bg-black/20 rounded p-0.5">
-                         <Square className="h-3.5 w-3.5" />
-                       </button>
-                     </div>
-                   </div>
-                 )}
-                 <AutoResizeTextarea
-                   value={input}
-                   onChange={(e) => setInput(e.target.value)}
-                   placeholder="Ask anything"
-                   className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
-                   rows={1}
-                   onKeyDown={(e) => {
-                     if (e.key === "Enter" && !e.shiftKey) {
-                       e.preventDefault();
-                       handleSubmit(e);
-                     }
-                   }}
-                 />
-                 <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
-                   <div className="flex items-center gap-1">
-                     <input
-                       type="file"
-                       ref={fileInputRef}
-                       onChange={handleFileUpload}
-                       className="hidden"
-                       accept=".txt,.js,.jsx,.ts,.tsx,.md,.json,.csv,.py"
-                     />
-                     <button type="button" onClick={() => fileInputRef.current?.click()} className="p-1 hover:bg-gray-800 rounded-md">
-                       <PaperclipIcon className="h-5 w-5 text-gray-400" />
-                     </button>
-                     <button type="button" className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md">
-                       <SearchIcon className="h-5 w-5 text-gray-400" />
-                       <span className="text-sm text-gray-400">Search</span>
-                     </button>
-                   </div>
-                   <div className="flex items-center gap-1">
-                     <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
-                       <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
-                     </button>
-                     <button
-                       type="submit"
-                       disabled={!input.trim() || isLoading}
-                       className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-                     >
-                       <ArrowUp className="h-5 w-5 text-gray-400" />
-                     </button>
-                   </div>
-                 </div>
-               </form>
-             </div>
-           </main>
-         </div>
-          ) : (
-            <div
-              ref={dropZoneRef}
-              className={cn(
-                "h-full flex flex-col relative",
-                isDragging && "after:absolute after:inset-0 after:bg-[#353535]/50 after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
-              )}
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-            >
-              {isDragging && (
-                <div className="absolute inset-0 flex items-center justify-center z-[51] pointer-events-none">
-                  <div className="bg-[#1E1E1E] px-6 py-4 rounded-lg border border-[#7AB627] shadow-xl">
-                    <p className="text-[#7AB627] text-lg font-medium">Drop your file here</p>
-                  </div>
-                </div>
-              )}
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto scrollbar-none pb-32">
-                <div className="min-h-full py-4 space-y-6 max-w-[800px] mx-auto px-4">
-                  {messages.map((m) => (
-                    <div key={m.id} data-message className={cn("w-full flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                      <div
-                        className={cn(
-                          "max-w-[85%] w-fit",
-                          m.role === "user"
-                            ? m.isFileIndicator
-                              ? "bg-[#2D2D2D] text-gray-300 py-2 px-3 rounded-xl border border-[#404040]"
-                              : "bg-[#393939] text-white py-3 px-4 rounded-3xl"
-                            : "bg-transparent text-[#C5C5C5] py-3 px-4"
-                        )}
-                      >
-                        {m.role === "assistant" && m.id === currentMessageId ? (
-                          <TypingAnimation
-                            text={m.content}
-                            speed={30}
-                            isGenerating={isGenerating}
-                            onComplete={() => {
-                              setIsGenerating(false);
-                              setCurrentMessageId(null);
-                            }}
-                          />
-                        ) : (
-                          <div className={m.role === "assistant" ? "prose prose-invert max-w-none" : ""}>
-                            {m.role === "assistant" ? (
-                              <div className="relative">
-                                <ReactMarkdown components={markdownComponents}>{m.content}</ReactMarkdown>
-                                <div className="flex space-x-2 mt-2 text-gray-300">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <button onClick={() => handleCopy(m.id, m.content)} className="p-1 hover:bg-gray-600 rounded-md">
-                                        {copiedMessageId === m.id ? <Check className="w-4 h-4 text-green-400" /> : <Clipboard className="w-4 h-4" />}
-                                      </button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Copy to clipboard</TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <button onClick={() => handleFeedback("up", m.id)} className="p-1 hover:bg-gray-600 rounded-md">
-                                        <ThumbsUp className="w-4 h-4" />
-                                      </button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Mark as good response</TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <button onClick={() => handleFeedback("down", m.id)} className="p-1 hover:bg-gray-600 rounded-md">
-                                        <ThumbsDown className="w-4 h-4" />
-                                      </button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Mark as bad response</TooltipContent>
-                                  </Tooltip>
-                                </div>
-                              </div>
-                            ) : (
-                              m.content
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={messagesEndRef} style={{ height: "100px" }} />
-                </div>
+          <h2 className="text-white text-xs mb-2 text-left">Projects</h2>
+          <Button
+            onClick={() => {}}
+            variant="ghost"
+            className="flex items-center justify-start gap-2 text-gray-300 hover:bg-[#2D2D2D] w-full px-2 py-2 mb-6"
+          >
+            <Layout className="h-4 w-4" />
+            <span className="text-sm">New project</span>
+          </Button>
+          {conversations.length > 0 && (
+            <>
+              <div className="w-full flex items-center justify-between mb-3">
+                <h2 className="text-white text-xs text-left">Recent Chats</h2>
               </div>
-              <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-6">
-                <div className="max-w-[800px] mx-auto px-4">
-                  <form onSubmit={handleSubmit} className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg">
-                    {uploadedFile && (
-                      <div className="px-4 pt-3">
-                        <div className={cn("inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm", getFileTypeStyles(uploadedFile.name))}>
-                          <PaperclipIcon className="h-3.5 w-3.5" />
-                          <span>{uploadedFile.name}</span>
-                          <button type="button" onClick={() => setUploadedFile(null)} className="ml-1 hover:bg-black/20 rounded p-0.5">
-                            <Square className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <AutoResizeTextarea
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask anything"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
-                      rows={1}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSubmit(e);
-                        }
+              {error && (
+                <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                  {error}
+                </div>
+              )}
+              <div className="space-y-1 w-full">
+                {conversations.map((conv) => {
+                  const customTitle = conv.title || "Untitled Chat";
+                  return (
+                    <div
+                      key={conv.id}
+                      className={cn(
+                        "flex items-center justify-between p-2 rounded-md cursor-pointer",
+                        currentConversationId === conv.id
+                          ? "bg-[#404040]"
+                          : "hover:bg-[#303030]"
+                      )}
+                      onClick={() => {
+                        setCurrentConversationId(conv.id);
+                        setConversationWasNew(false);
                       }}
-                    />
-                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="file"
-                          ref={fileInputRef}
-                          onChange={handleFileUpload}
-                          className="hidden"
-                          accept=".txt,.js,.jsx,.ts,.tsx,.md,.json,.csv,.py"
-                        />
-                        <button type="button" onClick={() => fileInputRef.current?.click()} className="p-1 hover:bg-gray-800 rounded-md">
-                          <PaperclipIcon className="h-5 w-5 text-gray-400" />
-                        </button>
-                        <button type="button" className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md">
-                          <SearchIcon className="h-5 w-5 text-gray-400" />
-                          <span className="text-sm text-gray-400">Search</span>
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button type="button" className="p-1 hover:bg-gray-800 rounded-md">
-                          <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!input.trim() || isLoading}
-                          className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <ArrowUp className="h-5 w-5 text-gray-400" />
-                        </button>
-                      </div>
+                    >
+                      <span className="text-gray-300 text-sm truncate text-left">
+                        {customTitle}
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteConversation(conv.id);
+                        }}
+                        className="p-1 hover:bg-[#505050] rounded"
+                      >
+                        <Trash2Icon className="h-4 w-4 text-gray-400" />
+                      </button>
                     </div>
-                  </form>
-                  <div className="text-center mt-2 text-xs text-gray-300">ChatGPT can make mistakes. Check important info.</div>
-                </div>
+                  );
+                })}
               </div>
+            </>
+          )}
+          {conversations.length === 0 && (
+            <div className="text-gray-500 text-sm text-left mt-4">
+              No chats yet.
             </div>
           )}
         </div>
       </div>
-    </TooltipProvider>
+      {/* Main Chat Form */}
+      <div className="flex-1 ml-[256px] flex flex-col">
+        {conversationWasNew ? (
+          <div className="flex flex-col h-full bg-[#1e1e1e] text-white">
+            <header className="flex items-center justify-end p-4">
+              <div className="flex items-center gap-2">
+                <Avatar className="h-8 w-8 bg-orange-500">
+                  <AvatarFallback>A</AvatarFallback>
+                </Avatar>
+              </div>
+            </header>
+            <main className="flex-1 flex flex-col items-center justify-center p-4">
+              <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
+                Welcome Scholar
+              </h1>
+              <div className="w-full max-w-3xl relative">
+                <form
+                  onSubmit={handleSubmit}
+                  className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg"
+                >
+                  {uploadedFile && (
+                    <div className="px-4 pt-3">
+                      <div
+                        className={cn(
+                          "inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm",
+                          getFileTypeStyles(uploadedFile.name)
+                        )}
+                      >
+                        <PaperclipIcon className="h-3.5 w-3.5" />
+                        <span>{uploadedFile.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setUploadedFile(null)}
+                          className="ml-1 hover:bg-black/20 rounded p-0.5"
+                        >
+                          <Square className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <AutoResizeTextarea
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="Ask anything"
+                    className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
+                    rows={1}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSubmit(e);
+                      }
+                    }}
+                  />
+                  <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={handleFileUpload}
+                        className="hidden"
+                        accept=".txt,.js,.jsx,.ts,.tsx,.md,.json,.csv,.py"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="p-1 hover:bg-gray-800 rounded-md"
+                      >
+                        <PaperclipIcon className="h-5 w-5 text-gray-400" />
+                      </button>
+                      {citationTreeData && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCitationPopup(true)}
+                          className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
+                        >
+                          <SearchIcon className="h-5 w-5 text-gray-400" />
+                          <span className="text-sm text-gray-400">Show Tree</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="p-1 hover:bg-gray-800 rounded-md"
+                      >
+                        <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!input.trim() || isLoading}
+                        className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <ArrowUp className="h-5 w-5 text-gray-400" />
+                      </button>
+                    </div>
+                  </div>
+                </form>
+                <div className="text-center mt-2 text-xs text-gray-300">
+                  ChatGPT can make mistakes. Check important info.
+                </div>
+              </div>
+            </main>
+          </div>
+        ) : (
+          <div
+            ref={dropZoneRef}
+            className={cn(
+              "h-full flex flex-col relative",
+              isDragging &&
+                "after:absolute after:inset-0 after:bg-[#353535]/50 after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
+            )}
+            onDragEnter={handleDragEnter}
+            onDragLeave={handleDragLeave}
+            onDragOver={handleDragOver}
+            onDrop={handleDrop}
+          >
+            {isDragging && (
+              <div className="absolute inset-0 flex items-center justify-center z-[51] pointer-events-none">
+                <div className="bg-[#1E1E1E] px-6 py-4 rounded-lg border border-[#7AB627] shadow-xl">
+                  <p className="text-[#7AB627] text-lg font-medium">Drop your file here</p>
+                </div>
+              </div>
+            )}
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 overflow-y-auto scrollbar-none pb-32"
+            >
+              <div className="min-h-full py-4 space-y-6 max-w-[800px] mx-auto px-4">
+                {messages.map((m) => (
+                  <div
+                    key={m.id}
+                    data-message
+                    className={cn(
+                      "w-full flex",
+                      m.role === "user" ? "justify-end" : "justify-start"
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "max-w-[85%] w-fit",
+                        m.role === "user"
+                          ? m.isFileIndicator
+                            ? "bg-[#2D2D2D] text-gray-300 py-2 px-3 rounded-xl border border-[#404040]"
+                            : "bg-[#393939] text-white py-3 px-4 rounded-3xl"
+                          : "bg-transparent text-[#C5C5C5] py-3 px-4"
+                      )}
+                    >
+                      {m.role === "assistant" && m.id === currentMessageId ? (
+                        <TypingAnimation
+                          text={m.content}
+                          speed={30}
+                          isGenerating={isGenerating}
+                          onComplete={() => {
+                            setIsGenerating(false);
+                            setCurrentMessageId(null);
+                          }}
+                        />
+                      ) : (
+                        <div
+                          className={
+                            m.role === "assistant"
+                              ? "prose prose-invert max-w-none"
+                              : ""
+                          }
+                        >
+                          {m.role === "assistant" ? (
+                            <div className="relative">
+                              <ReactMarkdown components={markdownComponents}>
+                                {m.content}
+                              </ReactMarkdown>
+                              <div className="flex space-x-2 mt-2 text-gray-300">
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      onClick={() =>
+                                        handleCopy(m.id, m.content)
+                                      }
+                                      className="p-1 hover:bg-gray-600 rounded-md"
+                                    >
+                                      {copiedMessageId === m.id ? (
+                                        <Check className="w-4 h-4 text-green-400" />
+                                      ) : (
+                                        <Clipboard className="w-4 h-4" />
+                                      )}
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Copy to clipboard
+                                  </TooltipContent>
+                                </Tooltip>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      onClick={() => handleFeedback("up", m.id)}
+                                      className="p-1 hover:bg-gray-600 rounded-md"
+                                    >
+                                      <ThumbsUp className="w-4 h-4" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Mark as good response
+                                  </TooltipContent>
+                                </Tooltip>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      onClick={() => handleFeedback("down", m.id)}
+                                      className="p-1 hover:bg-gray-600 rounded-md"
+                                    >
+                                      <ThumbsDown className="w-4 h-4" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Mark as bad response
+                                  </TooltipContent>
+                                </Tooltip>
+                              </div>
+                            </div>
+                          ) : (
+                            m.content
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div ref={messagesEndRef} style={{ height: "100px" }} />
+              </div>
+            </div>
+            <div className="fixed bottom-0 left-[256px] right-0 bg-[#1E1E1E] py-6">
+              <div className="max-w-[800px] mx-auto px-4">
+                <form
+                  onSubmit={handleSubmit}
+                  className="relative flex flex-col bg-[#353535] rounded-2xl shadow-lg"
+                >
+                  {uploadedFile && (
+                    <div className="px-4 pt-3">
+                      <div
+                        className={cn(
+                          "inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm",
+                          getFileTypeStyles(uploadedFile.name)
+                        )}
+                      >
+                        <PaperclipIcon className="h-3.5 w-3.5" />
+                        <span>{uploadedFile.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setUploadedFile(null)}
+                          className="ml-1 hover:bg-black/20 rounded p-0.5"
+                        >
+                          <Square className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <AutoResizeTextarea
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="Ask anything"
+                    className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
+                    rows={1}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSubmit(e);
+                      }
+                    }}
+                  />
+                  <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={handleFileUpload}
+                        className="hidden"
+                        accept=".txt,.js,.jsx,.ts,.tsx,.md,.json,.csv,.py"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="p-1 hover:bg-gray-800 rounded-md"
+                      >
+                        <PaperclipIcon className="h-5 w-5 text-gray-400" />
+                      </button>
+                      {citationTreeData && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCitationPopup(true)}
+                          className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
+                        >
+                          <SearchIcon className="h-5 w-5 text-gray-400" />
+                          <span className="text-sm text-gray-400">Show Tree</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="p-1 hover:bg-gray-800 rounded-md"
+                      >
+                        <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!input.trim() || isLoading}
+                        className="p-1 hover:bg-gray-800 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <ArrowUp className="h-5 w-5 text-gray-400" />
+                      </button>
+                    </div>
+                  </div>
+                </form>
+                <div className="text-center mt-2 text-xs text-gray-300">
+                  ChatGPT can make mistakes. Check important info.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      {/* Render Citation Tree Popup */}
+      {showCitationPopup && citationTreeData && (
+        <CitationTreePopup
+          citationTree={citationTreeData}
+          onClose={() => setShowCitationPopup(false)}
+          // Optionally pass additional props (e.g., onSelectPaper, showOptimalPath)
+        />
+      )}
+    </div>
+  </TooltipProvider>
   );
 }

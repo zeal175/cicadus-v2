@@ -4,6 +4,8 @@ import { extractTopic } from "@/lib/topicExtractor";
 import { searchArxiv } from "@/lib/paper_search/arxiv";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { supabase } from "@/lib/supabase";
+import { buildCitationTree } from "@/lib/paper_search/citationGraph";
+
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
@@ -14,22 +16,27 @@ function formatPaper(paper, index) {
     ? paper.authors.join(", ")
     : "Unknown Authors";
   const abstract = paper.abstract || "No abstract available.";
+  const year = paper.year || "Unknown Year";
+  const citations = paper.citations || "N/A";
   let link = "No link available";
+
   if (paper.source === "Arxiv") {
     if (paper.doi) {
-      link = paper.doi.startsWith("http") ? paper.doi : `https://arxiv.org/abs/${paper.doi}`;
+      link = paper.doi.startsWith("http")
+        ? paper.doi
+        : `https://arxiv.org/abs/${paper.doi}`;
     }
   } else {
-  
     if (paper.doi) {
       link = `${paper.doi}`;
     }
-    
   }
   return `Paper ${index + 1}:
 Title: ${title}
 Authors: ${authors}
+Year: ${year}
 Abstract: ${abstract}
+Citations: ${citations}
 Link: ${link}`;
 }
 
@@ -81,36 +88,50 @@ export async function POST(request) {
       .map((paper, idx) => formatPaper(paper, idx))
       .join("\n\n");
     console.log("Formatted paper data string:", paperDataString);
-    
+
+
+    // Upsert each paper into Supabase
     for (const paper of papers) {
-      const { title, authors, abstract, link } = paper;
-    
+      const { title, authors, abstract, year, citations, references, doi, source } = paper;
+      let link = "No link available";
+      if (source === "Arxiv") {
+        if (doi) {
+          link = doi.startsWith("http") ? doi : `https://arxiv.org/abs/${doi}`;
+        }
+      } else {
+        if (doi) {
+          link = `https://doi.org${doi}`;
+        }
+      }
+      const payload = {
+        id: paper.id, // use the internal paper identifier if available
+        title,
+        authors: Array.isArray(authors) ? authors.join(", ") : (authors || "Unknown Authors"),
+        abstract,
+        year,
+        citations,
+        references, // Ensure this is JSON-serializable
+        link,
+        topic,
+      };
+
       const { data, error } = await supabase
         .from("research_papers")
-        .upsert(
-          {
-            title,
-            authors,
-            abstract,
-            link,
-          },
-          {
-            onConflict: "title", 
-            ignoreDuplicates: true, 
-          }
-        )
+        .upsert(payload, {
+          onConflict: "title",
+          ignoreDuplicates: true,
+        })
         .select("*");
-    
+
       if (error) {
         console.error("Upsert error:", error);
       } else {
         console.log("Inserted or skipped paper:", data);
       }
     }
-    
 
     // Build the final prompt for Gemini
-    const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, authors,a simplified abstract and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
+    const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, authors, a simplified abstract, and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
     console.log("Constructed final prompt for Gemini:", finalPrompt);
 
     // Call Gemini's generative model with the final prompt
@@ -118,9 +139,16 @@ export async function POST(request) {
     const responseText = await result.response.text();
     console.log("Received response from Gemini:", responseText);
 
+    // Build citation tree using the first paper as the root (using id or doi)
+    const rootIdentifier = papers[0].id || papers[0].doi;
+    const citationTree = buildCitationTree(rootIdentifier, papers);
+    console.log("Built citation tree:", citationTree);
+
+    // Return the research response along with the citation tree data
     return NextResponse.json({
       content: responseText,
       id: crypto.randomUUID(),
+      citationTree,
     });
   } catch (error) {
     console.error("Research API Error:", error);
