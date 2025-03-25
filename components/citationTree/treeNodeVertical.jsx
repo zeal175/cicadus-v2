@@ -25,18 +25,18 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
       {/* Paper Node */}
       <div
         className={cn(
-          "w-64 p-3 rounded-md transition-all duration-300 cursor-pointer",
+          "w-64 p-4 rounded-md transition-all duration-300 cursor-pointer",
           isHighlighted
-            ? "bg-emerald-950/40 border-t-4 border-emerald-500 hover:bg-emerald-950/60 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
-            : "hover:bg-gray-800/50 border-t border-gray-700",
+            ? "bg-[#1A1A1A] border-t-4 border-emerald-500 hover:bg-[#1F1F1F] shadow-[0_0_12px_rgba(16,185,129,0.15)]"
+            : "bg-[#141414] hover:bg-[#1A1A1A] border-t border-gray-800",
         )}
         onClick={() => onSelectPaper(node)}
       >
         <div className="flex justify-between items-start mb-2">
           <div
             className={cn(
-              "h-7 w-7 rounded-full flex items-center justify-center transition-transform duration-300 hover:scale-110",
-              isHighlighted ? "bg-emerald-500 text-emerald-950" : "bg-gray-600 text-gray-200",
+              "h-7 w-7 rounded-full flex items-center justify-center",
+              isHighlighted ? "bg-emerald-500 text-black" : "bg-gray-800 text-gray-300",
             )}
           >
             <FileText className="h-3.5 w-3.5" />
@@ -46,7 +46,12 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 p-0 text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+              className={cn(
+                "h-6 w-6 p-0 transition-colors",
+                isHighlighted
+                  ? "text-emerald-400 hover:text-emerald-300 hover:bg-black/40"
+                  : "text-gray-500 hover:text-gray-300 hover:bg-black/40",
+              )}
               onClick={(e) => {
                 e.stopPropagation()
                 setExpanded(!expanded)
@@ -63,18 +68,29 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
         </div>
 
         <div className="flex flex-col">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className={cn("font-medium", isHighlighted ? "text-emerald-300" : "text-gray-200")}>
-              {node.title}
-            </span>
+          <h3 className={cn("font-medium text-base", isHighlighted ? "text-white" : "text-gray-200")}>{node.title}</h3>
+
+          <div className="mt-1">
+            <span className="text-sm text-gray-400">{node.authors}</span>
           </div>
-          <div className="flex justify-between items-center mt-1">
-            <span className="text-xs text-gray-400">{node.authors}</span>
-            <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 bg-gray-800 border-gray-700">
+
+          <div className="flex justify-between items-center mt-2">
+            <span className={cn("text-xs", isHighlighted ? "text-emerald-400" : "text-gray-500")}>
+              {node.citations} citations
+            </span>
+
+            <Badge
+              variant="outline"
+              className={cn(
+                "text-xs px-1.5 py-0 h-5",
+                isHighlighted
+                  ? "bg-[#1A1A1A] text-emerald-300 border-gray-800"
+                  : "bg-[#141414] text-gray-400 border-gray-800",
+              )}
+            >
               {node.year}
             </Badge>
           </div>
-          <div className="text-xs text-gray-500 mt-1 text-right">{node.citations} citations</div>
         </div>
       </div>
 
@@ -93,7 +109,7 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
           }}
         >
           {/* Vertical line from parent */}
-          <div className={cn("w-0.5 h-8", isHighlighted ? "bg-emerald-500" : "bg-gray-700")} />
+          <div className={cn("w-0.5 h-8", isHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70")} />
 
           {/* Connection structure for multiple children */}
           {childCount > 1 && (
@@ -102,7 +118,7 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
               <div
                 className={cn(
                   "absolute h-0.5 top-0 left-0 right-0 w-full",
-                  isHighlighted ? "bg-emerald-500" : "bg-gray-700",
+                  isHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70",
                 )}
               />
 
@@ -113,7 +129,7 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
                   return (
                     <div
                       key={`vline-${child.id}`}
-                      className={cn("w-0.5 h-8 absolute", childIsHighlighted ? "bg-emerald-500" : "bg-gray-700")}
+                      className={cn("w-0.5 h-8 absolute", childIsHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70")}
                       style={{
                         left: `${index * 280 + 140}px`,
                       }}
@@ -129,7 +145,7 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
             <div
               className={cn(
                 "w-0.5 h-8",
-                showOptimalPath && node.children[0].isOptimalPath ? "bg-emerald-500" : "bg-gray-700",
+                showOptimalPath && node.children[0].isOptimalPath ? "bg-emerald-500/70" : "bg-gray-800/70",
               )}
             />
           )}

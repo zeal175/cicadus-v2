@@ -51,18 +51,6 @@ export async function POST(request) {
       console.log("Gemini response:", responseText);
 
       // Optionally, trigger an asynchronous embeddings job.
-      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-      fetch(`${siteUrl}/api/embeddings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: responseText,
-          messageId: null,
-        }),
-      }).catch((err) => {
-        console.error("Embedding job error:", err);
-      });
-
       return NextResponse.json({
         role: "assistant",
         content: responseText,

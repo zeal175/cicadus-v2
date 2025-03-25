@@ -19,29 +19,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
-import {
-  Drawer,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerTitle,
-  DrawerTrigger,
-} from "@/components/ui/drawer"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Switch } from "@/components/ui/switch"
-import { Input } from "@/components/ui/input"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
-
-//import { sampleCitationData } from "./data/sample-data"
 import TreeNodeHorizontal from "./treeNodeHorizontal"
 import TreeNodeVertical from "./treeNodeVertical"
 import PaperDetails from "./paperDetails"
@@ -51,19 +29,48 @@ import ZoomControls from "./zoomControls"
 import OptimalPathToggle from "./optimalPath"
 
 export default function CitationTree({
-  data, // tree data passed from backend
+  citationId,
   defaultShowOptimalPath = true,
   defaultExpandAll = false,
 }) {
-  const [showOptimalPath, setShowOptimalPath] = useState(defaultShowOptimalPath);
-  const [layoutMode, setLayoutMode] = useState("vertical"); // Default to vertical
-  const [zoomLevel, setZoomLevel] = useState(100);
-  const [selectedPaper, setSelectedPaper] = useState(null);
-  const [expandAll, setExpandAll] = useState(defaultExpandAll);
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [showOptimalPath, setShowOptimalPath] = useState(defaultShowOptimalPath)
+  const [layoutMode, setLayoutMode] = useState("vertical")
+  const [zoomLevel, setZoomLevel] = useState(100)
+  const [selectedPaper, setSelectedPaper] = useState(null)
+  const [expandAll, setExpandAll] = useState(defaultExpandAll)
+
+  useEffect(() => {
+    async function fetchTree() {
+      try {
+        const encodedId = encodeURIComponent(citationId)
+        const res = await fetch(`/api/citationTree/${encodedId}`)
+
+        if (!res.ok) {
+          const errorText = await res.text()
+          console.error("API error response:", errorText)
+          throw new Error(`Failed to fetch citation tree: ${res.status}`)
+        }
+
+        const result = await res.json()
+        setData(result.tree)
+      } catch (err) {
+        console.error("Error fetching citation tree:", err)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    if (citationId) fetchTree()
+  }, [citationId])
+
+  if (loading) return <div className="text-white p-4">Loading Citation...</div>
+  if (!data) return <div className="text-white p-4">No citation data available.</div>
 
   return (
-    <div className="dark min-h-screen bg-[#1E1E1E] text-gray-100 py-6 px-4">
-      <Card className="max-w-7xl mx-auto bg-gray-900/60 border-gray-800 shadow-xl">
+    <div className="min-h-screen bg-[#1E1E1E] text-gray-100 py-6 px-4">
+      <Card className="max-w-7xl mx-auto bg-[#1E1E1E] border border-emerald-600/50 shadow-xl">
         <CardHeader className="border-b border-gray-800">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
             <div>
@@ -77,20 +84,18 @@ export default function CitationTree({
                 Explore the relationships between academic papers and their citations
               </CardDescription>
             </div>
-            <div className="flex items-center gap-2">
-              <SettingsMenu
-                showOptimalPath={showOptimalPath}
-                setShowOptimalPath={setShowOptimalPath}
-                layoutMode={layoutMode}
-                setLayoutMode={setLayoutMode}
-                expandAll={expandAll}
-                setExpandAll={setExpandAll}
-              />
-            </div>
+            <SettingsMenu
+              showOptimalPath={showOptimalPath}
+              setShowOptimalPath={setShowOptimalPath}
+              layoutMode={layoutMode}
+              setLayoutMode={setLayoutMode}
+              expandAll={expandAll}
+              setExpandAll={setExpandAll}
+            />
           </div>
         </CardHeader>
 
-        <div className="border-b border-gray-800 px-6 py-2">
+        <div className="border-b border-gray-800 px-6 py-3">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <OptimalPathToggle showOptimalPath={showOptimalPath} setShowOptimalPath={setShowOptimalPath} />
@@ -100,7 +105,7 @@ export default function CitationTree({
           </div>
         </div>
 
-        <div className="grid md:grid-cols-[1fr_300px]">
+        <div className="grid md:grid-cols-[1fr_320px]">
           <CardContent className="pt-6 pb-2 px-4">
             <div
               className={cn(
@@ -153,5 +158,5 @@ export default function CitationTree({
         </CardFooter>
       </Card>
     </div>
-  );
+  )
 }

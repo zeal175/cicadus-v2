@@ -51,6 +51,10 @@ export function ChatForm() {
   const [showCitationPopup, setShowCitationPopup] = useState(false);
   const [citationTreeData, setCitationTreeData] = useState(null);
   const [isSplitLayout, setIsSplitLayout] = useState(false);
+  const [isLoadingTree, setIsLoadingTree] = useState(false);
+  const [citationId, setCitationId] = useState(null);
+
+
   
 
   const { user, loading: authLoading, signOut } = useAuth();
@@ -103,6 +107,7 @@ export function ChatForm() {
       setCurrentConversationId(conversation.id);
       setMessages([]);
       setConversationWasNew(true);
+      setCitationId(null);
     } catch (error) {
       console.error('Error creating conversation:', error);
     }
@@ -227,10 +232,23 @@ export function ChatForm() {
         const errorData = await response.json();
         throw new Error(errorData.error || "API request failed");
       }
+
+    
+      
   
       // Get the final assistant content
       const data = await response.json();
       const assistantContent = data.content?.trim() || "No response received.";
+      const citationId =  data.citationTree?.id || data.citationTree?.doi;
+      setCitationTreeData(data.citationTree);
+      
+      if (citationId) {
+        setCitationTreeData(data.citationTree);
+        setIsSplitLayout(true); // or trigger full-page view
+      }
+
+      setCitationId(citationId);
+      
       const assistantMessage = {
         id: data.id || Date.now().toString(),
         role: "assistant",
@@ -246,8 +264,9 @@ export function ChatForm() {
       // Save assistant message to DB
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
        // If this is a research query and a citation tree was returned, store it in state
-      if (isResearch && data.citationTree) {
-        setCitationTreeData(data.citationTree)
+       if (isResearch && data.citationTree) {
+        setCitationTreeData(data.citationTree);
+        setCitationId(data.citationId); // ✅ set citationId
         setIsSplitLayout(true);
       }
     } catch (error) {
@@ -258,6 +277,26 @@ export function ChatForm() {
     } finally {
       setIsLoading(false);
       setIsGenerating(false);
+    }
+  };
+
+  const fetchCitationTree = async (citationId) => {
+    try {
+      setIsLoadingTree(true);
+      setShowCitationPopup(true);
+  
+      const cleanId = citationId.replace("https://arxiv.org/abs/", "");
+      const res = await fetch(`/api/citationTree/${cleanId}`);
+      const data = await res.json();
+  
+      if (!res.ok) throw new Error(data.error || "Failed to load citation tree");
+  
+      setCitationTreeData(data.tree);
+    } catch (err) {
+      console.error("Citation Tree Error:", err);
+      alert("Failed to load citation tree. Please try again.");
+    } finally {
+      setIsLoadingTree(false);
     }
   };
   
@@ -790,10 +829,10 @@ export function ChatForm() {
                       >
                         <PaperclipIcon className="h-5 w-5 text-gray-400" />
                       </button>
-                      {citationTreeData && (
+                      {citationId && (
                         <button
                           type="button"
-                          onClick={() => setShowCitationPopup(true)}
+                          onClick={() => fetchCitationTree(citationId)}
                           className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
                         >
                           <SearchIcon className="h-5 w-5 text-gray-400" />
@@ -830,6 +869,7 @@ export function ChatForm() {
       {showCitationPopup && citationTreeData && (
         <CitationTreePopup
           citationTree={citationTreeData}
+          citationId={citationId}
           onClose={() => setShowCitationPopup(false)}
           // Optionally pass additional props (e.g., onSelectPaper, showOptimalPath)
         />
