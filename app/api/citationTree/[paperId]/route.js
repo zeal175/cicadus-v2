@@ -1,20 +1,29 @@
 import { NextResponse } from "next/server";
-import { buildCitationTree } from "@/lib/paper_search/citationGraph";
+import { supabase } from "@/lib/supabase";
 
 export async function GET(request, context) {
   try {
-    const { paperId } = await context.params; // ✅ Await context.params
-    const citationId = decodeURIComponent(paperId); // Handle encoded URLs like arxiv.org/abs/...
+    // Await the params before using them.
+    const params = await context.params;
+    const { paperId } = params;
+    const decodedPaperId = decodeURIComponent(paperId);
+    console.log("Fetching stored citation tree for:", decodedPaperId);
+    
+    const { data, error } = await supabase
+      .from("citation_trees")
+      .select("*")
+      .eq("paper_id", decodedPaperId)
+      .single();
 
-    const tree = await buildCitationTree(citationId, 3);
-
-    if (!tree) {
+    if (error || !data) {
+      console.warn(`Citation tree for "${decodedPaperId}" not found in the database.`);
       return NextResponse.json({ error: "Citation tree not found" }, { status: 404 });
     }
-
-    return NextResponse.json({ tree });
+    
+    console.log("Retrieved citation tree:", data.tree);
+    return NextResponse.json({ tree: data.tree });
   } catch (err) {
-   
+    console.error("Error in GET /api/citationTree:", err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

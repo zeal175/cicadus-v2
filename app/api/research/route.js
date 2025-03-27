@@ -6,7 +6,7 @@ import { searchCrossref } from "@/lib/paper_search/crossref";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { supabase } from "@/lib/supabase";
 import { buildCitationTree } from "@/lib/paper_search/citationGraph";
-import { Console } from "console";
+import { SemanticCitations } from "@/lib/paper_search/semanticCitations";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
@@ -80,7 +80,33 @@ export async function POST(request) {
       }
     }
 
+    // For each arXiv paper, try to fetch citations from Semantic Scholar
+    // Helper function to extract a clean arXiv ID without the version
+   // Helper to extract a clean arXiv ID without version info
+function extractCleanArxivId(doi) {
+  // This regex captures the numeric portion of the arXiv ID (e.g., "2203.06113") and ignores the version (e.g., "v1")
+  const match = doi.match(/abs\/(\d{4}\.\d{4,5})(v\d+)?/);
+  return match ? match[1] : doi.split("/").pop();
+}
 
+for (const paper of papers) {
+  if (paper.source === "Arxiv" && paper.doi && paper.doi.includes("arxiv.org")) {
+    const rawId = paper.doi.split("/").pop();  // e.g., "2203.06113v1"
+    const cleanId = rawId.replace(/v\d+$/, "");  // e.g., "2203.06113"
+    console.log(`Fetching citations for arXiv ID: ${cleanId}`);
+    // Call SemanticCitations with just the clean numeric id (without prefix)
+    const semanticCitations = await SemanticCitations(cleanId);
+    if (semanticCitations.length > 0) {
+      console.log(`Found ${semanticCitations.length} citations for ${cleanId}`);
+      // Set citation count as the length and use semantic citations as children
+      paper.citations = semanticCitations.length;
+      paper.references = semanticCitations;
+    }
+  }
+}
+
+
+    // If no papers were found, return a fallback message.
     if (!papers || papers.length === 0) {
       const failMessage = "No papers could be found for this query, Please provide a more detailed context.";
       const result = await model.generateContent(failMessage);
@@ -91,21 +117,22 @@ export async function POST(request) {
         id: crypto.randomUUID(),
       });
     }
+
+
     const paperDataString = papers
       .map((paper, idx) => formatPaper(paper, idx))
       .join("\n\n");
 
+    // Upsert each paper into Supabase (logic as before)
     for (const paper of papers) {
       const { title, authors, abstract, year, citations, references, doi, source } = paper;
       let link = "No link available";
-
       if (source === "Arxiv") {
         link = doi?.startsWith("http") ? doi : `https://arxiv.org/abs/${doi}`;
       } else {
-        link = doi ? `https://doi.org${doi}` : "No link available";
+        link = doi ? `https://doi.org${doi}` : "Unknown";
       }
-
-      const cleanDoi = doi?.replace("https://arxiv.org/abs/", "");
+      const cleanDoi = doi?.replace("https://arxiv.org/abs/", "") || paper.id || crypto.randomUUID();
       const rootIdentifier = cleanDoi || paper.id;
 
       const payload = {
@@ -114,12 +141,18 @@ export async function POST(request) {
         title,
         authors: Array.isArray(authors) ? authors.join(", ") : (authors || "Unknown Authors"),
         abstract,
-        year,
+        year: new Date(year).toLocaleDateString("en-US", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        }),
         citations,
         reference_data: references,
         link,
         topic,
       };
+
+
 
       const { error } = await supabase
         .from("research_papers")
@@ -151,6 +184,18 @@ export async function POST(request) {
     const citationTree = await buildCitationTree(rootIdentifier, allResearchData);
     console.log("Built citation tree:", citationTree);
 
+    const { error: treeUpsertError } = await supabase
+      .from("citation_trees")
+      .upsert({
+        paper_id: rootIdentifier,  // Use your rootIdentifier as the key
+        tree: citationTree,
+        updated_at: new Date()
+      }, { onConflict: "paper_id" });
+
+    if (treeUpsertError) {
+      console.error("Error upserting citation tree:", treeUpsertError);
+    }
+
     return NextResponse.json({
       content: responseText,
       id: crypto.randomUUID(),
@@ -166,4 +211,3 @@ export async function POST(request) {
     );
   }
 }
-

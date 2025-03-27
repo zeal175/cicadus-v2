@@ -1,22 +1,6 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import {
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  HelpCircle,
-  Search,
-  LayoutGrid,
-  LayoutTemplate,
-  Route,
-  Download,
-  Share2,
-  Filter,
-  X,
-  ArrowUpDown,
-} from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -28,11 +12,7 @@ import SettingsMenu from "./settingsMenu"
 import ZoomControls from "./zoomControls"
 import OptimalPathToggle from "./optimalPath"
 
-export default function CitationTree({
-  citationId,
-  defaultShowOptimalPath = true,
-  defaultExpandAll = false,
-}) {
+export default function CitationTree({ citationId, defaultShowOptimalPath = true, defaultExpandAll = false }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [showOptimalPath, setShowOptimalPath] = useState(defaultShowOptimalPath)
@@ -46,24 +26,22 @@ export default function CitationTree({
       try {
         const encodedId = encodeURIComponent(citationId)
         const res = await fetch(`/api/citationTree/${encodedId}`)
-
-        if (!res.ok) {
-          const errorText = await res.text()
-          console.error("API error response:", errorText)
-          throw new Error(`Failed to fetch citation tree: ${res.status}`)
-        }
-
         const result = await res.json()
+        console.log("Fetched tree:", result)
         setData(result.tree)
-      } catch (err) {
-        console.error("Error fetching citation tree:", err)
+      } catch (error) {
+        console.error("Error fetching citation tree:", error)
       } finally {
         setLoading(false)
       }
     }
-
     if (citationId) fetchTree()
   }, [citationId])
+
+  // For debugging: log the fetched data whenever it changes
+  useEffect(() => {
+    console.log("Citation tree data:", data)
+  }, [data])
 
   if (loading) return <div className="text-white p-4">Loading Citation...</div>
   if (!data) return <div className="text-white p-4">No citation data available.</div>
@@ -110,7 +88,7 @@ export default function CitationTree({
             <div
               className={cn(
                 "overflow-auto rounded-md bg-[#1E1E1E]/90 transition-all duration-300",
-                layoutMode === "horizontal" ? "max-h-[65vh]" : "max-h-[75vh]"
+                layoutMode === "horizontal" ? "max-h-[65vh]" : "max-h-[75vh]",
               )}
               style={{
                 transform: `scale(${zoomLevel / 100})`,
@@ -123,14 +101,14 @@ export default function CitationTree({
                     node={data}
                     level={0}
                     showOptimalPath={showOptimalPath}
-                    expandAll={expandAll}
+                    expandAll={true}  // For testing, force expand all
                     onSelectPaper={setSelectedPaper}
                   />
                 ) : (
                   <TreeNodeVertical
                     node={data}
                     showOptimalPath={showOptimalPath}
-                    expandAll={expandAll}
+                    expandAll={true}  // For testing, force expand all
                     onSelectPaper={setSelectedPaper}
                   />
                 )}

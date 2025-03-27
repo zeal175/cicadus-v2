@@ -13,6 +13,9 @@ export default function CitationTreePopup({
   expandAll = false,
   onSelectPaper = () => {},
 }) {
+  // Debug: Log the entire citation tree object to inspect its properties
+  console.log("CitationTreePopup: citationTree", citationTree);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-end">
       {/* Overlay */}
@@ -31,6 +34,14 @@ export default function CitationTreePopup({
             <p className="text-sm text-gray-400 mt-1">
               Explore the relationships between academic papers and their citations
             </p>
+            {/* Display parent's citation count */}
+            {citationTree && (
+              <div className="mt-2">
+                <p className="text-sm text-gray-300">
+                  Parent Paper Citations: {citationTree.citations ?? 0}
+                </p>
+              </div>
+            )}
           </div>
           <Button
             onClick={onClose}
@@ -70,16 +81,19 @@ export default function CitationTreePopup({
                 <X className="h-8 w-8 text-gray-500" />
               </div>
               <p className="text-gray-400 text-lg">No citation data available</p>
-              <p className="text-gray-500 text-sm mt-2">This paper doesn't have any citation information to display</p>
+              <p className="text-gray-500 text-sm mt-2">
+                This paper doesn't have any citation information to display
+              </p>
             </div>
           )}
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-gray-800 bg-[#0E0E0E]/90 backdrop-blur-sm">
-          <p className="text-xs text-gray-500 text-center">Click on a paper to view its details</p>
+          <p className="text-xs text-gray-500 text-center">
+            Click on a paper to view its details
+          </p>
         </div>
       </div>
     </div>
-  )
+  );
 }
-
