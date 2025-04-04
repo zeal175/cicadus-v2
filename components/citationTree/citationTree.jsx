@@ -11,6 +11,7 @@ import LayoutToggle from "./layoutToggle"
 import SettingsMenu from "./settingsMenu"
 import ZoomControls from "./zoomControls"
 import OptimalPathToggle from "./optimalPath"
+import Loader2 from "@/components/ui/loader2"
 
 export default function CitationTree({ citationId, defaultShowOptimalPath = true, defaultExpandAll = false }) {
   const [data, setData] = useState(null)
@@ -43,17 +44,21 @@ export default function CitationTree({ citationId, defaultShowOptimalPath = true
     console.log("Citation tree data:", data)
   }, [data])
 
-  if (loading) return <div className="text-white p-4">Loading Citation...</div>
+  if (loading) return (
+    <div className="flex items-center justify-center p-12">
+      <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
+    </div>
+  )
   if (!data) return <div className="text-white p-4">No citation data available.</div>
 
   return (
     <div className="min-h-screen bg-[#1E1E1E] text-gray-100 py-6 px-4">
-      <Card className="max-w-7xl mx-auto bg-[#1E1E1E] border border-emerald-600/50 shadow-xl">
-        <CardHeader className="border-b border-gray-800">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-            <div>
-              <CardTitle className="text-2xl text-white flex items-center gap-2">
-                Citation Tree Visualization
+      <Card className="dark text-white border-none bg-[#1E1E1E] overflow-hidden max-w-full">
+        <CardHeader className="border-b border-gray-800 bg-[#1E1E1E] pb-3">
+          <div className="flex justify-between items-center">
+            <div className="space-y-1">
+              <CardTitle className="text-xl text-white flex items-center gap-2">
+                Citation Tree Visualization 
                 <Badge variant="outline" className="ml-2 bg-gray-800 text-emerald-400 border-emerald-800">
                   Beta
                 </Badge>
@@ -62,14 +67,14 @@ export default function CitationTree({ citationId, defaultShowOptimalPath = true
                 Explore the relationships between academic papers and their citations
               </CardDescription>
             </div>
-            <SettingsMenu
-              showOptimalPath={showOptimalPath}
-              setShowOptimalPath={setShowOptimalPath}
-              layoutMode={layoutMode}
-              setLayoutMode={setLayoutMode}
-              expandAll={expandAll}
-              setExpandAll={setExpandAll}
-            />
+
+            <div className="flex items-center gap-4">
+              <OptimalPathToggle showOptimalPath={showOptimalPath} setShowOptimalPath={setShowOptimalPath} />
+              <LayoutToggle layoutMode={layoutMode} setLayoutMode={setLayoutMode} />
+              <div className="flex items-center">
+                <ZoomControls zoomLevel={zoomLevel} setZoomLevel={setZoomLevel} />
+              </div>
+            </div>
           </div>
         </CardHeader>
 
@@ -83,32 +88,43 @@ export default function CitationTree({ citationId, defaultShowOptimalPath = true
           </div>
         </div>
 
-        <div className="grid md:grid-cols-[1fr_320px]">
-          <CardContent className="pt-6 pb-2 px-4">
+        <div className="grid grid-cols-[2fr_1fr] min-h-[500px]">
+          <CardContent className="pt-6 pb-2 px-4 relative">
             <div
               className={cn(
-                "overflow-auto rounded-md bg-[#1E1E1E]/90 transition-all duration-300",
+                "overflow-auto rounded-md bg-[#181818]/90 transition-all duration-300 scrollbar-thin scrollbar-thumb-gray-700/50 scrollbar-track-transparent",
                 layoutMode === "horizontal" ? "max-h-[65vh]" : "max-h-[75vh]",
               )}
               style={{
                 transform: `scale(${zoomLevel / 100})`,
                 transformOrigin: "top left",
+                width: "100%",
+                minWidth: layoutMode === "horizontal" ? "800px" : "auto",
               }}
             >
-              <div className={cn("p-4 min-w-max", layoutMode === "vertical" && "pt-8 flex justify-center")}>
+              <div 
+                className={cn(
+                  "p-6",
+                  layoutMode === "vertical" && "pt-8 flex justify-center",
+                  layoutMode === "horizontal" && "min-w-[800px] tree-container-horizontal"
+                )}
+                style={{
+                  paddingBottom: layoutMode === "horizontal" ? "150px" : "inherit"
+                }}
+              >
                 {layoutMode === "horizontal" ? (
                   <TreeNodeHorizontal
                     node={data}
                     level={0}
                     showOptimalPath={showOptimalPath}
-                    expandAll={true}  // For testing, force expand all
+                    expandAll={expandAll}
                     onSelectPaper={setSelectedPaper}
                   />
                 ) : (
                   <TreeNodeVertical
                     node={data}
                     showOptimalPath={showOptimalPath}
-                    expandAll={true}  // For testing, force expand all
+                    expandAll={expandAll}
                     onSelectPaper={setSelectedPaper}
                   />
                 )}
@@ -116,12 +132,12 @@ export default function CitationTree({ citationId, defaultShowOptimalPath = true
             </div>
           </CardContent>
 
-          <div className="border-l border-gray-800">
+          <div className="border-l border-gray-800 overflow-y-auto max-h-[75vh] scrollbar-thin scrollbar-thumb-gray-800 scrollbar-track-transparent">
             <PaperDetails paper={selectedPaper} />
           </div>
         </div>
 
-        <CardFooter className="border-t border-gray-800 flex flex-wrap gap-6 py-4">
+        <CardFooter className="border-t border-gray-800 flex flex-wrap gap-6 py-4 bg-[#1E1E1E] sticky bottom-0">
           <div className="flex items-center gap-4 text-sm">
             <div className="flex items-center gap-2">
               <div className="w-3 h-3 rounded-full bg-emerald-500"></div>

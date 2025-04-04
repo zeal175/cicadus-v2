@@ -1,99 +1,109 @@
-"use client"
-
-import { X } from "lucide-react"
+import { useState, useEffect } from 'react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import CitationTree from "./citationTree"
-import { Badge } from "@/components/ui/badge"
+import { ZoomIn, ZoomOut, Maximize2, Minimize2, RefreshCw } from 'lucide-react'
+import CitationGraphView from '@/components/citationGraph/citationGraphView'
 
-export default function CitationTreePopup({
-  citationTree,
-  citationId,
-  onClose,
-  showOptimalPath = false,
-  expandAll = false,
-  onSelectPaper = () => {},
-}) {
-  // Debug: Log the entire citation tree object to inspect its properties
-  console.log("CitationTreePopup: citationTree", citationTree);
+export default function CitationTreePopup({ open, onOpenChange, citationData, citationId }) {
+  const [zoomLevel, setZoomLevel] = useState(100)
+  const [isFullScreen, setIsFullScreen] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0) // Used to force complete remount/refresh
+  
+  // Debug the data being passed to the popup
+  useEffect(() => {
+    if (open) {
+      console.log("CitationTreePopup opened with:", {
+        citationId,
+        citationDataPresent: !!citationData,
+        citationDataType: citationData ? typeof citationData : 'none',
+        refreshKey
+      });
+      
+      if (citationData) {
+        console.log("Citation data summary:", {
+          id: citationData.id || citationData.paperId,
+          title: citationData.title,
+          hasChildren: !!citationData.children,
+          childrenCount: citationData.children?.length || 0
+        });
+      }
+    }
+  }, [open, citationId, citationData, refreshKey]);
+
+  // Force a refresh of the data and view when opened
+  useEffect(() => {
+    if (open) {
+      setRefreshKey(prev => prev + 1); // Increment to force remount of CitationGraphView
+    }
+  }, [open]);
+
+  const handleZoomIn = () => {
+    setZoomLevel(prev => Math.min(prev + 10, 200));
+  }
+
+  const handleZoomOut = () => {
+    setZoomLevel(prev => Math.max(prev - 10, 50));
+  }
+
+  const toggleFullScreen = () => {
+    setIsFullScreen(prev => !prev);
+  }
+  
+  const handleRefresh = () => {
+    // Force reload of citation data by incrementing the key
+    setRefreshKey(prev => prev + 1);
+  }
+  
+  // Reset zoom when popup opens
+  useEffect(() => {
+    if (open) {
+      setZoomLevel(100);
+    }
+  }, [open]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-end">
-      {/* Overlay */}
-      <div className="absolute inset-0 bg-black/70" onClick={onClose}></div>
-
-      {/* Side Panel */}
-      <div className="relative bg-[#0E0E0E] text-white w-2/3 h-full overflow-y-auto shadow-2xl border-l border-gray-800">
-        <div className="p-4 flex justify-between items-center border-b border-gray-800">
-          <div>
-            <h2 className="text-2xl font-semibold flex items-center gap-2">
-              Citation Tree Visualization
-              <Badge variant="outline" className="ml-1 bg-gray-800 text-emerald-400 border-gray-700 text-xs">
-                Beta
-              </Badge>
-            </h2>
-            <p className="text-sm text-gray-400 mt-1">
-              Explore the relationships between academic papers and their citations
-            </p>
-            {/* Display parent's citation count */}
-            {citationTree && (
-              <div className="mt-2">
-                <p className="text-sm text-gray-300">
-                  Parent Paper Citations: {citationTree.citations ?? 0}
-                </p>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className={`p-0 overflow-hidden ${isFullScreen ? 'max-w-screen max-h-screen w-screen h-screen' : 'sm:max-w-[90vw] max-h-[90vh]'}`}>
+        <div className="flex flex-col h-full bg-black text-white">
+          {/* Header with controls */}
+          <div className="flex justify-between items-center p-2 border-b border-gray-800">
+            <DialogTitle className="text-lg max-w-[60%] truncate">
+              {citationData?.title || (citationId ? `Citation Graph: ${citationId}` : 'Loading...')}
+            </DialogTitle>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="icon" onClick={handleRefresh} title="Refresh citation data">
+                <RefreshCw className="h-5 w-5" />
+              </Button>
+              <Button variant="ghost" size="icon" onClick={handleZoomOut}>
+                <ZoomOut className="h-5 w-5" />
+              </Button>
+              <span className="text-sm">{zoomLevel}%</span>
+              <Button variant="ghost" size="icon" onClick={handleZoomIn}>
+                <ZoomIn className="h-5 w-5" />
+              </Button>
+              <Button variant="ghost" size="icon" onClick={toggleFullScreen} className="mr-6">
+                {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+              </Button>
+            </div>
+          </div>
+          
+          {/* Graph container */}
+          <div className="flex-1 relative min-h-[400px]">
+            {!citationData && !citationId ? (
+              <div className="absolute inset-0 flex items-center justify-center text-gray-400">
+                No citation data available to display
               </div>
+            ) : (
+              <CitationGraphView 
+                key={`graph-view-${refreshKey}`} // Force remount when refreshKey changes
+                citationData={citationData} 
+                citationId={citationId}
+                zoomLevel={zoomLevel}
+              />
             )}
           </div>
-          <Button
-            onClick={onClose}
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-full bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-400 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </Button>
         </div>
-
-        <div className="border-b border-gray-800 px-4 py-2">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-              <span className="text-sm text-gray-300">Optimal Citation Path</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-gray-600"></div>
-              <span className="text-sm text-gray-300">Regular Citation</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-4">
-          {citationTree ? (
-            <CitationTree
-              data={citationTree}
-              citationId={citationId}
-              defaultShowOptimalPath={showOptimalPath}
-              defaultExpandAll={expandAll}
-              onSelectPaper={onSelectPaper}
-            />
-          ) : (
-            <div className="flex flex-col items-center justify-center h-64 text-center">
-              <div className="w-16 h-16 rounded-full bg-gray-800 flex items-center justify-center mb-4">
-                <X className="h-8 w-8 text-gray-500" />
-              </div>
-              <p className="text-gray-400 text-lg">No citation data available</p>
-              <p className="text-gray-500 text-sm mt-2">
-                This paper doesn't have any citation information to display
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-gray-800 bg-[#0E0E0E]/90 backdrop-blur-sm">
-          <p className="text-xs text-gray-500 text-center">
-            Click on a paper to view its details
-          </p>
-        </div>
-      </div>
-    </div>
-  );
+      </DialogContent>
+    </Dialog>
+  )
 }

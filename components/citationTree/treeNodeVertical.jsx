@@ -1,15 +1,21 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { ChevronDown, FileText } from "lucide-react"
+import { ChevronDown, ChevronRight, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
-export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onSelectPaper }) {
+export default function TreeNodeVertical({
+  node,
+  showOptimalPath,
+  expandAll,
+  onSelectPaper,
+  isRoot = true,
+  isLastChild = true,
+}) {
   const [expanded, setExpanded] = useState(expandAll)
   const hasChildren = node.children && node.children.length > 0
-  const childCount = hasChildren ? node.children.length : 0
 
   useEffect(() => {
     setExpanded(expandAll)
@@ -17,154 +23,157 @@ export default function TreeNodeVertical({ node, showOptimalPath, expandAll, onS
 
   const isHighlighted = showOptimalPath && node.isOptimalPath
 
-  // Calculate the width needed for the children container
-  const childrenWidth = childCount > 0 ? childCount * 280 : 280
-
   return (
-    <div className="flex flex-col items-center mb-6">
-      {/* Paper Node */}
-      <div
-        className={cn(
-          "w-64 p-4 rounded-md transition-all duration-300 cursor-pointer",
-          isHighlighted
-            ? "bg-[#1A1A1A] border-t-4 border-emerald-500 hover:bg-[#1F1F1F] shadow-[0_0_12px_rgba(16,185,129,0.15)]"
-            : "bg-[#141414] hover:bg-[#1A1A1A] border-t border-gray-800",
-        )}
-        onClick={() => onSelectPaper(node)}
-      >
-        <div className="flex justify-between items-start mb-2">
-          <div
-            className={cn(
-              "h-7 w-7 rounded-full flex items-center justify-center",
-              isHighlighted ? "bg-emerald-500 text-black" : "bg-gray-800 text-gray-300",
-            )}
-          >
-            <FileText className="h-3.5 w-3.5" />
-          </div>
-
-          {hasChildren && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn(
-                "h-6 w-6 p-0 transition-colors",
-                isHighlighted
-                  ? "text-emerald-400 hover:text-emerald-300 hover:bg-black/40"
-                  : "text-gray-500 hover:text-gray-300 hover:bg-black/40",
-              )}
-              onClick={(e) => {
-                e.stopPropagation()
-                setExpanded(!expanded)
-              }}
-              aria-label={expanded ? "Collapse" : "Expand"}
-            >
-              {expanded ? (
-                <ChevronDown className="h-4 w-4 transition-transform duration-300" />
-              ) : (
-                <ChevronDown className="h-4 w-4 transform rotate-180 transition-transform duration-300" />
-              )}
-            </Button>
-          )}
-        </div>
-
-        <div className="flex flex-col">
-          <h3 className={cn("font-medium text-base", isHighlighted ? "text-white" : "text-gray-200")}>{node.title}</h3>
-
-          <div className="mt-1">
-            <span className="text-sm text-gray-400">{node.authors}</span>
-          </div>
-
-          <div className="flex justify-between items-center mt-2">
-            <span className={cn("text-xs", isHighlighted ? "text-emerald-400" : "text-gray-500")}>
-              {node.citations} citations
-            </span>
-
-            <Badge
-              variant="outline"
-              className={cn(
-                "text-xs px-1.5 py-0 h-5",
-                isHighlighted
-                  ? "bg-[#1A1A1A] text-emerald-300 border-gray-800"
-                  : "bg-[#141414] text-gray-400 border-gray-800",
-              )}
-            >
-              {node.year}
-            </Badge>
-          </div>
-        </div>
-      </div>
-
-      {/* Children Container with Connection Lines */}
-      {hasChildren && (
+    <div className="relative">
+      {/* Vertical connector line from parent */}
+      {!isRoot && (
         <div
           className={cn(
-            "flex flex-col items-center transition-all duration-500 ease-in-out",
-            expanded ? "opacity-100" : "opacity-0 h-0 overflow-hidden",
+            "absolute w-[2px] h-8 -top-8 left-6",
+            isHighlighted 
+              ? "bg-gradient-to-b from-emerald-500/30 to-emerald-500/70"
+              : "bg-gradient-to-b from-gray-800/30 to-gray-800/70"
           )}
-          style={{
-            maxHeight: expanded ? "5000px" : "0px",
-            transition: expanded
-              ? "max-height 0.5s ease-in-out, opacity 0.5s ease-in-out"
-              : "max-height 0.5s ease-in-out, opacity 0.3s ease-in-out",
-          }}
+        />
+      )}
+
+      {/* Horizontal connector line to node */}
+      {!isRoot && (
+        <div
+          className={cn(
+            "absolute w-6 h-[2px] top-6 left-0",
+            isHighlighted 
+              ? "bg-gradient-to-r from-emerald-500/30 to-emerald-500/70"
+              : "bg-gradient-to-r from-gray-800/30 to-gray-800/70"
+          )}
+        />
+      )}
+
+      {/* Vertical line down to last child */}
+      {!isLastChild && (
+        <div
+          className={cn(
+            "absolute w-[2px] top-14 bottom-0 left-6",
+            isHighlighted 
+              ? "bg-gradient-to-b from-emerald-500/70 to-emerald-500/30"
+              : "bg-gradient-to-b from-gray-800/70 to-gray-800/30"
+          )}
+        />
+      )}
+
+      {/* Node Content */}
+      <div className="relative ml-6">
+        <div
+          className={cn(
+            "flex items-start gap-3 p-4 rounded-md transition-all duration-300 cursor-pointer max-w-[600px] backdrop-blur-sm",
+            isHighlighted
+              ? "bg-[#1A1A1A]/90 border-l-4 border-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
+              : "bg-[#141414]/90 border-l-4 border-transparent hover:bg-[#1A1A1A]/90"
+          )}
+          onClick={() => onSelectPaper(node)}
         >
-          {/* Vertical line from parent */}
-          <div className={cn("w-0.5 h-8", isHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70")} />
-
-          {/* Connection structure for multiple children */}
-          {childCount > 1 && (
-            <div className="relative w-full" style={{ width: `${childrenWidth}px` }}>
-              {/* Horizontal line connecting all children */}
-              <div
-                className={cn(
-                  "absolute h-0.5 top-0 left-0 right-0 w-full",
-                  isHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70",
-                )}
-              />
-
-              {/* Vertical lines to each child */}
-              <div className="flex justify-between h-8 relative">
-                {node.children.map((child, index) => {
-                  const childIsHighlighted = showOptimalPath && child.isOptimalPath
-                  return (
-                    <div
-                      key={`vline-${child.id}`}
-                      className={cn("w-0.5 h-8 absolute", childIsHighlighted ? "bg-emerald-500/70" : "bg-gray-800/70")}
-                      style={{
-                        left: `${index * 280 + 140}px`,
-                      }}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Single vertical line for single child */}
-          {childCount === 1 && (
+          <div className="flex items-start gap-3 w-full min-w-0">
+            {/* Icon Container */}
             <div
               className={cn(
-                "w-0.5 h-8",
-                showOptimalPath && node.children[0].isOptimalPath ? "bg-emerald-500/70" : "bg-gray-800/70",
+                "h-8 w-8 flex-shrink-0 rounded-full flex items-center justify-center transition-all duration-300 mt-0.5",
+                isHighlighted ? "bg-emerald-500 text-black" : "bg-gray-800 text-gray-300"
               )}
-            />
-          )}
+            >
+              <FileText className="h-4 w-4" />
+            </div>
 
-          {/* Children nodes */}
-          <div className="flex justify-center gap-6" style={{ width: `${childrenWidth}px` }}>
-            {node.children.map((child) => (
+            {/* Title, Authors, and Citations */}
+            <div className="flex flex-col flex-grow min-w-0">
+              <div className="flex flex-col">
+                <h3
+                  className={cn(
+                    "font-semibold text-base leading-tight truncate",
+                    isHighlighted ? "text-white" : "text-gray-200"
+                  )}
+                  title={node.title || "Untitled Paper"}
+                >
+                  {node.title || "Untitled Paper"}
+                </h3>
+                <span className="text-sm text-gray-400 mt-1 leading-tight truncate" title={node.authors || "Unknown Authors"}>
+                  {node.authors || "Unknown Authors"}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center mt-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "text-xs font-medium",
+                      isHighlighted ? "text-emerald-400" : "text-gray-500"
+                    )}
+                  >
+                    {node.citations || 0} citations
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "text-xs px-1.5 py-0 h-5",
+                      isHighlighted
+                        ? "bg-[#1A1A1A] text-emerald-300 border-gray-800"
+                        : "bg-[#141414] text-gray-400 border-gray-800"
+                    )}
+                  >
+                    {node.year || "Unknown Year"}
+                  </Badge>
+                </div>
+
+                {/* Expand/Collapse Button */}
+                {hasChildren && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={cn(
+                      "h-6 w-6 p-0 transition-colors flex-shrink-0",
+                      isHighlighted
+                        ? "text-emerald-400 hover:text-emerald-300 hover:bg-black/40"
+                        : "text-gray-500 hover:text-gray-300 hover:bg-black/40"
+                    )}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setExpanded(!expanded)
+                    }}
+                    aria-label={expanded ? "Collapse" : "Expand"}
+                  >
+                    {expanded ? (
+                      <ChevronDown className="h-4 w-4 transition-transform duration-300" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 transition-transform duration-300" />
+                    )}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Child Nodes */}
+        {hasChildren && (
+          <div
+            className={cn(
+              "ml-6 mt-4 space-y-4 transition-all duration-500 ease-in-out",
+              expanded ? "max-h-[5000px] opacity-100" : "max-h-0 opacity-0"
+            )}
+          >
+            {node.children.map((child, index) => (
               <TreeNodeVertical
                 key={child.id}
                 node={child}
                 showOptimalPath={showOptimalPath}
                 expandAll={expandAll}
                 onSelectPaper={onSelectPaper}
+                isRoot={false}
+                isLastChild={index === node.children.length - 1}
               />
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
-

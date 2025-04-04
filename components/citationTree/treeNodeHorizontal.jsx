@@ -23,21 +23,21 @@ export default function TreeNodeHorizontal({
   const isHighlighted = showOptimalPath && node.isOptimalPath
 
   return (
-    <div className="my-2" style={{ marginLeft: level * 20 }}>
+    <div className="my-2 w-full" style={{ marginLeft: level * 24 }}>
       <div
         className={cn(
-          "flex items-start gap-3 p-4 rounded-md transition-all duration-300 cursor-pointer",
+          "flex items-start gap-3 p-4 rounded-md transition-all duration-300 cursor-pointer backdrop-blur-sm shadow-sm",
           isHighlighted
-            ? "bg-[#1A1A1A] border-l-4 border-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
-            : "bg-[#141414] border-l-4 border-transparent hover:bg-[#1A1A1A]"
+            ? "bg-[#1A1A1A]/90 border-l-4 border-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
+            : "bg-[#141414]/90 border-l-4 border-transparent hover:bg-[#1A1A1A]/90"
         )}
         onClick={() => onSelectPaper(node)}
       >
-        <div className="flex items-start gap-3 w-full">
+        <div className="flex items-start gap-3 w-full min-w-0">
           {/* Icon Container */}
           <div
             className={cn(
-              "h-8 w-8 rounded-full flex items-center justify-center transition-all duration-300 mt-0.5",
+              "h-8 w-8 flex-shrink-0 rounded-full flex items-center justify-center transition-all duration-300 mt-0.5",
               isHighlighted ? "bg-emerald-500 text-black" : "bg-gray-800 text-gray-300"
             )}
           >
@@ -45,23 +45,24 @@ export default function TreeNodeHorizontal({
           </div>
 
           {/* Title, Authors, and Citations */}
-          <div className="flex flex-col flex-grow">
+          <div className="flex flex-col flex-grow min-w-0">
             <div className="flex flex-col">
               <h3
                 className={cn(
-                  "font-semibold text-base leading-tight",
+                  "font-semibold text-base leading-tight truncate",
                   isHighlighted ? "text-white" : "text-gray-200"
                 )}
+                title={node.title || "Untitled Paper"}
               >
                 {node.title || "Untitled Paper"}
               </h3>
-              <span className="text-sm text-gray-400 mt-1 leading-tight">
+              <span className="text-sm text-gray-400 mt-1 leading-tight truncate" title={node.authors || "Unknown Authors"}>
                 {node.authors || "Unknown Authors"}
               </span>
             </div>
 
             <div className="flex justify-between items-center mt-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span
                   className={cn(
                     "text-xs font-medium",
@@ -89,7 +90,7 @@ export default function TreeNodeHorizontal({
                   variant="ghost"
                   size="icon"
                   className={cn(
-                    "h-6 w-6 p-0 transition-colors",
+                    "h-6 w-6 p-0 transition-colors flex-shrink-0",
                     isHighlighted
                       ? "text-emerald-400 hover:text-emerald-300 hover:bg-black/40"
                       : "text-gray-500 hover:text-gray-300 hover:bg-black/40"
@@ -116,10 +117,17 @@ export default function TreeNodeHorizontal({
       {hasChildren && (
         <div
           className={cn(
-            "border-l-2 pl-3 ml-1 mt-1 overflow-hidden transition-all duration-500 ease-in-out",
+            "border-l-[2px] pl-6 ml-4 mt-1 overflow-hidden transition-all duration-500 ease-in-out",
             expanded ? "max-h-[5000px] opacity-100" : "max-h-0 opacity-0",
-            isHighlighted ? "border-emerald-500/50" : "border-gray-800/50"
+            isHighlighted 
+              ? "bg-gradient-to-b from-transparent to-transparent border-emerald-500/50"
+              : "bg-gradient-to-b from-transparent to-transparent border-gray-800/50"
           )}
+          style={{
+            borderImage: isHighlighted 
+              ? 'linear-gradient(to bottom, rgba(16,185,129,0.7), rgba(16,185,129,0.3)) 1 100%'
+              : 'linear-gradient(to bottom, rgba(31,41,55,0.7), rgba(31,41,55,0.3)) 1 100%'
+          }}
         >
           {node.children.map((child) => (
             <TreeNodeHorizontal

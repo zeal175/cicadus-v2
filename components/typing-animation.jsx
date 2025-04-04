@@ -49,7 +49,7 @@ export function TypingAnimation({ text, speed = 30, isGenerating, onComplete }) 
   }, [text, speed, isGenerating, isComplete, onComplete]);
 
   return (
-    <div className="prose prose-invert max-w-none">
+    <div className="prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0">
       <ReactMarkdown>{displayedText}</ReactMarkdown>
     </div>
   );

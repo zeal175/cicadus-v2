@@ -1,27 +1,67 @@
 "use client";
 
-import CitationTree from "@/components/citationTree/citationTree";
+import { useState, useEffect } from "react"
+import { PanelGroup, Panel } from "react-resizable-panels"
+import ResizeHandle from "../ui/resizeHandle"
+import { cn } from "@/lib/utils"
+import CitationGraphView from "../citationGraph/citationGraphView"
 
 export default function SplitLayout({
-    chatContent,
-    citationTreeData,
-    onCloseSplit,
+  citationTreeData,
+  children,
+  maxWidth = "1800px",
+  minChatWidth = "65%",
+  defaultChatWidth = "65%",
+  showCitationTreeInitially = true,
 }) {
-    return (
-        <div className="flex h-screen">
-            <div className="w-2/3 relative">
-                {chatContent}
-            </div>
+  const [showCitationTree, setShowCitationTree] = useState(showCitationTreeInitially)
 
-            <div className="w-1/3 overflow-y-auto bg-[#1E1E1E] text-white">
-                {citationTreeData ? (
-                    <CitationTree data={citationTreeData} />
-                ) : (
-                    <div className="flex items-center justify-center h-full">
-                        <p className="text-gray-400">No citation data available.</p>
-                    </div>
-                )}
-            e</div>
-        </div>
-    )
+  useEffect(() => {
+    setShowCitationTree(Boolean(citationTreeData))
+  }, [citationTreeData])
+
+  return (
+    <div
+      className={cn(
+        "mx-auto w-full relative",
+        showCitationTree ? "max-w-full" : `max-w-[${maxWidth}]`
+      )}
+    >
+      <PanelGroup
+        direction="horizontal"
+        units="percentages"
+      >
+        <Panel
+          id="chat-panel"
+          minSize={20}
+          defaultSize={65}
+          className={cn(
+            showCitationTree ? "border-r border-gray-800" : "",
+            "overflow-auto bg-[#1E1E1E]"
+          )}
+        >
+          {children}
+        </Panel>
+
+        {showCitationTree && (
+          <>
+            <ResizeHandle />
+            <Panel
+              id="citation-panel"
+              minSize={20}
+              defaultSize={35}
+              className="h-full overflow-hidden"
+            >
+              <div className="bg-black w-full h-full overflow-hidden">
+                <CitationGraphView 
+                  citationId={citationTreeData?.id} 
+                  citationData={citationTreeData}
+                />
+              </div>
+            </Panel>
+          </>
+        )}
+      </PanelGroup>
+    </div>
+  )
 }

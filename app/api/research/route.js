@@ -42,6 +42,28 @@ Citations: ${citations}
 Link: ${link}`;
 }
 
+// Helper to extract a clean arXiv ID (supports new-style and old-style IDs)
+function extractCleanArxivId(input) {
+  if (typeof input !== "string") return input; // fallback
+
+  if (input.startsWith("http")) {
+    // Try new-style IDs: e.g. "2502.11312v1"
+    let match = input.match(/abs\/(\d{4}\.\d{4,5}(v\d+)?)/);
+    if (!match) {
+      // Try old-style IDs: e.g. "quant-ph/0406129v1"
+      match = input.match(/abs\/([a-z-]+\/\d{7}(v\d+)?)/i);
+    }
+    if (match) {
+      return match[1]; // e.g. "2502.11312v1" or "quant-ph/0406129v1"
+    }
+  }
+  // If there's an "ARXIV:" prefix, remove it
+  if (input.startsWith("ARXIV:")) {
+    input = input.substring(6);
+  }
+  return input;
+}
+
 export async function POST(request) {
   try {
     console.log("Request received.");
@@ -80,31 +102,19 @@ export async function POST(request) {
       }
     }
 
-    // For each arXiv paper, try to fetch citations from Semantic Scholar
-    // Helper function to extract a clean arXiv ID without the version
-   // Helper to extract a clean arXiv ID without version info
-function extractCleanArxivId(doi) {
-  // This regex captures the numeric portion of the arXiv ID (e.g., "2203.06113") and ignores the version (e.g., "v1")
-  const match = doi.match(/abs\/(\d{4}\.\d{4,5})(v\d+)?/);
-  return match ? match[1] : doi.split("/").pop();
-}
-
-for (const paper of papers) {
-  if (paper.source === "Arxiv" && paper.doi && paper.doi.includes("arxiv.org")) {
-    const rawId = paper.doi.split("/").pop();  // e.g., "2203.06113v1"
-    const cleanId = rawId.replace(/v\d+$/, "");  // e.g., "2203.06113"
-    console.log(`Fetching citations for arXiv ID: ${cleanId}`);
-    // Call SemanticCitations with just the clean numeric id (without prefix)
-    const semanticCitations = await SemanticCitations(cleanId);
-    if (semanticCitations.length > 0) {
-      console.log(`Found ${semanticCitations.length} citations for ${cleanId}`);
-      // Set citation count as the length and use semantic citations as children
-      paper.citations = semanticCitations.length;
-      paper.references = semanticCitations;
+    // For each Arxiv paper, fetch citations using the clean arXiv ID
+    for (const paper of papers) {
+      if (paper.source === "Arxiv" && paper.doi && paper.doi.includes("arxiv.org")) {
+        const cleanId = extractCleanArxivId(paper.doi);
+        console.log(`Fetching citations for arXiv ID: ${cleanId}`);
+        const semanticCitations = await SemanticCitations(cleanId);
+        if (semanticCitations.length > 0) {
+          console.log(`Found ${semanticCitations.length} citations for ${cleanId}`);
+          paper.citations = semanticCitations.length;
+          paper.references = semanticCitations;
+        }
+      }
     }
-  }
-}
-
 
     // If no papers were found, return a fallback message.
     if (!papers || papers.length === 0) {
@@ -118,11 +128,6 @@ for (const paper of papers) {
       });
     }
 
-
-    const paperDataString = papers
-      .map((paper, idx) => formatPaper(paper, idx))
-      .join("\n\n");
-
     // Upsert each paper into Supabase (logic as before)
     for (const paper of papers) {
       const { title, authors, abstract, year, citations, references, doi, source } = paper;
@@ -132,7 +137,10 @@ for (const paper of papers) {
       } else {
         link = doi ? `https://doi.org${doi}` : "Unknown";
       }
-      const cleanDoi = doi?.replace("https://arxiv.org/abs/", "") || paper.id || crypto.randomUUID();
+
+      // Instead of .replace(), let's just store the clean ID from above or fallback
+      // So let's extract the ID again (or reuse the one from above if needed).
+      const cleanDoi = extractCleanArxivId(doi) || paper.id || crypto.randomUUID();
       const rootIdentifier = cleanDoi || paper.id;
 
       const payload = {
@@ -152,8 +160,6 @@ for (const paper of papers) {
         topic,
       };
 
-
-
       const { error } = await supabase
         .from("research_papers")
         .upsert(payload, {
@@ -166,28 +172,40 @@ for (const paper of papers) {
       }
     }
 
+    const paperDataString = papers
+      .map((paper, idx) => formatPaper(paper, idx))
+      .join("\n\n");
+
     const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperDataString}\n\nUsing the above research data, please generate a comprehensive answer that includes the actual title, authors, a simplified abstract, and link for each paper. Also, provide suggestions on which papers might best support further research on this topic.`;
 
     const result = await model.generateContent(finalPrompt);
     const responseText = await result.response.text();
 
-    const rootIdentifier = papers[0].doi?.replace("https://arxiv.org/abs/", "") || papers[0].id;
+    // For the final tree building, we only build a citation tree for the first paper
+    // This is optional, depending on your design
+    const firstPaper = papers[0];
+    const rootIdentifier = extractCleanArxivId(firstPaper.doi || firstPaper.id);
 
-    const { data: allResearchData, error: fetchError } = await supabase
-      .from("research_papers")
-      .select("*");
-
-    if (fetchError || !allResearchData) {
-      throw new Error("Failed to load research data");
+    const semanticData = await SemanticCitations(rootIdentifier);
+    if(!semanticData || semanticData.length === 0) {
+      console.warn("No semantic citation data found. Building an empty tree or skipping.");
+      // Instead of throwing an error, you can skip or build an empty tree:
+      return NextResponse.json({
+        content: responseText,
+        id: crypto.randomUUID(),
+        citationTree: null,
+        citationId: rootIdentifier
+      });
     }
 
-    const citationTree = await buildCitationTree(rootIdentifier, allResearchData);
+    const citationTree = await buildCitationTree(rootIdentifier, semanticData);
     console.log("Built citation tree:", citationTree);
 
+    // Upsert the tree into your "citation_trees" table
     const { error: treeUpsertError } = await supabase
       .from("citation_trees")
       .upsert({
-        paper_id: rootIdentifier,  // Use your rootIdentifier as the key
+        paper_id: rootIdentifier,
         tree: citationTree,
         updated_at: new Date()
       }, { onConflict: "paper_id" });

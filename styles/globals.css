@@ -93,6 +93,24 @@ body {
   }
 }
 
+/* Custom scrollbar styling */
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(55, 65, 81, 0.7);
+  border-radius: 3px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(75, 85, 99, 0.8);
+}
 
 /* Hide scrollbar completely while maintaining scroll functionality */
 .scrollbar-none {
@@ -102,4 +120,25 @@ body {
 
 .scrollbar-none::-webkit-scrollbar {
   display: none;  /* Chrome, Safari and Opera */
+}
+
+/* Custom border gradients for nodes */
+.border-gradient-l {
+  position: relative;
+}
+
+.border-gradient-l::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 100%;
+  background: linear-gradient(to bottom, var(--tw-gradient-from), var(--tw-gradient-to));
+  z-index: 1;
+}
+
+/* Extra spacing for tree nodes */
+.tree-container-horizontal {
+  padding-bottom: 150px !important;
 }

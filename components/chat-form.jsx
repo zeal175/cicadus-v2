@@ -53,9 +53,9 @@ export function ChatForm() {
   const [isSplitLayout, setIsSplitLayout] = useState(false);
   const [isLoadingTree, setIsLoadingTree] = useState(false);
   const [citationId, setCitationId] = useState(null);
-
-
-  
+  const [treePopupOpen, setTreePopupOpen] = useState(false);
+  const [selectedCitationId, setSelectedCitationId] = useState(null);
+  const [selectedCitationData, setSelectedCitationData] = useState(null);
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -266,7 +266,7 @@ export function ChatForm() {
        // If this is a research query and a citation tree was returned, store it in state
        if (isResearch && data.citationTree) {
         setCitationTreeData(data.citationTree);
-        setCitationId(data.citationId); // ✅ set citationId
+        setCitationId(data.citationId); // set citationId
         setIsSplitLayout(true);
       }
     } catch (error) {
@@ -280,18 +280,63 @@ export function ChatForm() {
     }
   };
 
+  const handleShowCitationTree = async (citationId) => {
+    console.log("Show Tree clicked for citation ID:", citationId);
+    
+    if (!citationId) {
+      console.error("No citation ID provided");
+      return;
+    }
+    
+    // Clean the ID - remove version numbers from arXiv IDs if present
+    // This matches the fix implemented in the citation building logic
+    const cleanId = citationId.includes('arXiv:') 
+      ? citationId.replace(/v\d+$/, '') 
+      : citationId;
+    
+    console.log("Using cleaned citation ID:", cleanId);
+    
+    try {
+      // Attempt to fetch citation data first
+      setTreePopupOpen(true);
+      setSelectedCitationId(cleanId);
+      
+      // We'll let the CitationGraphView component handle the data fetching
+      // This ensures consistent error handling and state management
+    } catch (error) {
+      console.error("Error preparing citation tree:", error);
+    }
+  };
+
   const fetchCitationTree = async (citationId) => {
     try {
+      console.log("Fetching citation tree for ID:", citationId);
       setIsLoadingTree(true);
       setShowCitationPopup(true);
   
-      const cleanId = citationId.replace("https://arxiv.org/abs/", "");
-      const res = await fetch(`/api/citationTree/${cleanId}`);
+      // Clean the ID if it's an arXiv URL
+      let cleanId = citationId;
+      if (typeof citationId === 'string') {
+        if (citationId.includes('arxiv.org')) {
+          cleanId = citationId.replace(/^.*arxiv.org\/abs\//, '').replace(/v\d+$/, '');
+        } else if (citationId.includes('arXiv:')) {
+          cleanId = citationId.replace(/^arXiv:/, '').replace(/v\d+$/, '');
+        }
+      }
+      
+      console.log("Using cleaned ID for API call:", cleanId);
+      
+      // Use the new API route we implemented
+      const res = await fetch(`/api/citations/tree?id=${cleanId}`);
+      
+      console.log("API response status:", res.status);
       const data = await res.json();
+      console.log("API response data:", data);
   
       if (!res.ok) throw new Error(data.error || "Failed to load citation tree");
   
-      setCitationTreeData(data.tree);
+      setCitationTreeData(data);
+      setCitationId(cleanId);
     } catch (err) {
       console.error("Citation Tree Error:", err);
       alert("Failed to load citation tree. Please try again.");
@@ -478,7 +523,7 @@ export function ChatForm() {
               <Button
                 onClick={createNewChat}
                 variant="ghost"
-                className="flex items-center text-gray-300 hover:bg-[#2D2D2D]"
+                className="flex items-center text-gray-300 hover:bg-[#2D2D2D] w-full"
               >
                 <DiamondPlus className="h-6 w-6" />
               </Button>
@@ -617,7 +662,7 @@ export function ChatForm() {
                       {citationTreeData && (
                         <button
                           type="button"
-                          onClick={() => setShowCitationPopup(true)}
+                          onClick={() => handleShowCitationTree(citationId)}
                           className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
                         >
                           <SearchIcon className="h-5 w-5 text-gray-400" />
@@ -706,66 +751,60 @@ export function ChatForm() {
                         <div
                           className={
                             m.role === "assistant"
-                              ? "prose prose-invert max-w-none"
+                              ? "prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0"
                               : ""
                           }
                         >
-                          {m.role === "assistant" ? (
-                            <div className="relative">
-                              <ReactMarkdown components={markdownComponents}>
-                                {m.content}
-                              </ReactMarkdown>
-                              <div className="flex space-x-2 mt-2 text-gray-300">
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() =>
-                                        handleCopy(m.id, m.content)
-                                      }
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      {copiedMessageId === m.id ? (
-                                        <Check className="w-4 h-4 text-green-400" />
-                                      ) : (
-                                        <Clipboard className="w-4 h-4" />
-                                      )}
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Copy to clipboard
-                                  </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() => handleFeedback("up", m.id)}
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      <ThumbsUp className="w-4 h-4" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Mark as good response
-                                  </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() => handleFeedback("down", m.id)}
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      <ThumbsDown className="w-4 h-4" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Mark as bad response
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                            </div>
-                          ) : (
-                            m.content
-                          )}
+                          <ReactMarkdown components={markdownComponents}>
+                            {m.content}
+                          </ReactMarkdown>
+                          <div className="flex space-x-2 mt-2 text-gray-300">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  onClick={() =>
+                                    handleCopy(m.id, m.content)
+                                  }
+                                  className="p-1 hover:bg-gray-600 rounded-md"
+                                >
+                                  {copiedMessageId === m.id ? (
+                                    <Check className="w-4 h-4 text-green-400" />
+                                  ) : (
+                                    <Clipboard className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Copy to clipboard
+                              </TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  onClick={() => handleFeedback("up", m.id)}
+                                  className="p-1 hover:bg-gray-600 rounded-md"
+                                >
+                                  <ThumbsUp className="w-4 h-4" />
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Mark as good response
+                              </TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  onClick={() => handleFeedback("down", m.id)}
+                                  className="p-1 hover:bg-gray-600 rounded-md"
+                                >
+                                  <ThumbsDown className="w-4 h-4" />
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Mark as bad response
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -832,7 +871,7 @@ export function ChatForm() {
                       {citationId && (
                         <button
                           type="button"
-                          onClick={() => fetchCitationTree(citationId)}
+                          onClick={() => handleShowCitationTree(citationId)}
                           className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
                         >
                           <SearchIcon className="h-5 w-5 text-gray-400" />
@@ -865,15 +904,20 @@ export function ChatForm() {
           </div>
         )}
       </div>
-      {/* Render Citation Tree Popup */}
-      {showCitationPopup && citationTreeData && (
-        <CitationTreePopup
-          citationTree={citationTreeData}
-          citationId={citationId}
-          onClose={() => setShowCitationPopup(false)}
-          // Optionally pass additional props (e.g., onSelectPaper, showOptimalPath)
-        />
-      )}
+      {/* Citation Tree Popup */}
+      <CitationTreePopup
+        open={treePopupOpen}
+        onOpenChange={(isOpen) => {
+          setTreePopupOpen(isOpen);
+          if (!isOpen) {
+            // Clear citation data when closing popup
+            setSelectedCitationId(null);
+            setSelectedCitationData(null);
+          }
+        }}
+        citationId={selectedCitationId}
+        citationData={selectedCitationData}
+      />
     </div>
   </TooltipProvider>
   );
