@@ -510,51 +510,56 @@ export default function CitationForceGraph({
 
   // Update handleDragMove to handle breaking from radial layout
     // Improved drag handling for smoother node movement
-    const handleDragMove = useCallback((event) => {
-      if (!isDragging || !draggingNodeId || !dragStartPos) return;
-  
-      // Get current cursor position
-      const clientX = event.clientX || (event.touches && event.touches[0].clientX);
-      const clientY = event.clientY || (event.touches && event.touches[0].clientY);
-  
-      // Calculate drag distance in screen coordinates
-      const deltaX = (clientX - dragStartPos.clientX) / zoom;
-      const deltaY = (clientY - dragStartPos.clientY) / zoom;
-  
-      // Find the dragged node
-      const draggedNode = nodes.find(n => n.id === draggingNodeId);
-      if (!draggedNode) return;
-  
-      // Calculate new position for the dragged node with smoother movement
-      const newX = dragStartPos.x + deltaX;
-      const newY = dragStartPos.y + deltaY;
-  
-      // Update only the dragged node position - create new array to trigger render
-      const updatedNodes = nodes.map(node => {
-        if (node.id === draggingNodeId) {
-          // Update the dragged node position
-          return {
-            ...node,
-            x: newX,
-            y: newY,
-            fx: newX,
-            fy: newY,
-            vx: 0,
-            vy: 0
-          };
-        }
-        // Leave all other nodes unchanged
-        return node;
-      });
-  
-      // Update nodes state
-      setNodes(updatedNodes);
-  
-      // Force render update to show the movement in real-time
-      if (renderNodesRef.current) {
-        renderNodesRef.current();
+      // Improved drag handling for smoother node movement
+  const handleDragMove = useCallback((event) => {
+    if (!isDragging || !draggingNodeId || !dragStartPos) return;
+
+    // Get current cursor position
+    const clientX = event.clientX || (event.touches && event.touches[0].clientX);
+    const clientY = event.clientY || (event.touches && event.touches[0].clientY);
+
+    // Calculate drag distance in screen coordinates
+    const deltaX = (clientX - dragStartPos.clientX) / zoom;
+    const deltaY = (clientY - dragStartPos.clientY) / zoom;
+
+    // Find the dragged node
+    const draggedNode = nodes.find(n => n.id === draggingNodeId);
+    if (!draggedNode) return;
+
+    // Calculate new position for the dragged node with smoother movement
+    const newX = dragStartPos.x + deltaX;
+    const newY = dragStartPos.y + deltaY;
+
+    // Performance optimization: Only update the DOM directly during drag
+    // instead of re-rendering the entire component
+    const nodeElement = svgRef.current?.querySelector(`g[data-id="${draggingNodeId}"]`);
+    if (nodeElement) {
+      // Update the node position directly in the DOM
+      nodeElement.setAttribute('transform', `translate(${newX},${newY})`);
+      
+      // Update connected links
+      const connectedLinks = svgRef.current?.querySelectorAll(
+        `line[data-source="${draggingNodeId}"], line[data-target="${draggingNodeId}"]`
+      );
+      
+      if (connectedLinks) {
+        connectedLinks.forEach(link => {
+          if (link.getAttribute('data-source') === draggingNodeId) {
+            link.setAttribute('x1', newX);
+            link.setAttribute('y1', newY);
+          }
+          if (link.getAttribute('data-target') === draggingNodeId) {
+            link.setAttribute('x2', newX);
+            link.setAttribute('y2', newY);
+          }
+        });
       }
-    }, [isDragging, draggingNodeId, dragStartPos, nodes, zoom]);
+      
+      // Store the new position for state update on drag end
+      draggedNode.x = newX;
+      draggedNode.y = newY;
+    }
+  }, [isDragging, draggingNodeId, dragStartPos, nodes, zoom]);
 
   // Update handleDragEnd to maintain the free movement
   const handleDragEnd = useCallback(() => {
@@ -564,6 +569,25 @@ export default function CitationForceGraph({
       // Find the dragged node to store its final position
       const draggedNode = nodes.find(node => node.id === draggingNodeId);
       if (draggedNode) {
+        // Update nodes state with the new position
+        const updatedNodes = nodes.map(node => {
+          if (node.id === draggingNodeId) {
+            return {
+              ...node,
+              x: draggedNode.x,
+              y: draggedNode.y,
+              fx: draggedNode.x,
+              fy: draggedNode.y,
+              vx: 0,
+              vy: 0
+            };
+          }
+          return node;
+        });
+        
+        // Update nodes state once at the end of drag
+        setNodes(updatedNodes);
+        
         // Save position in draggedNodes for future resets
         setDraggedNodes(prev => ({
           ...prev,
@@ -572,38 +596,6 @@ export default function CitationForceGraph({
             y: draggedNode.y
           }
         }));
-
-        // Update nodes to keep fixed positions - create a new array to avoid mutation
-        const updatedNodes = nodes.map(node => {
-          if (node.id === draggingNodeId) {
-            // Fix the dragged node in place
-            return {
-              ...node,
-              fx: node.x,
-              fy: node.y,
-              // Zero out velocities to prevent movement
-              vx: 0,
-              vy: 0
-            };
-          }
-          return node;
-        });
-
-        // Update nodes state once
-        setNodes(updatedNodes);
-
-        // Update the simulation directly for immediate effect
-        if (forceGraph && forceGraph.simulation) {
-          forceGraph.simulation.nodes().forEach(simNode => {
-            const updatedNode = updatedNodes.find(n => n.id === simNode.id);
-            if (updatedNode && updatedNode.id === draggingNodeId) {
-              simNode.fx = updatedNode.x;
-              simNode.fy = updatedNode.y;
-              simNode.vx = 0;
-              simNode.vy = 0;
-            }
-          });
-        }
       }
     }
 
@@ -611,7 +603,7 @@ export default function CitationForceGraph({
     setIsDragging(false);
     setDraggingNodeId(null);
     setDragStartPos(null);
-  }, [isDragging, draggingNodeId, nodes, forceGraph]);
+  }, [isDragging, draggingNodeId, nodes]);
 
   const handleNodeSelection = useCallback((node) => {
     console.log('Node selected:', node.id);
@@ -1136,7 +1128,8 @@ export default function CitationForceGraph({
   }, [data]);
 
   // Modify the positionNodesInitially function to not update state if nodes already have positions
-  const positionNodesInitially = useCallback(() => {
+   // Modify the positionNodesInitially function to not update state if nodes already have positions
+   const positionNodesInitially = useCallback(() => {
     if (!nodes || nodes.length === 0) {
       console.log("Cannot position nodes - no nodes available");
       return;
@@ -1167,7 +1160,9 @@ export default function CitationForceGraph({
             y: height / 2,
             // Fix position initially
             fx: width / 2,
-            fy: height / 2
+            fy: height / 2,
+            vx: 0,
+            vy: 0
           };
         }
       }
@@ -1197,7 +1192,9 @@ export default function CitationForceGraph({
               y: nodeY,
               // Fix position initially
               fx: nodeX,
-              fy: nodeY
+              fy: nodeY,
+              vx: 0,
+              vy: 0
             };
           }
         });
@@ -1209,13 +1206,6 @@ export default function CitationForceGraph({
 
       // Mark as initialized
       initializedRef.current = true;
-
-      // Force a render after positioning
-      setTimeout(() => {
-        if (renderNodesRef.current) {
-          renderNodesRef.current();
-        }
-      }, 50);
     } catch (error) {
       console.error("Error positioning nodes:", error);
     }
