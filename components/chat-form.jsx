@@ -108,6 +108,13 @@ export function ChatForm() {
     };
   }, [isGenerating]);
 
+  useEffect(() => {
+    if (currentMessageId && (!isGenerating || 
+        (messages.find(m => m.id === currentMessageId)?.content.length > 500))) {
+      setCurrentMessageId(null);
+    }
+  }, [currentMessageId, isGenerating, messages]);
+
   const loadConversations = async () => {
     try {
       setError(null);
