@@ -2,8 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { cn } from '@/lib/utils'
-import { FileText, Link, ZoomIn, ZoomOut, RefreshCw, ExternalLink, Move, Pause, Play } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { RefreshCw, ZoomIn, ZoomOut, Calendar as CalendarIcon, Link as LinkIcon, ExternalLink as ExternalLinkIcon } from 'lucide-react';import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CircularProgress } from '@/components/ui/circular-progress'
 import * as d3 from 'd3';
@@ -936,28 +935,56 @@ export default function CitationForceGraph({
       fy: undefined
     }));
 
-    // Update nodes state which will trigger repositioning
-    setNodes(resetNodes);
+    // Pre-position nodes in a circular layout before updating state
+    const radius = Math.min(width, height) * 0.35;
+    
+    // Find parent node
+    const parentNode = resetNodes.find(node => node.isParent);
+    
+    // Position parent in center
+    if (parentNode) {
+      parentNode.x = width / 2;
+      parentNode.y = height / 2;
+      parentNode.fx = width / 2;
+      parentNode.fy = height / 2;
+    }
+    
+    // Position children in a circle
+    const childNodes = resetNodes.filter(node => !node.isParent);
+    if (childNodes.length > 0) {
+      childNodes.forEach((node, index) => {
+        const angle = (2 * Math.PI * index) / childNodes.length;
+        node.x = width / 2 + radius * Math.cos(angle);
+        node.y = height / 2 + radius * Math.sin(angle);
+        node.fx = node.x;
+        node.fy = node.y;
+      });
+    }
 
+    // Update nodes state with pre-positioned nodes
+    setNodes(resetNodes);
+    
+    // Mark as initialized since we've already positioned the nodes
+    initializedRef.current = true;
+    
     // If force graph exists, restart it briefly to establish positions then stop
     if (forceGraph) {
       console.log("Restarting force simulation after reset");
       forceGraph.restart();
 
-      // Stop after a short delay to prevent ongoing movement
+      // Render immediately with the new positions
+      if (renderNodesRef.current) {
+        renderNodesRef.current();
+      }
+      
+      // Stop after a short delay to ensure everything is stable
       setTimeout(() => {
         if (forceGraph.simulation) {
           forceGraph.simulation.stop();
-
-          // Fix all nodes in place
-          forceGraph.simulation.nodes().forEach(node => {
-            node.fx = node.x;
-            node.fy = node.y;
-          });
         }
-      }, 100);
+      }, 50);
     }
-  }, [nodes, forceGraph]);
+  }, [nodes, forceGraph, width, height]);
 
   // Set up the force-directed graph simulation with better error handling
   // Setup force graph with D3
@@ -978,20 +1005,31 @@ export default function CitationForceGraph({
         .alphaDecay(1) // Immediate cooling
         .alphaMin(0.001);
 
+     const radius = Math.min(width, height) / 2.5;
+    const angleStep = (2 * Math.PI) / nodes.length;
+
       // Don't fix nodes in place - allow them to be dragged
-      nodes.forEach(node => {
+      nodes.forEach((node, i) => {
+        // Only set initial positions if they're not already set
+        if (typeof node.x !== 'number' || typeof node.y !== 'number') {
+          const angle = i * angleStep;
+          node.x = width / 2 + radius * Math.cos(angle);
+          node.y = height / 2 + radius * Math.sin(angle);
+        }
+        
         const simNode = simulation.nodes().find(n => n.id === node.id);
         if (simNode) {
           // Zero out velocities but don't fix positions
           simNode.vx = 0;
           simNode.vy = 0;
-
-          // Clear any fixed positions
-          simNode.fx = undefined;
-          simNode.fy = undefined;
+          
+          // Update position if we set it above
+          if (typeof node.x === 'number' && typeof node.y === 'number') {
+            simNode.x = node.x;
+            simNode.y = node.y;
+          }
         }
-      });
-
+      });  
       // Create a force graph object with methods
       const forceGraph = {
         simulation,
@@ -1044,10 +1082,6 @@ export default function CitationForceGraph({
       return null;
     }
   }, [nodes, links, width, height]);
-
-  // Process data when it changes
-    // Process data when it changes
-      // Process data when it changes
   useEffect(() => {
     if (!data || !data.id) return;
 
@@ -1103,7 +1137,27 @@ export default function CitationForceGraph({
       });
 
       // Combine nodes
-      const allNodes = [parentNode, ...uniqueChildNodes];
+      let allNodes = [parentNode, ...uniqueChildNodes];
+      
+      // Pre-position nodes in a circular layout before setting state
+      const radius = Math.min(width, height) * 0.35;
+      
+      // Position parent in center
+      parentNode.x = width / 2;
+      parentNode.y = height / 2;
+      parentNode.fx = width / 2;
+      parentNode.fy = height / 2;
+      
+      // Position children in a circle
+      if (uniqueChildNodes.length > 0) {
+        uniqueChildNodes.forEach((node, index) => {
+          const angle = (2 * Math.PI * index) / uniqueChildNodes.length;
+          node.x = width / 2 + radius * Math.cos(angle);
+          node.y = height / 2 + radius * Math.sin(angle);
+          node.fx = node.x;
+          node.fy = node.y;
+        });
+      }
 
       // Create links from parent to children
       const allLinks = uniqueChildNodes.map(child => ({
@@ -1113,19 +1167,19 @@ export default function CitationForceGraph({
 
       console.log(`Created ${allNodes.length} nodes and ${allLinks.length} links for graph`);
 
-      // Update state (only once to avoid cascading updates)
+      // Update state with pre-positioned nodes
       setNodes(allNodes);
       setLinks(allLinks);
       
-      // Reset initialization flag to ensure positioning happens
-      initializedRef.current = false;
+      // Mark as initialized since we've already positioned the nodes
+      initializedRef.current = true;
       
       setLoading(false);
     } catch (error) {
       console.error("Error processing data for graph:", error);
       setLoading(false);
     }
-  }, [data]);
+  }, [data, width, height]);
 
   // Modify the positionNodesInitially function to not update state if nodes already have positions
    // Modify the positionNodesInitially function to not update state if nodes already have positions
@@ -1408,7 +1462,7 @@ export default function CitationForceGraph({
               variant="outline"
               size="xs"
               onClick={resetGraph}
-              className="flex items-center gap-1 text-xs transition-all duration-300 hover:bg-gray-800 hover:text-white">
+              className="flex items-center gap-1 text-xs transition-all duration-300 bg-[#111111] border-lime-500 text-lime-500 hover:bg-gray-800 hover:text-white">
               <RefreshCw className="w-3 h-3" />
               Reset
             </Button>
@@ -1434,7 +1488,7 @@ export default function CitationForceGraph({
         </div>
       </div>
 
-      {/* Main graph view */}
+      {/* Main graph view with paper details sidebar */}
       <div className="flex h-full">
         <div className="flex-1 relative">
           {loading ? (
@@ -1453,26 +1507,74 @@ export default function CitationForceGraph({
               {/* SVG content will be rendered by renderNodes */}
             </svg>
           )}
-
-          {/* Hover tooltip */}
-          {hoveredNode && (
-            <div
-              className="absolute bg-gray-800 border border-gray-700 rounded-md p-2 shadow-lg z-50 pointer-events-none"
-              style={{
-                left: tooltipPosition.x + 'px',
-                top: tooltipPosition.y + 'px',
-                maxWidth: '250px',
-                transform: 'translateY(-5px)',
-                opacity: 0.95
-              }}
-            >
-              <h4 className="font-medium text-sm truncate">{hoveredNode.title}</h4>
-              {hoveredNode.year && (
-                <p className="text-xs text-gray-500 mt-1">{hoveredNode.year}</p>
-              )}
-            </div>
-          )}
         </div>
+        
+        {/* Paper details panel */}
+        {selectedNodeId && (
+          <div className="w-72 border-l border-gray-800 bg-[#111111] p-4 overflow-y-auto">
+            {nodes.map(node => {
+              if (node.id === selectedNodeId) {
+                return (
+                  <div key={node.id} className="space-y-4">
+                    <h3 className="text-lg font-medium text-white">{node.title}</h3>
+                    
+                    {node.year && (
+                      <div className="flex items-center space-x-2">
+                        <CalendarIcon className="w-4 h-4 text-gray-400" />
+                        <span className="text-sm text-gray-300">{node.year}</span>
+                      </div>
+                    )}
+                    
+                    {node.authors && node.authors.length > 0 && (
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-medium text-gray-400">Authors</h4>
+                        <p className="text-sm text-gray-300">
+                          {node.authors.join(', ')}
+                        </p>
+                      </div>
+                    )}
+                    
+                    {node.abstract && (
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-medium text-gray-400">Abstract</h4>
+                        <p className="text-sm text-gray-300 line-clamp-6">
+                          {node.abstract}
+                        </p>
+                        {node.abstract.length > 300 && (
+                          <button className="text-xs text-lime-500 hover:underline">
+                            Read more
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    
+                    {node.citations !== undefined && (
+                      <div className="flex items-center space-x-2">
+                        <LinkIcon className="w-4 h-4 text-gray-400" />
+                        <span className="text-sm text-gray-300">
+                          {node.citations} citations
+                        </span>
+                      </div>
+                    )}
+                    
+                    {node.url && node.url !== "#" && (
+                      <a 
+                        href={node.url} 
+                        target="_blank" 
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center space-x-2 text-sm text-lime-500 hover:underline"
+                      >
+                        <ExternalLinkIcon className="w-4 h-4" />
+                        <span>View paper</span>
+                      </a>
+                    )}
+                  </div>
+                );
+              }
+              return null;
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

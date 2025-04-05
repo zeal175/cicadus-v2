@@ -1,55 +1,31 @@
-"use client";
-
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 
-export function TypingAnimation({ text, speed = 30, isGenerating, onComplete }) {
+export default function TypingAnimation({ text, speed = 30, isGenerating, onComplete }) {
   const [displayedText, setDisplayedText] = useState('');
-  const [isComplete, setIsComplete] = useState(false);
-  const animationRef = useRef(null);
-  const indexRef = useRef(0);
+  const [currentIndex, setCurrentIndex] = useState(0);
 
   useEffect(() => {
-    // Reset if text changes
-    indexRef.current = 0;
-    setDisplayedText('');
-    setIsComplete(false);
-  }, [text]);
-
-  useEffect(() => {
-    if (!isGenerating && !isComplete) {
+    if (!isGenerating) {
       setDisplayedText(text);
-      setIsComplete(true);
       if (onComplete) onComplete();
       return;
     }
 
-    if (!isGenerating || isComplete) {
-      return;
+    if (currentIndex < text.length) {
+      const timer = setTimeout(() => {
+        setDisplayedText(text.substring(0, currentIndex + 1));
+        setCurrentIndex(prevIndex => prevIndex + 1);
+      }, speed);
+
+      return () => clearTimeout(timer);
+    } else if (onComplete) {
+      onComplete();
     }
-
-    const animate = () => {
-      if (indexRef.current < text.length) {
-        setDisplayedText(text.slice(0, indexRef.current + 1));
-        indexRef.current += 1;
-        animationRef.current = requestAnimationFrame(animate);
-      } else {
-        setIsComplete(true);
-        if (onComplete) onComplete();
-      }
-    };
-
-    animationRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
-    };
-  }, [text, speed, isGenerating, isComplete, onComplete]);
+  }, [currentIndex, isGenerating, onComplete, speed, text]);
 
   return (
-    <div className="prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0">
+    <div className="prose prose-invert max-w-none">
       <ReactMarkdown>{displayedText}</ReactMarkdown>
     </div>
   );
