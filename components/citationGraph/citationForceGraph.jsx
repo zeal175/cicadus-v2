@@ -40,7 +40,7 @@ class ForceGraph {
       alphaDecay: 0.007, // Slower cooling for smoother settling (0.01 -> 0.007)
       alphaMin: 0.0005, // Lower min alpha for more gradual settling (0.001 -> 0.0005)
       alpha: 1, // Current "temperature" of the simulation
-      iterations: 4 // More iterations per tick for smoother motion (3 -> 4)
+      iterations: 4, // More iterations per tick for smoother motion (3 -> 4)
     };
 
     console.log("Physics-based ForceGraph initialized with options:", this.options);
@@ -100,7 +100,6 @@ class ForceGraph {
       console.log(`Child node ${i}: positioned at (${Math.round(node.x)}, ${Math.round(node.y)})`);
     });
   }
-
   // Apply all forces to nodes for one simulation step
   applyForces() {
     const centerX = this.options.gravityX;
@@ -195,9 +194,7 @@ class ForceGraph {
       const isHovered = hoveredNode && node.id === hoveredNode.id;
 
 
-
-
-      // Node styling - enhanced black and green aesthetic
+      // Node styling - enhanced black and green aesthetic with semantic indicators
       if (node.isParent) {
         rect.setAttribute("fill", "#111111"); // Darker black for parent
         rect.setAttribute("stroke", "#32FF32"); // Bright green for stroke
@@ -814,8 +811,8 @@ export default function CitationForceGraph({
 
       const isSelected = node.id === selectedNodeId;
       const isHovered = hoveredNode && node.id === hoveredNode.id;
-
-      // Node styling - enhanced black and green aesthetic
+      
+      // Node styling - enhanced black and green aesthetic with semantic indicators
       if (node.isParent) {
         rect.setAttribute("fill", "#111111"); // Darker black for parent
         rect.setAttribute("stroke", "#BBBBBB"); // Changed to mild gray for stroke
