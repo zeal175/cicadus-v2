@@ -7,6 +7,102 @@ import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { supabase } from "@/lib/supabase";
 import { buildCitationTree } from "@/lib/paper_search/citationGraph";
 import { SemanticCitations } from "@/lib/paper_search/semanticCitations";
+import { analyzeRelationships, formatRelationshipsForTree } from "@/lib/paper_search/geminiRelationshipAnalyzer";
+
+// Enhanced Author Normalization Utility
+function normalizeAuthors(authors, options = {}) {
+  const {
+    debug = false,
+    separator = /[,;]/,
+    maxAuthors = 10,
+    fallbackName = 'Unknown Author'
+  } = options;
+
+  const log = (message, data) => {
+    if (debug) {
+      console.group('Author Normalization Log');
+      console.log(message);
+      if (data !== undefined) {
+        console.log('Data:', 
+          typeof data === 'object' 
+            ? JSON.stringify(data, null, 2) 
+            : data
+        );
+      }
+      console.groupEnd();
+    }
+  };
+
+  log('Input authors', authors);
+  log('Input type', typeof authors);
+
+  // Null or undefined handling
+  if (authors === null || authors === undefined) {
+    log('Null/undefined authors, returning fallback');
+    return [fallbackName];
+  }
+
+  // Already an array of strings - quick return
+  if (Array.isArray(authors) && authors.every(a => typeof a === 'string')) {
+    log('Already a valid string array', authors);
+    return authors.slice(0, maxAuthors);
+  }
+
+  // Handle array of objects with name property
+  if (Array.isArray(authors) && authors.every(a => a && typeof a === 'object' && a.name)) {
+    log('Array of author objects', authors);
+    return authors
+      .map(a => a.name)
+      .filter(Boolean)
+      .slice(0, maxAuthors);
+  }
+
+  // String handling (split by separators)
+  if (typeof authors === 'string') {
+    const splitAuthors = authors
+      .split(separator)
+      .map(a => a.trim())
+      .filter(Boolean);
+    
+    log('String split into authors', splitAuthors);
+    return splitAuthors.slice(0, maxAuthors);
+  }
+
+  // Object with authors or names property
+  if (typeof authors === 'object') {
+    if (authors.authors && Array.isArray(authors.authors)) {
+      log('Object with authors array', authors.authors);
+      return authors.authors.slice(0, maxAuthors);
+    }
+
+    if (authors.names && Array.isArray(authors.names)) {
+      log('Object with names array', authors.names);
+      return authors.names.slice(0, maxAuthors);
+    }
+
+    // Single author object with name
+    if (authors.name) {
+      log('Single author object', authors.name);
+      return [authors.name];
+    }
+  }
+
+  // Fallback conversion strategy
+  try {
+    const fallbackConversion = String(authors)
+      .split(separator)
+      .map(a => a.trim())
+      .filter(Boolean);
+    
+    log('Fallback string conversion', fallbackConversion);
+    return fallbackConversion.length > 0 
+      ? fallbackConversion.slice(0, maxAuthors)
+      : [fallbackName];
+  } catch (error) {
+    log('Conversion error', error);
+    return [fallbackName];
+  }
+}
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
@@ -128,7 +224,7 @@ export async function POST(request) {
       });
     }
 
-    // Upsert each paper into Supabase (logic as before)
+    // Upsert each paper into Supabase
     for (const paper of papers) {
       const { title, authors, abstract, year, citations, references, doi, source } = paper;
       let link = "No link available";
@@ -138,16 +234,17 @@ export async function POST(request) {
         link = doi ? `https://doi.org${doi}` : "Unknown";
       }
 
-      // Instead of .replace(), let's just store the clean ID from above or fallback
-      // So let's extract the ID again (or reuse the one from above if needed).
       const cleanDoi = extractCleanArxivId(doi) || paper.id || crypto.randomUUID();
       const rootIdentifier = cleanDoi || paper.id;
+
+      // Use normalizeAuthors for robust author handling
+      const normalizedAuthors = normalizeAuthors(authors, { debug: true });
 
       const payload = {
         id: rootIdentifier,
         doi: cleanDoi,
         title,
-        authors: Array.isArray(authors) ? authors.join(", ") : (authors || "Unknown Authors"),
+        authors: normalizedAuthors.join(", "),
         abstract,
         year: new Date(year).toLocaleDateString("en-US", {
           year: "numeric",
@@ -182,14 +279,15 @@ export async function POST(request) {
     const responseText = await result.response.text();
 
     // For the final tree building, we only build a citation tree for the first paper
-    // This is optional, depending on your design
     const firstPaper = papers[0];
     const rootIdentifier = extractCleanArxivId(firstPaper.doi || firstPaper.id);
 
     const semanticData = await SemanticCitations(rootIdentifier);
-    if(!semanticData || semanticData.length === 0) {
+    let citationTree = null;
+
+    if (!semanticData || semanticData.length === 0) {
       console.warn("No semantic citation data found. Building an empty tree or skipping.");
-      // Instead of throwing an error, you can skip or build an empty tree:
+      // Return response without citation tree
       return NextResponse.json({
         content: responseText,
         id: crypto.randomUUID(),
@@ -198,7 +296,92 @@ export async function POST(request) {
       });
     }
 
-    const citationTree = await buildCitationTree(rootIdentifier, semanticData);
+    // Find the root paper in the semantic data
+    const rootPaper = semanticData.find(paper =>
+      paper.id === rootIdentifier ||
+      paper.paperId === rootIdentifier ||
+      (paper.externalIds?.DOI && paper.externalIds.DOI.includes(rootIdentifier))
+    );
+
+    if (!rootPaper) {
+      console.warn("Root paper not found in semantic data. Creating basic tree with first paper as root.");
+
+      // Create a basic root paper object from the first paper we have
+      const basicRootPaper = {
+        id: rootIdentifier,
+        title: firstPaper.title,
+        authors: normalizeAuthors(firstPaper.authors),
+        year: firstPaper.year,
+        abstract: firstPaper.abstract,
+        citations: firstPaper.citations,
+        url: firstPaper.doi?.startsWith("http") ? firstPaper.doi : `https://arxiv.org/abs/${firstPaper.doi}`,
+        isParent: true,
+        children: []
+      };
+
+      // Get the most relevant papers from semantic data
+      const relatedPapers = semanticData.slice(0, 15).map(paper => ({
+        id: paper.id || paper.paperId,
+        title: paper.title || "Unknown Title",
+        // Use normalizeAuthors for safe author handling
+        authors: normalizeAuthors(paper.authors),
+        year: paper.year,
+        abstract: paper.abstract,
+        citations: paper.citationCount,
+        url: paper.url,
+        isParent: false
+      }));
+
+      try {
+        // Try to use Gemini for relationship analysis
+        console.log("Using Gemini AI for relationship analysis with basic root paper");
+        const enhancedPapers = await analyzeRelationships(basicRootPaper, relatedPapers);
+        citationTree = formatRelationshipsForTree(basicRootPaper, enhancedPapers);
+      } catch (error) {
+        console.error("Error using Gemini for relationship analysis:", error);
+
+        // Create a basic tree without Gemini analysis
+        citationTree = {
+          ...basicRootPaper,
+          children: relatedPapers.map(paper => ({
+            ...paper,
+            relationship: {
+              type: "background",
+              reason: "Related research paper"
+            }
+          })),
+        };
+
+        // Add links
+        citationTree.links = citationTree.children.map(child => ({
+          source: citationTree.id,
+          target: child.id,
+          relationship: { type: "background", reason: "Related research paper" },
+          type: "background"
+        }));
+      }
+    } else {
+      // Root paper found - proceed with normal process
+      console.log("Root paper found in semantic data. Processing with full relationship analysis.");
+
+      // Get the most relevant child papers
+      const relatedPapers = semanticData
+        .filter(paper => paper.id !== rootIdentifier)
+        .slice(0, 15); // Limit to 15 papers
+
+      try {
+        // Use Gemini for relationship analysis
+        console.log("Using Gemini AI for relationship analysis");
+        const enhancedPapers = await analyzeRelationships(rootPaper, relatedPapers);
+        citationTree = formatRelationshipsForTree(rootPaper, enhancedPapers);
+      } catch (error) {
+        console.error("Error using Gemini for relationship analysis:", error);
+        // Fallback to the original method
+        console.log("Falling back to original citation tree builder");
+        citationTree = await buildCitationTree(rootIdentifier, semanticData);
+      }
+    }
+
     console.log("Built citation tree:", citationTree);
 
     // Upsert the tree into your "citation_trees" table
@@ -223,9 +406,44 @@ export async function POST(request) {
 
   } catch (error) {
     console.error("Research API Error:", error);
+    
+    // Log detailed error information
+    console.group("Detailed Error Information");
+    console.error("Error Name:", error.name);
+    console.error("Error Message:", error.message);
+    console.error("Error Stack:", error.stack);
+    
+    // Log request details for debugging
+    try {
+      const requestBody = await request.json();
+      console.error("Request Body:", JSON.stringify(requestBody, null, 2));
+    } catch (parseError) {
+      console.error("Could not parse request body:", parseError);
+    }
+    console.groupEnd();
+
+    // Structured error response
     return NextResponse.json(
-      { error: error.message || "Internal server error" },
+      {
+        error: {
+          message: error.message || "Internal server error",
+          type: error.name || "UnknownError",
+          details: {
+            timestamp: new Date().toISOString(),
+            requestId: crypto.randomUUID()
+          }
+        }
+      },
       { status: 500 }
     );
   }
+}
+
+// Optional: Add logging middleware or error tracking service integration
+function logErrorToService(error, context = {}) {
+  // Implement error logging to your preferred service (e.g., Sentry, LogRocket)
+  console.log("Logging error to external service", {
+    error: error.message,
+    context
+  });
 }

@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
-import TypingAnimation from "@/components/typing-animation";
+import  { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";

@@ -12,6 +12,30 @@ body {
   }
 }
 
+.relationship-card {
+  cursor: pointer;
+  transition: transform 0.2s ease-out;
+}
+
+.relationship-card:hover {
+  transform: scale(1.05);
+}
+
+.focus-overlay {
+  pointer-events: none;
+}
+
+.cylinder-gradient {
+  background: linear-gradient(
+    90deg, 
+    rgba(42,42,42,1) 0%, 
+    rgba(26,26,26,1) 50%, 
+    rgba(42,42,42,1) 100%
+  );
+  box-shadow: inset 0px 5px 5px rgba(255,255,255,0.05),
+              inset 0px -5px 5px rgba(0,0,0,0.2);
+}
+
 @layer base {
   :root {
     --background: 0 0% 100%;
