@@ -589,6 +589,9 @@ export default function CitationForceGraph({
     linkLine.setAttribute("stroke", style.color);
     linkLine.setAttribute("stroke-width", "2");
     linkLine.setAttribute("stroke-opacity", "0.6");
+    linkLine.setAttribute("data-source", source.id);
+linkLine.setAttribute("data-target", target.id);
+
 
     // Different dash patterns for different relationship types
     switch (relType) {
@@ -708,6 +711,7 @@ export default function CitationForceGraph({
       const connectedLinks = svgRef.current?.querySelectorAll(
         `line[data-source="${draggingNodeId}"], line[data-target="${draggingNodeId}"]`
       );
+      
 
       if (connectedLinks) {
         connectedLinks.forEach(link => {
