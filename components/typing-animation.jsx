@@ -1,54 +1,48 @@
 import React, { useState, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 
-export const TypingAnimation = ({ text, speed = 30, isLatest = false, markdownComponents }) => {
-  // If no text is provided, show a simple loading indicator
-  if (!text) {
-    return (
-      <div className="flex items-center space-x-2">
-        <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse"></div>
-        <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse" style={{ animationDelay: "0.2s" }}></div>
-        <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse" style={{ animationDelay: "0.4s" }}></div>
-      </div>
-    );
-  }
-  
-  // Skip animation for non-latest messages
-  if (!isLatest) {
-    return <ReactMarkdown components={markdownComponents}>{text}</ReactMarkdown>;
-  }
-  
-  // Use useState with a callback to avoid unnecessary re-renders
-  const [displayedText, setDisplayedText] = useState('');
-  
-  // Run the effect only once for latest messages
+export const TypingAnimation = ({
+  text = "",
+  speed = 200, // ms per word
+  isLatest = false,
+  markdownComponents = {},
+  onComplete,
+}) => {
+  const [displayedText, setDisplayedText] = useState("");
+
   useEffect(() => {
-    // Reset when new message arrives
-    setDisplayedText('');
-    
-    // Skip animation for very long messages to improve performance
-    if (text.length > 500) {
+    if (!isLatest || !text) {
       setDisplayedText(text);
+      onComplete?.();
       return;
     }
-    
-    // Characters processed per iteration - increasing this improves performance
-    const charsPerTick = 3;
-    let position = 0;
-    
-    const interval = setInterval(() => {
-      if (position < text.length) {
-        // Add multiple characters per tick for better performance
-        const nextChunk = text.substring(position, position + charsPerTick);
-        setDisplayedText(current => current + nextChunk);
-        position += charsPerTick;
+
+    const words = text.split(" ");
+    let index = 0;
+
+    function typeNextWord() {
+      if (index < words.length) {
+        setDisplayedText((prev) => prev + (index > 0 ? " " : "") + words[index]);
+        index++;
+
+        setTimeout(typeNextWord, speed);
       } else {
-        clearInterval(interval);
+        onComplete?.();
       }
-    }, speed);
-    
-    return () => clearInterval(interval);
-  }, [text, speed]);
-  
-  return <ReactMarkdown components={markdownComponents}>{displayedText}</ReactMarkdown>;
+    }
+
+    // reset first
+    setDisplayedText("");
+    typeNextWord();
+
+    return () => {
+      index = words.length; // stop animation if component unmounts
+    };
+  }, [text, isLatest]);
+
+  return (
+    <ReactMarkdown components={markdownComponents}>
+      {displayedText}
+    </ReactMarkdown>
+  );
 };

@@ -444,6 +444,8 @@ export default function CitationForceGraph({
   const positioningRef = useRef(false);
   const renderingRef = useRef(false);
   const renderNodesRef = useRef(null);
+  const pointerDownTimeRef = useRef(0);
+
 
   // Render grid background for the SVG
   // Render grid background for the SVG
@@ -747,23 +749,18 @@ export default function CitationForceGraph({
     setDragStartPos(null);
   }, [isDragging, draggingNodeId, nodes]);
 
-  const handleNodeSelection = useCallback((node) => {
-    console.log('Node selected:', node.id);
+  const handleNodeSelect = (node) => {
+    console.log("🧠 Node selected in graph:", node);
+  
+    // Use node.relationship directly if it already exists (from force graph)
+    const enrichedNode = node.relationship
+      ? node
+      : data?.children?.find(child => child.id === node.id) || node;
+  
+    setSelectedPaper(enrichedNode);
+  };
+  
 
-    // Toggle focus if clicking the same node, otherwise set new focus
-    if (focusedNodeId === node.id) {
-      setFocusedNodeId(null);
-      setShowDetailedInfo(false);
-    } else {
-      setFocusedNodeId(node.id);
-      setShowDetailedInfo(false); // Reset detailed view when selecting new node
-
-      // Call the onSelectNode callback if provided
-      if (onSelectNode && typeof onSelectNode === 'function') {
-        onSelectNode(node);
-      }
-    }
-  }, [focusedNodeId, onSelectNode]);
 
   const handleBackgroundClick = useCallback((event) => {
     // Only clear if clicking directly on SVG background (not on a node)
@@ -851,231 +848,53 @@ export default function CitationForceGraph({
   }, []);
 
   const renderNodes = useCallback(() => {
-    // Safety checks
-    if (!svgRef.current) {
-      console.log("Cannot render graph - SVG ref not available");
-      return;
-    }
-
-    if (!nodes) {
-      console.log("Cannot render graph - nodes not defined");
-      return;
-    }
-
-    if (nodes.length === 0) {
-      console.log("Cannot render graph - nodes array is empty");
-      return;
-    }
-
-    console.log(`Rendering ${nodes.length} nodes and ${links?.length || 0} links`);
-
-    // Clear any existing content except defs
+    if (!svgRef.current || !nodes || nodes.length === 0) return;
+  
     const svg = svgRef.current;
-    const defsElement = svg.querySelector('defs');
-
-    // Clear SVG content but preserve defs
-    while (svg.firstChild) {
-      svg.removeChild(svg.firstChild);
-    }
-
-    // Add back the defs element if it existed
-    if (defsElement) {
-      svg.appendChild(defsElement);
-    } else {
-      // Create defs if it doesn't exist
-      const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-
-      // Create arrowhead marker
-      // Create arrowhead marker
-      const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
-      marker.setAttribute("id", "arrowhead");
-      marker.setAttribute("viewBox", "0 0 10 10");
-      marker.setAttribute("refX", "8");
-      marker.setAttribute("refY", "5");
-      marker.setAttribute("markerWidth", "8");
-      marker.setAttribute("markerHeight", "8");
-      marker.setAttribute("orient", "auto");
-
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
-      path.setAttribute("fill", "#AAAAAA"); // Changed from green to mild gray
-
-      marker.appendChild(path);
-      defs.appendChild(marker);
-
-      // Add glow filter for nodes
-      const filter = document.createElementNS("http://www.w3.org/2000/svg", "filter");
-      filter.setAttribute("id", "glow");
-      filter.setAttribute("x", "-50%");
-      filter.setAttribute("y", "-50%");
-      filter.setAttribute("width", "200%");
-      filter.setAttribute("height", "200%");
-
-      // Create the blur effect
-      const feGaussianBlur = document.createElementNS("http://www.w3.org/2000/svg", "feGaussianBlur");
-      feGaussianBlur.setAttribute("stdDeviation", "2");
-      feGaussianBlur.setAttribute("result", "blur");
-
-      // Create the color matrix for the gray glow
-      const feColorMatrix = document.createElementNS("http://www.w3.org/2000/svg", "feColorMatrix");
-      feColorMatrix.setAttribute("in", "blur");
-      feColorMatrix.setAttribute("type", "matrix");
-      feColorMatrix.setAttribute("values", "0 0 0 0 0.6 0 0 0 0 0.6 0 0 0 0 0.6 0 0 0 0.7 0"); // Changed to gray glow
-      feColorMatrix.setAttribute("result", "glow");
-
-      // Create the color matrix for the green glow
-
-
-      // Merge the original with the glow
-      const feMerge = document.createElementNS("http://www.w3.org/2000/svg", "feMerge");
-      const feMergeNode1 = document.createElementNS("http://www.w3.org/2000/svg", "feMergeNode");
-      feMergeNode1.setAttribute("in", "glow");
-      const feMergeNode2 = document.createElementNS("http://www.w3.org/2000/svg", "feMergeNode");
-      feMergeNode2.setAttribute("in", "SourceGraphic");
-
-      feMerge.appendChild(feMergeNode1);
-      feMerge.appendChild(feMergeNode2);
-
-      filter.appendChild(feGaussianBlur);
-      filter.appendChild(feColorMatrix);
-      filter.appendChild(feMerge);
-
-      defs.appendChild(filter);
-
-      svg.appendChild(defs);
-    }
-
-    // Add grid for background
+  
+    // --- Clear SVG while preserving defs ---
+    const existingDefs = svg.querySelector("defs");
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    if (existingDefs) svg.appendChild(existingDefs);
+  
+    // --- Draw grid BEFORE anything else ---
     renderGrid();
-
-    // Create graph container
+  
+    // --- Create master graph group ---
     const graphGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-
-    // Create links group
+  
+    // --- LINKS ---
     const linksGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
     linksGroup.classList.add("links");
-    graphGroup.appendChild(linksGroup);
-
-    // Add links - ensure safety checks for missing node references
-    if (links && links.length > 0) {
-      links.forEach((link, i) => {
-        const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-        const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-        const source = nodes.find(n => n.id === sourceId);
-        const target = nodes.find(n => n.id === targetId);
-
-        if (!source || !target) return;
-
+  
+    links.forEach((link) => {
+      const source = nodes.find(n => n.id === (link.source.id || link.source));
+      const target = nodes.find(n => n.id === (link.target.id || link.target));
+      if (source && target) {
         const semanticLink = createSemanticLink(source, target, link);
         linksGroup.appendChild(semanticLink);
-      });
-    }
-    else {
-      console.log('No links to render');
-    }
-
-    // Add nodes group
+      }
+    });
+  
+    graphGroup.appendChild(linksGroup);
+  
+    // --- NODES ---
     const nodesGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
     nodesGroup.classList.add("nodes");
-    graphGroup.appendChild(nodesGroup);
-
-    // Log how many nodes we're trying to render
-    console.log(`Adding ${nodes.length} nodes to graph`);
-
-    // Render all nodes regardless of their properties
-    nodes.forEach((node, i) => {
-      // Ensure node has position, assign default if missing
-      if (typeof node.x !== 'number' || typeof node.y !== 'number') {
-        console.warn(`Node ${i} (${node.id}) missing position data, assigning default position`);
-        node.x = width / 2 + (Math.random() * 100 - 50);
-        node.y = height / 2 + (Math.random() * 100 - 50);
-      }
-
-
+  
+    nodes.forEach((node) => {
       const nodeGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
       nodeGroup.setAttribute("data-id", node.id);
-      nodeGroup.setAttribute("transform", `translate(${node.x},${node.y})`);
       nodeGroup.classList.add("node");
-      nodeGroup.classList.add(node.isParent ? "parent-node" : "child-node");
-
-      // Node sizes
+      nodeGroup.setAttribute("transform", `translate(${node.x},${node.y})`);
+      nodeGroup.style.cursor = "pointer";
+      nodeGroup.setAttribute("tabindex", "-1"); // Prevent focus
+      nodeGroup.style.outline = "none";         // Prevent browser focus ring
+      nodeGroup.style.userSelect = "none";      // Disable accidental text highlight
+  
       const boxWidth = node.isParent ? 180 : 160;
       const boxHeight = node.isParent ? 100 : 85;
-
-
-      createRelationshipRing(nodeGroup, node, boxWidth, boxHeight);
-
-      // Show semantic sector as a hover bar above the node
-      // Show semantic sector bar permanently above child nodes
-      if (!node.isParent && node.relationship?.type) {
-        const relType = node.relationship.type;
-        const reason = node.relationship.reason || "No explanation provided.";
-
-        const relationshipStyles = {
-          methodology: { color: "#4CAF50", label: "Methodology" },
-          background: { color: "#2196F3", label: "Background" },
-          improvement: { color: "#FF9800", label: "Improvement" },
-          application: { color: "#9C27B0", label: "Application" },
-          validation: { color: "#F44336", label: "Validation" },
-          comparison: { color: "#00BCD4", label: "Comparison" },
-          critique: { color: "#FF5722", label: "Critique" }
-        };
-
-        const style = relationshipStyles[relType] || {
-          color: "#666666",
-          label: relType.charAt(0).toUpperCase() + relType.slice(1)
-        };
-
-        const barHeight = 14;
-        const barWidth = boxWidth;
-        const barY = -boxHeight / 2 - barHeight + 1;
-
-        const barGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        barGroup.setAttribute("class", "semantic-hover-bar");
-        barGroup.style.cursor = "pointer";
-
-        const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-        bar.setAttribute("x", -barWidth / 2);
-        bar.setAttribute("y", barY);
-        bar.setAttribute("width", barWidth);
-        bar.setAttribute("height", barHeight);
-        bar.setAttribute("rx", 4);
-        bar.setAttribute("ry", 4);
-        bar.setAttribute("fill", "#1F1F1F");
-        bar.setAttribute("stroke", style.color);
-        bar.setAttribute("stroke-width", "1");
-
-        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        label.setAttribute("x", 0);
-        label.setAttribute("y", barY + barHeight / 2 + 1);
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("dominant-baseline", "middle");
-        label.setAttribute("fill", style.color);
-        label.setAttribute("font-size", "10");
-        label.setAttribute("font-weight", "bold");
-        label.textContent = style.label;
-
-        barGroup.addEventListener("click", (e) => {
-          e.stopPropagation();
-          alert(reason);
-        });
-
-        barGroup.appendChild(bar);
-        barGroup.appendChild(label);
-        nodeGroup.addEventListener("mouseover", () => {
-          nodeGroup.appendChild(barGroup);
-        });
-
-        nodeGroup.addEventListener("mouseout", () => {
-          if (nodeGroup.contains(barGroup)) {
-            nodeGroup.removeChild(barGroup);
-          }
-        });
-
-      }
-
-
-      // Node rectangle instead of circle
+  
       const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       rect.setAttribute("x", -boxWidth / 2);
       rect.setAttribute("y", -boxHeight / 2);
@@ -1083,185 +902,120 @@ export default function CitationForceGraph({
       rect.setAttribute("height", boxHeight);
       rect.setAttribute("rx", 8);
       rect.setAttribute("ry", 8);
-
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = hoveredNode && node.id === hoveredNode.id;
-
-
-
-      // Node styling - enhanced black and green aesthetic with semantic indicators
-      if (node.isParent) {
-        rect.setAttribute("fill", "#111111"); // Darker black for parent
-        rect.setAttribute("stroke", "#BBBBBB"); // Changed to mild gray for stroke
-        rect.setAttribute("stroke-width", isSelected ? "3" : "2");
-        // Add glow effect for selected/hovered nodes
-        if (isSelected || isHovered) {
-          rect.setAttribute("filter", "url(#glow)");
-        }
-      } else {
-        rect.setAttribute("fill", "#0A0A0A"); // Even darker for child nodes
-        rect.setAttribute("stroke", isSelected ? "#CCCCCC" : "#999999"); // Changed to different gray shades
-        rect.setAttribute("stroke-width", isSelected ? "2" : "1");
-        rect.setAttribute("stroke-opacity", isHovered ? "1" : "0.8");
-        // Add subtle glow for selected/hovered nodes
-        if (isSelected || isHovered) {
-          rect.setAttribute("filter", "url(#glow)");
-        }
-      }
-      // Add connection count badge
-      const connectionCount = links.filter(link =>
-        link.source === node.id || link.target === node.id
-      ).length;
-
-      addConnectionBadge(nodeGroup, node, boxWidth, boxHeight, connectionCount);
-
-      if (focusedNodeId) {
-        // Add semi-transparent overlay to dim unfocused elements
-        const overlay = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-        overlay.setAttribute("x", 0);
-        overlay.setAttribute("y", 0);
-        overlay.setAttribute("width", width);
-        overlay.setAttribute("height", height);
-        overlay.setAttribute("fill", "#000000");
-        overlay.setAttribute("opacity", "0.7");
-        overlay.classList.add("focus-overlay");
-
-        // Make sure overlay is below nodes but above grid
-        const firstNodeGroup = svg.querySelector(".nodes");
-        if (firstNodeGroup) {
-          svg.insertBefore(overlay, firstNodeGroup);
-        }
-
-        // Highlight the focused node and its links
-        const focusedNode = nodes.find(n => n.id === focusedNodeId);
-        if (focusedNode) {
-          // Find connected links
-          const connectedLinks = links.filter(link => {
-            const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-            const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-            return sourceId === focusedNodeId || targetId === focusedNodeId;
-          });
-
-          // Highlight connected nodes
-          const connectedNodeIds = new Set();
-          connectedLinks.forEach(link => {
-            const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-            const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-            connectedNodeIds.add(sourceId);
-            connectedNodeIds.add(targetId);
-          });
-
-          // Make focused and connected nodes appear above overlay
-          connectedNodeIds.forEach(nodeId => {
-            const nodeElement = svg.querySelector(`g[data-id="${nodeId}"]`);
-            if (nodeElement) {
-              // Clone and reappend to bring to front
-              const clone = nodeElement.cloneNode(true);
-              nodeElement.parentNode.appendChild(clone);
-              nodeElement.parentNode.removeChild(nodeElement);
-
-              // Add highlight effect
-              const rect = clone.querySelector('rect');
-              if (rect) {
-                rect.setAttribute("filter", "url(#glow)");
-                if (nodeId === focusedNodeId) {
-                  rect.setAttribute("stroke-width", "3");
-                }
-              }
-
-              // Add click event listener to the clone
-              clone.addEventListener('click', (event) => {
-                event.stopPropagation();
-                const node = nodes.find(n => n.id === nodeId);
-                if (node) {
-                  handleNodeSelection(node);
-                }
-              });
-            }
-          });
-
-          // Add cylindrical relationship cards for each connection
-
-        }
-      }
-      // Add subtle animation for hovered nodes
-      if (isHovered) {
-        const pulseAnimation = document.createElementNS("http://www.w3.org/2000/svg", "animate");
-        pulseAnimation.setAttribute("attributeName", "stroke-opacity");
-        pulseAnimation.setAttribute("values", "0.8;1;0.8");
-        pulseAnimation.setAttribute("dur", "1.5s");
-        pulseAnimation.setAttribute("repeatCount", "indefinite");
-        rect.appendChild(pulseAnimation);
-      }
-
+      rect.setAttribute("fill", node.isParent ? "#111111" : "#0A0A0A");
+      rect.setAttribute("stroke", node.isParent ? "#BBBBBB" : "#999999");
       nodeGroup.appendChild(rect);
-
-      // Node content - ensure title has a fallback
+  
       const title = document.createElementNS("http://www.w3.org/2000/svg", "text");
       title.setAttribute("text-anchor", "middle");
       title.setAttribute("y", -10);
-      title.setAttribute("fill", "#CCCCCC"); // Light gray text
-      title.setAttribute("font-size", node.isParent ? "14" : "12");
-
-      // Safe title handling
-      const nodeTitle = node.title || node.id || "Unknown";
-      title.textContent = nodeTitle.length > 25 ? nodeTitle.substring(0, 22) + "..." : nodeTitle;
-
+      title.setAttribute("fill", "#CCCCCC");
+      title.setAttribute("font-size", "12");
+      title.textContent = (node.title || node.id || "Unknown").slice(0, 30);
       nodeGroup.appendChild(title);
 
-      // Add year if available (simplified content)
-      if (node.year) {
-        const year = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        year.setAttribute("text-anchor", "middle");
-        year.setAttribute("y", 10);
-        year.setAttribute("fill", "#999999"); // Medium gray for year
-        year.setAttribute("font-size", "10");
-        year.textContent = node.year;
-        nodeGroup.appendChild(year);
+      if (node.relationship?.type) {
+        const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      
+        const barWidth = boxWidth;
+        const barHeight = 20;
+        const relType = node.relationship.type;
+      
+        const relationshipColors = {
+          methodology: "#4CAF50",
+          background: "#2196F3",
+          improvement: "#FF9800",
+          application: "#9C27B0",
+          validation: "#F44336",
+          comparison: "#00BCD4",
+          critique: "#FF5722",
+        };
+      
+        const color = relationshipColors[relType] || "#888888";
+      
+        // Bar background
+        bar.setAttribute("x", -barWidth / 2);
+        bar.setAttribute("y", -boxHeight / 2 - barHeight + 2);
+        bar.setAttribute("width", barWidth);
+        bar.setAttribute("height", barHeight);
+        bar.setAttribute("fill", color);
+        bar.setAttribute("rx", 4);
+        bar.setAttribute("ry", 4);
+        bar.setAttribute("opacity", "0.85");
+      
+        // Label
+        label.setAttribute("x", 0);
+        label.setAttribute("y", -boxHeight / 2 - 6);
+        label.setAttribute("fill", "#ffffff");
+        label.setAttribute("text-anchor", "middle");
+        label.setAttribute("font-size", "11");
+        label.setAttribute("font-weight", "bold");
+        label.textContent = relType.charAt(0).toUpperCase() + relType.slice(1);
+      
+        // Container for bar + label
+        const barGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        barGroup.setAttribute("class", "relationship-bar");
+        barGroup.setAttribute("opacity", "0"); // Hidden by default
+      
+        barGroup.appendChild(bar);
+        barGroup.appendChild(label);
+        nodeGroup.appendChild(barGroup);
+      
+        // Show bar on hover
+        nodeGroup.addEventListener("mouseenter", () => {
+          barGroup.setAttribute("opacity", "1");
+        });
+        nodeGroup.addEventListener("mouseleave", () => {
+          barGroup.setAttribute("opacity", "0");
+        });
       }
-
-      // Make interactive - add click event
-      nodeGroup.addEventListener('click', (event) => {
-        event.stopPropagation();
-        // Ensure the click is properly handled
-        console.log('Node clicked:', node);
-        handleNodeSelection(node);
+      
+      
+  
+      // --- Hover logic ---
+      let tooltipTimer = null;
+      nodeGroup.addEventListener("mouseover", (e) => {
+        tooltipTimer = setTimeout(() => {
+          setHoveredNode(node);
+          setTooltipPosition({ x: e.clientX, y: e.clientY });
+        }, 300);
       });
-
-      // Add event listeners for drag and hover
-      nodeGroup.addEventListener('mousedown', (event) => {
-        event.stopPropagation();
-        // Prevent default to ensure drag works properly
-        event.preventDefault();
-        handleDragStart(event, node.id);
-      });
-
-      nodeGroup.addEventListener('mouseover', (e) => {
-        setHoveredNode(node);
-        setTooltipPosition({ x: e.clientX, y: e.clientY });
-      });
-
-      nodeGroup.addEventListener('mouseout', () => {
+      nodeGroup.addEventListener("mouseout", () => {
+        clearTimeout(tooltipTimer);
         setHoveredNode(null);
       });
-
-      // Add cursor pointer to make it clear nodes are clickable
-      nodeGroup.style.cursor = 'pointer';
-
+  
+      // --- Drag/select logic ---
+      let pointerMoved = false;
+      let dragIntentTimer = null;
+  
+      nodeGroup.addEventListener("pointerdown", (e) => {
+        pointerMoved = false;
+        dragIntentTimer = setTimeout(() => handleDragStart(e, node.id), 30);
+      });
+  
+      nodeGroup.addEventListener("pointermove", () => { pointerMoved = true; });
+  
+      nodeGroup.addEventListener("pointerup", (e) => {
+        clearTimeout(dragIntentTimer);
+        if (!pointerMoved) onSelectNode(node)
+        handleDragEnd();
+      });
+  
+      nodeGroup.addEventListener("pointerleave", () => clearTimeout(dragIntentTimer));
+  
       nodesGroup.appendChild(nodeGroup);
     });
-
-    // Add completed graph to SVG
+  
+    graphGroup.appendChild(nodesGroup);
     svg.appendChild(graphGroup);
-    svg.addEventListener('click', handleBackgroundClick);
+    svg.addEventListener("click", handleBackgroundClick);
+  }, [nodes, links, createSemanticLink, handleBackgroundClick, handleNodeSelect, handleDragStart, handleDragEnd, renderGrid]);
+  
 
-    return () => {
-      svg.removeEventListener('click', handleBackgroundClick);
-    };
 
-    // Log success message
-    console.log(`Graph rendering complete: ${nodes.length} nodes and ${links?.length || 0} links rendered`);
-  }, [nodes, links, focusedNodeId, width, height, handleBackgroundClick,]);
+
   // Store the render function in the ref OUTSIDE the function definition
   // This prevents the infinite update loop
   useEffect(() => {
@@ -1684,35 +1438,35 @@ export default function CitationForceGraph({
 
     const handleWheel = (event) => {
       event.preventDefault();
-    
+
       const svgRect = svg.getBoundingClientRect();
       const mouseX = event.clientX - svgRect.left;
       const mouseY = event.clientY - svgRect.top;
-    
+
       const zoomFactor = event.deltaY < 0 ? 1.1 : 0.9;
       const newZoom = Math.max(0.1, Math.min(5, zoom * zoomFactor));
-    
+
       if (newZoom !== zoom) {
         const svgX = viewBox.x + mouseX / zoom;
         const svgY = viewBox.y + mouseY / zoom;
-    
+
         const newWidth = viewBox.width / zoomFactor;
         const newHeight = viewBox.height / zoomFactor;
-    
+
         const newX = svgX - (mouseX / newZoom);
         const newY = svgY - (mouseY / newZoom);
-    
+
         setViewBox({
           x: newX,
           y: newY,
           width: newWidth,
           height: newHeight
         });
-    
+
         setZoom(newZoom);
       }
     };
-    
+
 
     svg.addEventListener('wheel', handleWheel, { passive: false });
 
@@ -1727,7 +1481,6 @@ export default function CitationForceGraph({
     if (!svg) return;
 
     const handleMouseDown = (event) => {
-      // Only start panning if not interacting with a node
       if (event.button === 0 && !event.target.closest('.node')) {
         setIsPanning(true);
         setPanStart({ x: event.clientX, y: event.clientY });
@@ -1835,6 +1588,7 @@ export default function CitationForceGraph({
           ) : (
             <svg
               ref={svgRef}
+              style={{ userSelect: 'none' }}
               className="w-full h-full overflow-visible"
               viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width / zoom} ${viewBox.height / zoom}`}
               preserveAspectRatio="xMidYMid meet"

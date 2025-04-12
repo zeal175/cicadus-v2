@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
-import  { TypingAnimation } from "@/components/typing-animation";
+import { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";
@@ -70,16 +70,32 @@ export function ChatForm() {
 
 
   useEffect(() => {
-    if (!user && !authLoading) router.push('/login');
+    if (!user && !authLoading) {
+      router.push('/login');
+      return;
+    }
+
     if (user && !authLoading) {
-      loadConversations().then(convs => {
-        // If there are no conversations, create a new one automatically
-        if (convs && convs.length === 0) {
-          createNewChat();
+      loadConversations().then(async (convs) => {
+        if (!convs || convs.length === 0) {
+          const newConv = await chatService.createConversation();
+          setConversations([newConv]);
+          setCurrentConversationId(newConv.id);
+          setMessages([]);
+          setConversationWasNew(true);
+          setCitationId(null);
+        } else {
+          const latest = convs[0];
+          setConversations(convs);
+          setCurrentConversationId(latest.id);
+          const msgs = await chatService.getConversation(latest.id);
+          setMessages(msgs);
+          setConversationWasNew(msgs.length === 0);
         }
       });
     }
   }, [user, authLoading]);
+
 
   useEffect(() => {
     if (currentConversationId && user) loadMessages(currentConversationId);
@@ -109,8 +125,8 @@ export function ChatForm() {
   }, [isGenerating]);
 
   useEffect(() => {
-    if (currentMessageId && (!isGenerating || 
-        (messages.find(m => m.id === currentMessageId)?.content.length > 500))) {
+    if (currentMessageId && (!isGenerating ||
+      (messages.find(m => m.id === currentMessageId)?.content.length > 500))) {
       setCurrentMessageId(null);
     }
   }, [currentMessageId, isGenerating, messages]);
@@ -140,6 +156,16 @@ export function ChatForm() {
   };
 
   const createNewChat = async () => {
+    // Check if a "New Chat" already exists (with no messages)
+    const existingNewChat = conversations.find(
+      (conv) => (conv.title === "New Chat" || !conv.title) && currentConversationId === conv.id && messages.length === 0
+    );
+
+    if (existingNewChat) {
+      console.warn("A new chat already exists.");
+      return;
+    }
+
     try {
       const conversation = await chatService.createConversation();
       setConversations(prev => [conversation, ...prev]);
@@ -148,9 +174,10 @@ export function ChatForm() {
       setConversationWasNew(true);
       setCitationId(null);
     } catch (error) {
-      console.error('Error creating conversation:', error);
+      console.error("Error creating conversation:", error);
     }
   };
+
 
   const deleteConversation = async (conversationId) => {
     try {
@@ -302,6 +329,8 @@ export function ChatForm() {
       setMessages((prev) =>
         prev.filter((msg) => msg.id !== placeholderId).concat(assistantMessage)
       );
+
+      setCurrentMessageId(assistantMessage.id);
 
       // Save assistant message to DB
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
@@ -585,17 +614,18 @@ export function ChatForm() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen relative">
+      <div className="min-h-screen flex flex-col sm:flex-row relative">
         {/* Sidebar Toggle */}
         <button
           onClick={() => setSidebarCollapsed(prev => !prev)}
-          className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors"
+          className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors\"
         >
           <Menu className="h-5 w-5 text-gray-300" />
         </button>
+
         {/* Sidebar */}
         <div
-          className={`fixed left-0 top-0 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[256px] opacity-100'
+          className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
             }`}
           style={{
             scrollbarWidth: 'thin',
@@ -604,71 +634,35 @@ export function ChatForm() {
           }}
         >
           <style jsx>{`
-            div::-webkit-scrollbar {
-              width: 5px;
-            }
-            div::-webkit-scrollbar-track {
-              background: transparent;
-            }
-            div::-webkit-scrollbar-thumb {
-              background-color: #333333;
-              border-radius: 20px;
-            }
-            div::-webkit-scrollbar-thumb:hover {
-              background-color: #444444;
-            }
-          `}</style>
-          <div className="p-4 flex flex-col h-full">
-            <div className="mb-8 mt-28">
+          div::-webkit-scrollbar {
+            width: 5px;
+          }
+          div::-webkit-scrollbar-track {
+            background: transparent;
+          }
+          div::-webkit-scrollbar-thumb {
+            background-color: #333333;
+            border-radius: 20px;
+          }
+          div::-webkit-scrollbar-thumb:hover {
+            background-color: #444444;
+          }
+        `}</style>
+          <div className="p-4 flex flex-col h-full mt-16">
+            <div className="mb-8">
               <Button
                 onClick={createNewChat}
                 variant="outline"
-                className="flex items-center justify-start gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
+                className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
               >
-                <Plus className="h-5 w-5 text-gray-400 group-hover:text-lime-500" />
+                <Plus className="h-5 w-5 text-gray-400" />
                 <span className="text-sm">New Chat</span>
               </Button>
             </div>
 
-            {/* Projects section removed temporarily */}
-            {/* 
-            <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Projects</h2>
-            <Button
-              onClick={() => setProjectModalOpen(true)}
-              variant="ghost"
-              className="flex items-center justify-start gap-2 text-gray-300 hover:text-white hover:bg-[#2D2D2D] w-full px-3 py-2 mb-4 rounded-lg"
-            >
-              <Layout className="h-4 w-4" />
-              <span className="text-sm">New project</span>
-            </Button>
-
-            {projects.length > 0 && (
-              <div className="space-y-1 w-full mb-6">
-                {projects.map((project) => (
-                  <div
-                    key={project.id}
-                    className={cn(
-                      "flex items-center justify-between p-2 rounded-xl cursor-pointer",
-                      currentProjectId === project.id
-                        ? "bg-[#333333]"
-                        : "hover:bg-[#2A2A2A]"
-                    )}
-                    onClick={() => setCurrentProjectId(project.id)}
-                  >
-                    <span className="text-gray-300 text-sm truncate text-left">
-                      {project.name}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-            */}
-
             {conversations.length > 0 && (
               <>
-                <div className="w-full flex items-center justify-between mb-3 px-1">
-                  <h2 className="text-lime-500/90 text-xs font-medium">Recent Chats</h2>
-                </div>
+                <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
                 {error && (
                   <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
                     {error}
@@ -691,22 +685,17 @@ export function ChatForm() {
                           setConversationWasNew(false);
                         }}
                       >
-                        <span className="text-gray-300 text-sm truncate text-left">
-                          {customTitle}
-                        </span>
+                        <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
                         <div className="relative">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              // Toggle dropdown menu
                               setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
                             }}
                             className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
                           >
                             <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
                           </button>
-
-                          {/* Dropdown Menu */}
                           {activeDropdownId === conv.id && (
                             <div
                               className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
@@ -715,32 +704,21 @@ export function ChatForm() {
                               <div className="py-1">
                                 <button
                                   className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    // Handle pin functionality
-                                    console.log("Pin chat:", conv.id);
-                                  }}
+                                  onClick={() => console.log("Pin chat:", conv.id)}
                                 >
                                   <DiamondPlus className="h-4 w-4" />
                                   <span>Pin</span>
                                 </button>
-
                                 <button
                                   className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    // Handle rename functionality
-                                    console.log("Rename chat:", conv.id);
-                                  }}
+                                  onClick={() => console.log("Rename chat:", conv.id)}
                                 >
                                   <Clipboard className="h-4 w-4" />
                                   <span>Rename</span>
                                 </button>
-
                                 <button
                                   className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
+                                  onClick={() => {
                                     deleteConversation(conv.id);
                                     setActiveDropdownId(null);
                                   }}
@@ -758,6 +736,7 @@ export function ChatForm() {
                 </div>
               </>
             )}
+
             {conversations.length === 0 && (
               <div className="text-gray-500 text-sm text-left mt-4 px-1">
                 No chats yet.
@@ -776,9 +755,12 @@ export function ChatForm() {
             </div>
           </div>
         </div>
+
         {/* Main Chat Form */}
-        <div className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-[256px]'
-          }`}>
+        <div
+          className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'
+            }`}
+        >
           {conversationWasNew ? (
             <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
               <header className="flex items-center justify-end p-4">
@@ -900,7 +882,7 @@ export function ChatForm() {
                   </div>
                 </div>
               )}
-                           <div
+              <div
                 ref={scrollContainerRef}
                 className="flex-1 overflow-y-auto pb-32"
                 style={{
@@ -962,15 +944,18 @@ export function ChatForm() {
                             </div>
                           </div>
                         ) : m.role === "assistant" && m.id === currentMessageId ? (
-                          <TypingAnimation
-                            text={m.content}
-                            speed={30}
-                            isGenerating={isGenerating}
-                            onComplete={() => {
-                              setIsGenerating(false);
-                              setCurrentMessageId(null);
-                            }}
-                          />
+                          <div className="prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0">
+                            <TypingAnimation
+                              text={m.content}
+                              isLatest={true}
+                              speed={200}
+                              markdownComponents={markdownComponents}
+                              onComplete={() => {
+                                setIsGenerating(false);
+                                setCurrentMessageId(null);
+                              }}
+                            />
+                          </div>
                         ) : (
                           <>
                             <ReactMarkdown components={m.role === "user" ? userMarkdownComponents : markdownComponents}>

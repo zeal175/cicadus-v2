@@ -22,6 +22,9 @@ export default function CitationGraphView({
   const [refreshKey, setRefreshKey] = useState(0) // Force remounts
   const containerRef = useRef(null)
 
+  
+  
+
   // Determine graph dimensions based on container
   useEffect(() => {
     if (containerRef.current) {
@@ -40,15 +43,23 @@ export default function CitationGraphView({
   }, [])
 
   // Reset all state when props change
-  useEffect(() => {
-    console.log("CitationGraphView: Props changed, resetting state")
-    setData(null)
-    setError(null)
-    setSelectedPaper(null)
-    setParentPapers([])
-    setCurrentParentIndex(0)
-    setRefreshKey(prev => prev + 1)
-  }, [citationId])
+// Only reset selectedPaper if the new citationId doesn't match the current one
+useEffect(() => {
+  if (!citationId) return;
+
+  console.log("CitationGraphView: Props changed, resetting state");
+  setData(null);
+  setError(null);
+
+  // 👇 don't clear selectedPaper unless you really must
+  // setSelectedPaper(null);
+
+  setParentPapers([]);
+  setCurrentParentIndex(0);
+  setRefreshKey(prev => prev + 1);
+}, [citationId]);
+
+
 
   // Use citationData if provided directly
   useEffect(() => {
@@ -225,8 +236,16 @@ export default function CitationGraphView({
   }
 
   const handleNodeSelect = (node) => {
-    setSelectedPaper(node)
-  }
+    console.log("🧠 Node selected in graph:", node);
+  
+    // Find matching link to extract semantic relationship
+    const link = data?.children?.find(child => child.id === node.id);
+    const enrichedNode = link?.relationship ? { ...node, relationship: link.relationship } : node;
+  
+    setSelectedPaper(enrichedNode);
+  };
+  
+  
 
   return (
     <div className="flex flex-col h-full w-full" ref={containerRef}>

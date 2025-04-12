@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { ExternalLink, Download } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
-export default function PaperDetails({ paper }) {
+export default function PaperDetails({ paper, relationship }) {
   if (!paper) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -15,26 +15,25 @@ export default function PaperDetails({ paper }) {
   // Format authors for display
   const formatAuthors = (authors) => {
     if (!authors) return 'Unknown'
-    
+
     if (typeof authors === 'string') return authors
-    
+
     if (Array.isArray(authors)) {
       return authors
         .map(author => typeof author === 'string' ? author : author.name || author.author || '')
         .filter(Boolean)
         .join(', ')
     }
-    
+
     return 'Unknown'
   }
 
   return (
     <div className="text-gray-200 flex flex-col h-full">
-      {/* Paper title */}
       <h2 className="text-xl font-semibold text-white mb-2">
         {paper.title || 'Untitled Paper'}
       </h2>
-      
+
       {/* Authors and year */}
       <div className="mb-4">
         <div className="text-sm text-gray-400 mb-1">
@@ -51,7 +50,7 @@ export default function PaperDetails({ paper }) {
           )}
         </div>
       </div>
-      
+
       {/* Abstract */}
       <div className="mb-4">
         <h3 className="text-lg font-medium mb-1">Abstract</h3>
@@ -59,25 +58,36 @@ export default function PaperDetails({ paper }) {
           {paper.abstract || 'No abstract available'}
         </div>
       </div>
-      
+
       {/* Action buttons */}
-      <div className="mt-auto pt-4 flex space-x-2">
+      <div className="mt-auto pt-4 flex flex-col space-y-3">
         {paper.url && (
-          <Button 
-            className="flex-1 bg-green-600 hover:bg-green-700 text-white border-0"
+          <Button
+            className="w-full bg-green-600 hover:bg-green-700 text-white border-0"
             onClick={() => window.open(paper.url, '_blank')}
           >
             <ExternalLink className="mr-1 h-4 w-4" /> Open
           </Button>
         )}
         {paper.pdfUrl && (
-          <Button 
-            className="flex-1"
+          <Button
+            className="w-full"
             variant="outline"
             onClick={() => window.open(paper.pdfUrl, '_blank')}
           >
             <Download className="mr-1 h-4 w-4" /> PDF
           </Button>
+        )}
+
+        {/* Semantic Relationship — Moved Below the Buttons */}
+        {paper.relationship?.type && (
+          <div className="pt-2 border-t border-gray-800 mt-3">
+            <h3 className="text-sm font-medium text-gray-400 mb-1">Semantic Relationship</h3>
+            <div className="text-sm text-green-400">
+              <span className="capitalize font-semibold">{paper.relationship.type}</span>
+              {paper.relationship.reason ? `: ${paper.relationship.reason}` : ""}
+            </div>
+          </div>
         )}
       </div>
     </div>
