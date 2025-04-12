@@ -413,10 +413,7 @@ class ForceGraph {
 }
 
 export default function CitationForceGraph({
-  data,
-  width = 800,
-  height = 600,
-  onSelectNode
+  data, width = 800, height = 600, onSelectNode, zoomLevel = 1
 }) {
   // State for graph data
   const [nodes, setNodes] = useState([]);
@@ -433,7 +430,7 @@ export default function CitationForceGraph({
   const [isDragging, setIsDragging] = useState(false);
   const [draggingNodeId, setDraggingNodeId] = useState(null);
   const [dragStartPos, setDragStartPos] = useState(null);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(zoomLevel / 100);
   const [viewBox, setViewBox] = useState({ x: 0, y: 0, width: width, height: height });
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
@@ -510,9 +507,12 @@ export default function CitationForceGraph({
     }
   }, [width, height]);
 
-  // Function to toggle simulation
-  // Function to toggle simulation
-  // Function to toggle simulation
+  useEffect(() => {
+    setZoom(zoomLevel / 100);
+  }, [zoomLevel]);
+
+
+
   const toggleSimulation = useCallback(() => {
     setSimulationActive(prev => {
       const newState = !prev;
@@ -1065,13 +1065,13 @@ export default function CitationForceGraph({
         nodeGroup.addEventListener("mouseover", () => {
           nodeGroup.appendChild(barGroup);
         });
-        
+
         nodeGroup.addEventListener("mouseout", () => {
           if (nodeGroup.contains(barGroup)) {
             nodeGroup.removeChild(barGroup);
           }
         });
-        
+
       }
 
 
@@ -1435,10 +1435,10 @@ export default function CitationForceGraph({
       return null;
     }
   }, [nodes, links, width, height]);
-  
+
   useEffect(() => {
     if (!data || !data.id || !data.children) return;
-  
+
     const fetchSemanticRelationships = async () => {
       try {
         const response = await fetch('/api/semantic/relationship', {
@@ -1449,18 +1449,18 @@ export default function CitationForceGraph({
             children: data.children
           }),
         });
-  
+
         const result = await response.json();
-  
+
         if (result && result.enriched) {
           const enrichedChildren = result.enriched;
-  
+
           const enrichedNodes = enrichedChildren.map((child, i) => ({
             ...child,
             id: child.id || `child-${i}`,
             isParent: false
           }));
-  
+
           const parentNode = {
             ...data,
             isParent: true,
@@ -1469,26 +1469,50 @@ export default function CitationForceGraph({
             x: width / 2,
             y: height / 2
           };
-  
-          const allNodes = [parentNode, ...enrichedNodes];
-          const allLinks = enrichedChildren.map(child => ({
+
+          // Position child nodes
+          const centerX = width / 2;
+          const centerY = height / 2;
+          const radius = Math.min(width, height) * 0.35;
+
+          const childNodes = enrichedChildren.map((node, index) => {
+            const angle = (2 * Math.PI * index) / enrichedChildren.length;
+            const x = centerX + radius * Math.cos(angle);
+            const y = centerY + radius * Math.sin(angle);
+
+            return {
+              ...node,
+              id: node.id || `child-${index}`,
+              isParent: false,
+              x,
+              y,
+              fx: x,
+              fy: y,
+              vx: 0,
+              vy: 0
+            };
+          });
+
+          const allNodes = [parentNode, ...childNodes];
+          const allLinks = childNodes.map(child => ({
             source: parentNode.id,
             target: child.id,
             relationship: child.relationship
           }));
-  
+
           setNodes(allNodes);
           setLinks(allLinks);
+
         }
       } catch (err) {
         console.error("Failed to fetch semantic relationships:", err);
       }
     };
-  
+
     fetchSemanticRelationships();
   }, [data?.id, data?.children?.length, width, height]);
-  
-  
+
+
 
   // Modify the positionNodesInitially function to not update state if nodes already have positions
   // Modify the positionNodesInitially function to not update state if nodes already have positions
@@ -1660,31 +1684,35 @@ export default function CitationForceGraph({
 
     const handleWheel = (event) => {
       event.preventDefault();
-
-      // Get mouse position relative to SVG
+    
       const svgRect = svg.getBoundingClientRect();
       const mouseX = event.clientX - svgRect.left;
       const mouseY = event.clientY - svgRect.top;
-
-      // Calculate zoom factor based on wheel delta
+    
       const zoomFactor = event.deltaY < 0 ? 1.1 : 0.9;
       const newZoom = Math.max(0.1, Math.min(5, zoom * zoomFactor));
-
-      // Calculate new viewBox to zoom toward mouse position
+    
       if (newZoom !== zoom) {
-        const viewBoxX = viewBox.x + (mouseX / zoom) * (1 - zoomFactor);
-        const viewBoxY = viewBox.y + (mouseY / zoom) * (1 - zoomFactor);
-
+        const svgX = viewBox.x + mouseX / zoom;
+        const svgY = viewBox.y + mouseY / zoom;
+    
+        const newWidth = viewBox.width / zoomFactor;
+        const newHeight = viewBox.height / zoomFactor;
+    
+        const newX = svgX - (mouseX / newZoom);
+        const newY = svgY - (mouseY / newZoom);
+    
         setViewBox({
-          x: viewBoxX,
-          y: viewBoxY,
-          width: width,
-          height: height
+          x: newX,
+          y: newY,
+          width: newWidth,
+          height: newHeight
         });
-
+    
         setZoom(newZoom);
       }
     };
+    
 
     svg.addEventListener('wheel', handleWheel, { passive: false });
 
@@ -1808,11 +1836,12 @@ export default function CitationForceGraph({
             <svg
               ref={svgRef}
               className="w-full h-full overflow-visible"
-              viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`}
+              viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width / zoom} ${viewBox.height / zoom}`}
               preserveAspectRatio="xMidYMid meet"
               width={width}
               height={height}
             >
+
               {/* SVG content will be rendered by renderNodes */}
             </svg>
           )}
