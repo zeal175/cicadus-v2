@@ -7,32 +7,49 @@ const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 export async function POST(req) {
   const { message } = await req.json();
 
-  const prompt = `
-You are an AI system that classifies user messages.
+  const systemPrompt = `
+You are a smart intent classifier for a research assistant app.
 
-Determine whether the message is:
-- A research query (user is asking for research papers, scientific articles, or topics to explore)
-- A general chat (user is just chatting, asking questions, or not looking for academic content)
+Your job is to:
+1. Determine whether the user message is a RESEARCH query or GENERAL CHAT.
+2. If RESEARCH, extract a clean topic or question suitable for searching academic papers.
+3. Format your response as strict JSON (no comments, no preamble).
 
-If it's a research query, extract a clean, concise research topic like a paper title.
-If it's not, just say it's a chat.
+Rules:
+- If the user asks about papers, methods, or research problems: classify as "research".
+- If it's a casual chat, coding help, or unclear: classify as "chat".
 
-Respond ONLY in the following JSON format:
-
+Respond in this format:
 {
-  "intent": "research" or "chat",
-  "topic": "..." // optional, only if intent is "research"
+  "intent": "research" | "chat",
+  "topic": "..." // only if intent is "research"
 }
 
-User Message: "${message}"
+Examples:
 
-JSON Response:
+User: "Can you show me papers on protein folding?"
+→ {
+  "intent": "research",
+  "topic": "protein folding"
+}
+
+User: "How do I center a div in CSS?"
+→ {
+  "intent": "chat"
+}
+
+User: "${message}"
 `;
 
   try {
-    const result = await model.generateContent(prompt);
-    const text = await result.response.text();
-    const parsed = JSON.parse(text);
+    const result = await model.generateContent(systemPrompt);
+    const raw = await result.response.text();
+
+    const cleaned = raw
+      .replace(/```json|```/g, "") // Remove code block formatting
+      .trim();
+
+    const parsed = JSON.parse(cleaned);
 
     if (parsed.intent === "research" && parsed.topic) {
       parsed.topic = parsed.topic.trim().replace(/^["']|["']$/g, "");

@@ -242,6 +242,8 @@ class ForceGraph {
       const isHovered = hoveredNode && node.id === hoveredNode.id;
 
 
+
+
       // Node styling - enhanced black and green aesthetic with semantic indicators
       if (node.isParent) {
         rect.setAttribute("fill", "#111111"); // Darker black for parent
@@ -557,30 +559,22 @@ export default function CitationForceGraph({
   const createSemanticLink = useCallback((source, target, link) => {
     const linkGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
 
-    // Relationship type colors and definitions - expanded and enriched
     const relationshipStyles = {
-      methodology: { color: "#4CAF50", label: "Methods", description: "Methodological foundation" },
-      background: { color: "#2196F3", label: "Background", description: "Theoretical context" },
-      improvement: { color: "#FF9800", label: "Improvement", description: "Extends prior work" },
-      application: { color: "#9C27B0", label: "Application", description: "Applied implementation" },
-      validation: { color: "#F44336", label: "Validation", description: "Experimental support" },
-      comparison: { color: "#00BCD4", label: "Comparison", description: "Comparative analysis" },
-      critique: { color: "#FF5722", label: "Critique", description: "Critical assessment" }
+      methodology: { color: "#4CAF50", label: "Methods" },
+      background: { color: "#2196F3", label: "Background" },
+      improvement: { color: "#FF9800", label: "Improvement" },
+      application: { color: "#9C27B0", label: "Application" },
+      validation: { color: "#F44336", label: "Validation" },
+      comparison: { color: "#00BCD4", label: "Comparison" },
+      critique: { color: "#FF5722", label: "Critique" }
     };
 
-    // Determine relationship type - properly extract from link data if present
-    let relType = "background"; // Default fallback
+    let relType = "background";
+    if (link?.relationship?.type) relType = link.relationship.type;
+    else if (link?.type) relType = link.type;
 
-    if (link && link.relationship && link.relationship.type) {
-      relType = link.relationship.type;
-    } else if (link && link.type) {
-      relType = link.type;
-    }
-
-    // Relationship colors should be consistent but vary by type
     const style = relationshipStyles[relType] || relationshipStyles.background;
 
-    // Create main line with appropriate style for relationship type
     const linkLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
     linkLine.setAttribute("x1", source.x);
     linkLine.setAttribute("y1", source.y);
@@ -590,94 +584,43 @@ export default function CitationForceGraph({
     linkLine.setAttribute("stroke-width", "2");
     linkLine.setAttribute("stroke-opacity", "0.6");
     linkLine.setAttribute("data-source", source.id);
-linkLine.setAttribute("data-target", target.id);
+    linkLine.setAttribute("data-target", target.id);
 
-
-    // Different dash patterns for different relationship types
     switch (relType) {
       case "methodology":
-        linkLine.setAttribute("stroke-dasharray", "5,5"); // Dashed
+        linkLine.setAttribute("stroke-dasharray", "5,5");
         break;
       case "improvement":
-        linkLine.setAttribute("stroke-dasharray", "10,5"); // Long dash
+        linkLine.setAttribute("stroke-dasharray", "10,5");
         break;
       case "application":
-        linkLine.setAttribute("stroke-dasharray", "2,2"); // Short dash
+        linkLine.setAttribute("stroke-dasharray", "2,2");
         break;
       case "validation":
-        linkLine.setAttribute("stroke-dasharray", "8,2,2,2"); // Dash-dot
+        linkLine.setAttribute("stroke-dasharray", "8,2,2,2");
         break;
       case "critique":
-        linkLine.setAttribute("stroke-dasharray", "3,3,10,3"); // Custom pattern
+        linkLine.setAttribute("stroke-dasharray", "3,3,10,3");
         break;
       default:
-        linkLine.setAttribute("stroke-dasharray", "4,4"); // Default dashed
+        linkLine.setAttribute("stroke-dasharray", "4,4");
     }
 
-    // Add hover card group
-    const cardGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    cardGroup.setAttribute("opacity", "0");
-
-    // Calculate midpoint for hover card
-    const midX = (source.x + target.x) / 2;
-    const midY = (source.y + target.y) / 2;
-
-    // Create hover card
-    const card = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    card.setAttribute("x", midX - 100);
-    card.setAttribute("y", midY - 40);
-    card.setAttribute("width", "200");
-    card.setAttribute("height", "80");
-    card.setAttribute("rx", "8");
-    card.setAttribute("fill", "#1A1A1A");
-    card.setAttribute("stroke", style.color);
-    card.setAttribute("stroke-width", "1");
-
-    // Add relationship type label
-    const typeLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    typeLabel.setAttribute("x", midX);
-    typeLabel.setAttribute("y", midY - 20);
-    typeLabel.setAttribute("text-anchor", "middle");
-    typeLabel.setAttribute("fill", style.color);
-    typeLabel.setAttribute("font-size", "12");
-    typeLabel.textContent = style.label;
-
-    // Add relationship description
-    const description = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    description.setAttribute("x", midX);
-    description.setAttribute("y", midY + 5);
-    description.setAttribute("text-anchor", "middle");
-    description.setAttribute("fill", "#FFFFFF");
-    description.setAttribute("font-size", "10");
-
-    // Use the relationship description from the data if available
-    description.textContent = (link.relationship && link.relationship.reason)
-      ? link.relationship.reason
-      : style.description;
-
-    // Add hover interaction
-    linkGroup.addEventListener('mouseenter', () => {
-      cardGroup.setAttribute("opacity", "1");
-      linkLine.setAttribute("stroke-width", "3");
+    // Optional: add subtle hover effect (e.g., thicken the line)
+    linkLine.addEventListener("mouseenter", () => {
       linkLine.setAttribute("stroke-opacity", "1");
+      linkLine.setAttribute("stroke-width", "3");
     });
 
-    linkGroup.addEventListener('mouseleave', () => {
-      cardGroup.setAttribute("opacity", "0");
-      linkLine.setAttribute("stroke-width", "2");
+    linkLine.addEventListener("mouseleave", () => {
       linkLine.setAttribute("stroke-opacity", "0.6");
+      linkLine.setAttribute("stroke-width", "2");
     });
-
-    // Assemble all elements
-    cardGroup.appendChild(card);
-    cardGroup.appendChild(typeLabel);
-    cardGroup.appendChild(description);
 
     linkGroup.appendChild(linkLine);
-    linkGroup.appendChild(cardGroup);
-
     return linkGroup;
   }, []);
+
 
   // Update handleDragMove to handle breaking from radial layout
   // Improved drag handling for smoother node movement
@@ -711,20 +654,48 @@ linkLine.setAttribute("data-target", target.id);
       const connectedLinks = svgRef.current?.querySelectorAll(
         `line[data-source="${draggingNodeId}"], line[data-target="${draggingNodeId}"]`
       );
-      
 
-      if (connectedLinks) {
-        connectedLinks.forEach(link => {
-          if (link.getAttribute('data-source') === draggingNodeId) {
-            link.setAttribute('x1', newX);
-            link.setAttribute('y1', newY);
-          }
-          if (link.getAttribute('data-target') === draggingNodeId) {
-            link.setAttribute('x2', newX);
-            link.setAttribute('y2', newY);
-          }
-        });
-      }
+      connectedLinks.forEach(link => {
+        if (link.getAttribute('data-source') === draggingNodeId) {
+          link.setAttribute('x1', newX);
+          link.setAttribute('y1', newY);
+        }
+        if (link.getAttribute('data-target') === draggingNodeId) {
+          link.setAttribute('x2', newX);
+          link.setAttribute('y2', newY);
+        }
+      });
+
+      const connectedLinkGroups = svgRef.current?.querySelectorAll(
+        `g.relationship-card[data-relation-type]`
+      );
+
+      connectedLinkGroups.forEach(group => {
+        const linkLine = group.querySelector("line");
+        const card = group.querySelector("rect");
+        const label = group.querySelector("text");
+
+        // Compute new midpoint between source and target nodes
+        const sourceId = linkLine?.getAttribute("data-source");
+        const targetId = linkLine?.getAttribute("data-target");
+
+        const source = nodes.find(n => n.id === sourceId);
+        const target = nodes.find(n => n.id === targetId);
+        if (!source || !target) return;
+
+        const midX = (source.x + target.x) / 2;
+        const midY = (source.y + target.y) / 2 - 40; // offset
+
+        if (card) {
+          card.setAttribute("x", midX - 100);
+          card.setAttribute("y", midY - 40);
+        }
+        if (label) {
+          label.setAttribute("x", midX);
+          label.setAttribute("y", midY - 20);
+        }
+      });
+
 
       // Store the new position for state update on drag end
       draggedNode.x = newX;
@@ -778,7 +749,7 @@ linkLine.setAttribute("data-target", target.id);
 
   const handleNodeSelection = useCallback((node) => {
     console.log('Node selected:', node.id);
-  
+
     // Toggle focus if clicking the same node, otherwise set new focus
     if (focusedNodeId === node.id) {
       setFocusedNodeId(null);
@@ -786,7 +757,7 @@ linkLine.setAttribute("data-target", target.id);
     } else {
       setFocusedNodeId(node.id);
       setShowDetailedInfo(false); // Reset detailed view when selecting new node
-      
+
       // Call the onSelectNode callback if provided
       if (onSelectNode && typeof onSelectNode === 'function') {
         onSelectNode(node);
@@ -807,161 +778,7 @@ linkLine.setAttribute("data-target", target.id);
   }, []);
 
   // Add this function to create cylindrical cards
-const createCylindricalCard = useCallback((link, position) => {
-  const { x, y } = position;
-  
-  // Get relationship info
-  const relType = link.relationship?.type || 'background';
-  const reason = link.relationship?.reason || 'Related paper';
-  
-  // Relationship type colors
-  const relationshipStyles = {
-    methodology: { color: "#4CAF50", label: "Methods" },
-    background: { color: "#2196F3", label: "Theoretical Context" },
-    improvement: { color: "#FF9800", label: "Improvement" },
-    application: { color: "#9C27B0", label: "Application" },
-    validation: { color: "#F44336", label: "Validation" },
-    comparison: { color: "#00BCD4", label: "Comparison" },
-    critique: { color: "#FF5722", label: "Critique" }
-  };
-  
-  const style = relationshipStyles[relType] || relationshipStyles.background;
-  
-  // Create container group
-  const cardGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-  cardGroup.classList.add("relationship-card");
-  cardGroup.setAttribute("data-relation-type", relType);
-  
-  // Base cylinder shape (capsule/pill shape)
-  const capsuleWidth = 180;
-  const capsuleHeight = showDetailedInfo ? 80 : 36;
-  const radius = capsuleHeight / 2;
-  
-  // Create capsule/pill shape (rounded rectangle)
-  const capsule = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  capsule.setAttribute("x", x - capsuleWidth/2);
-  capsule.setAttribute("y", y - capsuleHeight/2);
-  capsule.setAttribute("width", capsuleWidth);
-  capsule.setAttribute("height", capsuleHeight);
-  capsule.setAttribute("rx", radius);
-  capsule.setAttribute("ry", radius);
-  capsule.setAttribute("fill", "#1A1A1A");
-  capsule.setAttribute("stroke", style.color);
-  capsule.setAttribute("stroke-width", "2");
-  
-  // Add gradient effect for cylinder look
-  const gradientId = `cylinderGradient-${relType}`;
-  
-  // Check if we already have this gradient
-  if (!document.getElementById(gradientId)) {
-    const defs = svgRef.current.querySelector("defs") || 
-                 (() => {
-                   const newDefs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-                   svgRef.current.appendChild(newDefs);
-                   return newDefs;
-                 })();
-    
-    const gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
-    gradient.setAttribute("id", gradientId);
-    gradient.setAttribute("x1", "0%");
-    gradient.setAttribute("y1", "0%");
-    gradient.setAttribute("x2", "100%");
-    gradient.setAttribute("y2", "0%");
-    
-    const stop1 = document.createElementNS("http://www.w3.org/2000/svg", "stop");
-    stop1.setAttribute("offset", "0%");
-    stop1.setAttribute("stop-color", "#2A2A2A");
-    
-    const stop2 = document.createElementNS("http://www.w3.org/2000/svg", "stop");
-    stop2.setAttribute("offset", "50%");
-    stop2.setAttribute("stop-color", "#1A1A1A");
-    
-    const stop3 = document.createElementNS("http://www.w3.org/2000/svg", "stop");
-    stop3.setAttribute("offset", "100%");
-    stop3.setAttribute("stop-color", "#2A2A2A");
-    
-    gradient.appendChild(stop1);
-    gradient.appendChild(stop2);
-    gradient.appendChild(stop3);
-    defs.appendChild(gradient);
-  }
-  
-  capsule.setAttribute("fill", `url(#${gradientId})`);
-  
-  // Add relationship type label
-  const typeLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-  typeLabel.setAttribute("x", x);
-  typeLabel.setAttribute("y", y + 5); // Center vertically
-  typeLabel.setAttribute("text-anchor", "middle");
-  typeLabel.setAttribute("dominant-baseline", "middle");
-  typeLabel.setAttribute("fill", style.color);
-  typeLabel.setAttribute("font-size", "14");
-  typeLabel.setAttribute("font-weight", "bold");
-  typeLabel.textContent = style.label;
-  
-  // Add extended info for detailed view
-  if (showDetailedInfo) {
-    const descriptionBg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    descriptionBg.setAttribute("x", x - capsuleWidth/2 + 10);
-    descriptionBg.setAttribute("y", y + 10);
-    descriptionBg.setAttribute("width", capsuleWidth - 20);
-    descriptionBg.setAttribute("height", 40);
-    descriptionBg.setAttribute("rx", 5);
-    descriptionBg.setAttribute("ry", 5);
-    descriptionBg.setAttribute("fill", "#0A0A0A");
-    descriptionBg.setAttribute("stroke", "none");
-    
-    const description = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    description.setAttribute("x", x);
-    description.setAttribute("y", y + 30);
-    description.setAttribute("text-anchor", "middle");
-    description.setAttribute("fill", "#FFFFFF");
-    description.setAttribute("font-size", "12");
-    
-    // Split long text into multiple lines if needed
-    const words = reason.split(' ');
-    const maxLineLength = 25;
-    let line = '';
-    let lineCount = 0;
-    
-    words.forEach(word => {
-      const testLine = line + word + ' ';
-      if (testLine.length > maxLineLength) {
-        const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-        tspan.setAttribute("x", x);
-        tspan.setAttribute("dy", lineCount ? "1.2em" : 0);
-        tspan.textContent = line;
-        description.appendChild(tspan);
-        line = word + ' ';
-        lineCount++;
-      } else {
-        line = testLine;
-      }
-    });
-    
-    if (line.length > 0) {
-      const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-      tspan.setAttribute("x", x);
-      tspan.setAttribute("dy", lineCount ? "1.2em" : 0);
-      tspan.textContent = line;
-      description.appendChild(tspan);
-    }
-    
-    cardGroup.appendChild(descriptionBg);
-    cardGroup.appendChild(description);
-  }
-  
-  // Make cards interactive
-  cardGroup.addEventListener('click', (event) => {
-    event.stopPropagation();
-    toggleDetailedInfo();
-  });
-  
-  cardGroup.appendChild(capsule);
-  cardGroup.appendChild(typeLabel);
-  
-  return cardGroup;
-}, [showDetailedInfo, toggleDetailedInfo, svgRef]);
+
 
   // Create a simplified renderer with better error handling
   // Function to render nodes and links
@@ -1188,6 +1005,76 @@ const createCylindricalCard = useCallback((link, position) => {
 
       createRelationshipRing(nodeGroup, node, boxWidth, boxHeight);
 
+      // Show semantic sector as a hover bar above the node
+      // Show semantic sector bar permanently above child nodes
+      if (!node.isParent && node.relationship?.type) {
+        const relType = node.relationship.type;
+        const reason = node.relationship.reason || "No explanation provided.";
+
+        const relationshipStyles = {
+          methodology: { color: "#4CAF50", label: "Methodology" },
+          background: { color: "#2196F3", label: "Background" },
+          improvement: { color: "#FF9800", label: "Improvement" },
+          application: { color: "#9C27B0", label: "Application" },
+          validation: { color: "#F44336", label: "Validation" },
+          comparison: { color: "#00BCD4", label: "Comparison" },
+          critique: { color: "#FF5722", label: "Critique" }
+        };
+
+        const style = relationshipStyles[relType] || {
+          color: "#666666",
+          label: relType.charAt(0).toUpperCase() + relType.slice(1)
+        };
+
+        const barHeight = 14;
+        const barWidth = boxWidth;
+        const barY = -boxHeight / 2 - barHeight + 1;
+
+        const barGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        barGroup.setAttribute("class", "semantic-hover-bar");
+        barGroup.style.cursor = "pointer";
+
+        const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        bar.setAttribute("x", -barWidth / 2);
+        bar.setAttribute("y", barY);
+        bar.setAttribute("width", barWidth);
+        bar.setAttribute("height", barHeight);
+        bar.setAttribute("rx", 4);
+        bar.setAttribute("ry", 4);
+        bar.setAttribute("fill", "#1F1F1F");
+        bar.setAttribute("stroke", style.color);
+        bar.setAttribute("stroke-width", "1");
+
+        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        label.setAttribute("x", 0);
+        label.setAttribute("y", barY + barHeight / 2 + 1);
+        label.setAttribute("text-anchor", "middle");
+        label.setAttribute("dominant-baseline", "middle");
+        label.setAttribute("fill", style.color);
+        label.setAttribute("font-size", "10");
+        label.setAttribute("font-weight", "bold");
+        label.textContent = style.label;
+
+        barGroup.addEventListener("click", (e) => {
+          e.stopPropagation();
+          alert(reason);
+        });
+
+        barGroup.appendChild(bar);
+        barGroup.appendChild(label);
+        nodeGroup.addEventListener("mouseover", () => {
+          nodeGroup.appendChild(barGroup);
+        });
+        
+        nodeGroup.addEventListener("mouseout", () => {
+          if (nodeGroup.contains(barGroup)) {
+            nodeGroup.removeChild(barGroup);
+          }
+        });
+        
+      }
+
+
       // Node rectangle instead of circle
       const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       rect.setAttribute("x", -boxWidth / 2);
@@ -1238,13 +1125,13 @@ const createCylindricalCard = useCallback((link, position) => {
         overlay.setAttribute("fill", "#000000");
         overlay.setAttribute("opacity", "0.7");
         overlay.classList.add("focus-overlay");
-        
+
         // Make sure overlay is below nodes but above grid
         const firstNodeGroup = svg.querySelector(".nodes");
         if (firstNodeGroup) {
           svg.insertBefore(overlay, firstNodeGroup);
         }
-        
+
         // Highlight the focused node and its links
         const focusedNode = nodes.find(n => n.id === focusedNodeId);
         if (focusedNode) {
@@ -1254,7 +1141,7 @@ const createCylindricalCard = useCallback((link, position) => {
             const targetId = typeof link.target === 'object' ? link.target.id : link.target;
             return sourceId === focusedNodeId || targetId === focusedNodeId;
           });
-          
+
           // Highlight connected nodes
           const connectedNodeIds = new Set();
           connectedLinks.forEach(link => {
@@ -1263,7 +1150,7 @@ const createCylindricalCard = useCallback((link, position) => {
             connectedNodeIds.add(sourceId);
             connectedNodeIds.add(targetId);
           });
-          
+
           // Make focused and connected nodes appear above overlay
           connectedNodeIds.forEach(nodeId => {
             const nodeElement = svg.querySelector(`g[data-id="${nodeId}"]`);
@@ -1272,7 +1159,7 @@ const createCylindricalCard = useCallback((link, position) => {
               const clone = nodeElement.cloneNode(true);
               nodeElement.parentNode.appendChild(clone);
               nodeElement.parentNode.removeChild(nodeElement);
-              
+
               // Add highlight effect
               const rect = clone.querySelector('rect');
               if (rect) {
@@ -1281,7 +1168,7 @@ const createCylindricalCard = useCallback((link, position) => {
                   rect.setAttribute("stroke-width", "3");
                 }
               }
-              
+
               // Add click event listener to the clone
               clone.addEventListener('click', (event) => {
                 event.stopPropagation();
@@ -1292,35 +1179,9 @@ const createCylindricalCard = useCallback((link, position) => {
               });
             }
           });
-          
+
           // Add cylindrical relationship cards for each connection
-          connectedLinks.forEach(link => {
-            const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-            const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-            
-            // Skip if this is not connected to the focused node
-            if (sourceId !== focusedNodeId && targetId !== focusedNodeId) return;
-            
-            // Determine the other node
-            const otherId = sourceId === focusedNodeId ? targetId : sourceId;
-            const otherNode = nodes.find(n => n.id === otherId);
-            
-            if (!otherNode) return;
-            
-            // Calculate position for the card (midpoint between nodes)
-            const focusedNodePos = nodes.find(n => n.id === focusedNodeId);
-            const otherNodePos = otherNode;
-            
-            if (focusedNodePos && otherNodePos) {
-              // Calculate midpoint with offset
-              const midX = (focusedNodePos.x + otherNodePos.x) / 2;
-              const midY = (focusedNodePos.y + otherNodePos.y) / 2 - 40; // Offset above the link line
-              
-              // Create and add cylindrical card
-              const cardGroup = createCylindricalCard(link, { x: midX, y: midY });
-              svg.appendChild(cardGroup);
-            }
-          });
+
         }
       }
       // Add subtle animation for hovered nodes
@@ -1400,7 +1261,7 @@ const createCylindricalCard = useCallback((link, position) => {
 
     // Log success message
     console.log(`Graph rendering complete: ${nodes.length} nodes and ${links?.length || 0} links rendered`);
-  }, [nodes, links, focusedNodeId, width, height, handleBackgroundClick, createCylindricalCard]);
+  }, [nodes, links, focusedNodeId, width, height, handleBackgroundClick,]);
   // Store the render function in the ref OUTSIDE the function definition
   // This prevents the infinite update loop
   useEffect(() => {
@@ -1574,104 +1435,60 @@ const createCylindricalCard = useCallback((link, position) => {
       return null;
     }
   }, [nodes, links, width, height]);
+  
   useEffect(() => {
-    if (!data || !data.id) return;
-
-    console.log("Processing citation data for graph visualization");
-    setLoading(true);
-
-    try {
-      // Process parent node
-      const parentNode = {
-        id: data.id,
-        title: data.title || "Unknown Paper",
-        authors: Array.isArray(data.authors) ? data.authors : [],
-        year: data.year || "",
-        abstract: data.abstract || "",
-        citations: data.citations || 0,
-        url: data.url || "#",
-        isParent: true,
-      };
-
-      // Process child nodes - ensure we have valid IDs to prevent duplicates
-      const childNodes = Array.isArray(data.children)
-        ? data.children
-          .filter(child => child && (child.id || child.title)) // Filter out invalid children
-          .map(child => ({
-            id: child.id || `child-${Math.random().toString(36).substr(2, 9)}`,
-            title: child.title || "Unknown Paper",
-            authors: Array.isArray(child.authors) ? child.authors : [],
-            year: child.year || "",
-            abstract: child.abstract || "",
-            citations: child.citations || 0,
-            url: child.url || "#",
-            isParent: false,
-          }))
-        : [];
-
-      // Ensure no duplicate IDs
-      const uniqueChildNodes = [];
-      const seenIds = new Set();
-
-      childNodes.forEach(node => {
-        if (!seenIds.has(node.id)) {
-          seenIds.add(node.id);
-          uniqueChildNodes.push(node);
-        } else {
-          console.warn(`Duplicate node ID detected: ${node.id}, generating new ID`);
-          const newNode = {
-            ...node,
-            id: `child-${Math.random().toString(36).substr(2, 9)}`
-          };
-          uniqueChildNodes.push(newNode);
-          seenIds.add(newNode.id);
-        }
-      });
-
-      // Combine nodes
-      let allNodes = [parentNode, ...uniqueChildNodes];
-
-      // Pre-position nodes in a circular layout before setting state
-      const radius = Math.min(width, height) * 0.35;
-
-      // Position parent in center
-      parentNode.x = width / 2;
-      parentNode.y = height / 2;
-      parentNode.fx = width / 2;
-      parentNode.fy = height / 2;
-
-      // Position children in a circle
-      if (uniqueChildNodes.length > 0) {
-        uniqueChildNodes.forEach((node, index) => {
-          const angle = (2 * Math.PI * index) / uniqueChildNodes.length;
-          node.x = width / 2 + radius * Math.cos(angle);
-          node.y = height / 2 + radius * Math.sin(angle);
-          node.fx = node.x;
-          node.fy = node.y;
+    if (!data || !data.id || !data.children) return;
+  
+    const fetchSemanticRelationships = async () => {
+      try {
+        const response = await fetch('/api/semantic/relationship', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            parent: data,
+            children: data.children
+          }),
         });
+  
+        const result = await response.json();
+  
+        if (result && result.enriched) {
+          const enrichedChildren = result.enriched;
+  
+          const enrichedNodes = enrichedChildren.map((child, i) => ({
+            ...child,
+            id: child.id || `child-${i}`,
+            isParent: false
+          }));
+  
+          const parentNode = {
+            ...data,
+            isParent: true,
+            fx: width / 2,
+            fy: height / 2,
+            x: width / 2,
+            y: height / 2
+          };
+  
+          const allNodes = [parentNode, ...enrichedNodes];
+          const allLinks = enrichedChildren.map(child => ({
+            source: parentNode.id,
+            target: child.id,
+            relationship: child.relationship
+          }));
+  
+          setNodes(allNodes);
+          setLinks(allLinks);
+        }
+      } catch (err) {
+        console.error("Failed to fetch semantic relationships:", err);
       }
-
-      // Create links from parent to children
-      const allLinks = uniqueChildNodes.map(child => ({
-        source: parentNode.id,
-        target: child.id,
-      }));
-
-      console.log(`Created ${allNodes.length} nodes and ${allLinks.length} links for graph`);
-
-      // Update state with pre-positioned nodes
-      setNodes(allNodes);
-      setLinks(allLinks);
-
-      // Mark as initialized since we've already positioned the nodes
-      initializedRef.current = true;
-
-      setLoading(false);
-    } catch (error) {
-      console.error("Error processing data for graph:", error);
-      setLoading(false);
-    }
-  }, [data, width, height]);
+    };
+  
+    fetchSemanticRelationships();
+  }, [data?.id, data?.children?.length, width, height]);
+  
+  
 
   // Modify the positionNodesInitially function to not update state if nodes already have positions
   // Modify the positionNodesInitially function to not update state if nodes already have positions
