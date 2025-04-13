@@ -9,6 +9,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { supabase } from '@/lib/supabase'
 
 export default function LoginPage() {
   // --- Copying the functionalities (auth logic & state) ---
@@ -34,6 +35,17 @@ export default function LoginPage() {
       setLoading(false)
     }
   }
+
+  const handleGoogleLogin = async () => {
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: 'http://localhost:3000/auth/callback', // ⬅ must be set manually
+      },
+    })
+  }
+  
+
 
   // --- New layout with side-by-side Card ---
   return (
@@ -109,7 +121,9 @@ export default function LoginPage() {
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <Button variant="outline" className="w-full">Apple</Button>
-                <Button variant="outline" className="w-full">Google</Button>
+                <Button variant="outline" className="w-full" onClick={handleGoogleLogin}>
+                  Google
+                </Button>
                 <Button variant="outline" className="w-full">Meta</Button>
               </div>
 

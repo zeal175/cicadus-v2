@@ -5,7 +5,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
-import { isResearchQuery } from "@/lib/queryClassifier";
 import { Menu } from "lucide-react";
 import {
   ArrowUp,
@@ -277,46 +276,45 @@ export function ChatForm() {
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
 
       // Decide if it’s a research or chat request
-      const isResearch = isResearchQuery(userMessage.content);
-      const endpoint = isResearch ? "/api/research" : "/api/chat";
-      const payload = isResearch
-        ? { message: userMessage.content, fileContent, fileName: uploadedFile?.name, includeCitationTree: true }
-        : {
-          messages: [
-            ...messages,
-            userMessage,
-            // placeholder is not essential to pass, but won't break anything
-          ],
-          fileContent,
-          fileName: uploadedFile?.name,
-        };
+      const endpoint = "/api/router";
 
+      const payload = {
+        messages: [...messages, userMessage],
+        fileContent,
+        fileName: uploadedFile?.name,
+      };
+    
       // Make the request
+      let isResearch = false; // define this early in handleSubmit
+
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(errorData.error || "API request failed");
       }
 
-
-
-
-      // Get the final assistant content
       const data = await response.json();
+      console.log("📦 Response from /api/router:", data);
       const assistantContent = data.content?.trim() || "No response received.";
-      const citationId = data.citationTree?.id || data.citationTree?.doi;
-      setCitationTreeData(data.citationTree);
+      isResearch = data.intent === "research"; // <-- THIS IS THE FIX
+      let citationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
 
-      if (citationId) {
+      // Handle citationTree intent or if tree is present in research result
+      if (data.intent === "citationTree" && citationId && data.tree) {
+        setCitationId(citationId);
+        setCitationTreeData(data.tree);
+        setIsSplitLayout(true);
+      } else if (data.intent === "research" && data.citationTree && citationId) {
+        setCitationId(citationId);
         setCitationTreeData(data.citationTree);
-        setIsSplitLayout(true); // or trigger full-page view
+        setIsSplitLayout(true);
       }
 
-      setCitationId(citationId);
 
       const assistantMessage = {
         id: data.id || Date.now().toString(),
@@ -335,11 +333,14 @@ export function ChatForm() {
       // Save assistant message to DB
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
       // If this is a research query and a citation tree was returned, store it in state
-      if (isResearch && data.citationTree) {
+      if ((data.intent === "citationTree" || data.intent === "research") && data.citationTree) {
+        console.log("✅ Detected citationTree — triggering split layout with ID:", data.citationId);
         setCitationTreeData(data.citationTree);
-        setCitationId(data.citationId); // set citationId
+        setCitationId(data.citationId);
         setIsSplitLayout(true);
       }
+      
+      
     } catch (error) {
       console.error("Error in handleSubmit:", error);
       setError("An error occurred. Please try again.");
