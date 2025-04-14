@@ -106,7 +106,7 @@ export async function POST(request) {
         year: isNaN(new Date(paper.year)) ? paper.year : new Date(paper.year).toLocaleDateString("en-US", {
           year: "numeric", month: "short", day: "numeric"
         }),
-                citations: paper.citations || null,
+        citations: paper.citations || null,
         reference_data: paper.references || null,
         link: paper.doi?.startsWith("http") ? paper.doi : `https://doi.org/${paper.doi || id}`,
         topic
@@ -117,8 +117,37 @@ export async function POST(request) {
     }
 
     const paperData = papers.map(formatPaper).join("\n\n");
-    const finalPrompt = `User Query: ${message}\n\nRetrieved Research Papers:\n${paperData}\n\nSummarize these papers in plain language and recommend the best ones for further research based on their relevance.`;
+    const finalPrompt = `You're Cicadus, an advanced research assistant. The user asked:
 
+    "${message}"
+    
+    Here are relevant research papers. For each one, return a human-friendly summary with:
+    
+    - **Title**
+    - **Authors**
+    - **Year**
+    - **Abstract (simplified in 1–2 sentences)**
+    
+    Papers:
+    ${papers
+      .map((paper, index) => {
+        const title = paper.title || "Untitled";
+        const authors = Array.isArray(paper.authors) ? paper.authors.join(", ") : "Unknown Authors";
+        const year = paper.year || "Unknown Year";
+        const abstract = paper.abstract || "No abstract available";
+    
+        return `Paper ${index + 1}:
+    Title: ${title}
+    Authors: ${authors}
+    Year: ${year}
+    Abstract: ${abstract}`;
+      })
+      .join("\n\n")}
+    
+    Now summarize each abstract in simpler terms. Present your response clearly, and suggest a helpful follow-up — for example:
+    
+    > “Would you like me to generate a citation tree for one of these papers?”`;
+    
     const result = await generateWithRetry(model, finalPrompt);
     const summary = await result.response.text();
 
