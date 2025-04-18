@@ -1,91 +1,73 @@
-import { NextResponse } from 'next/server';
-import { buildCitationTree } from '@/lib/paper_search/citationGraph';
-import { getSessionPaperByIndexOrTitle } from '@/lib/utils/paperLookup';
-import { fetchWithBackoff } from '@/lib/paper_search/semanticCitations';
-import { SemanticCitationsByTitle } from '@/lib/paper_search/semanticCitations';
-import axios from 'axios';
+import { NextResponse } from 'next/server'
+import { buildCitationTree } from '@/lib/paper_search/citationGraph'
+import { fetchWithBackoff } from '@/lib/paper_search/semanticCitations'
 
 export async function GET(request) {
   try {
-    const { searchParams } = new URL(request.url);
-    const idParam = searchParams.get('id');
-    const title = searchParams.get('title');
-    const index = searchParams.get('index');
-    const depth = parseInt(searchParams.get('depth') || "2");
+    const { searchParams } = new URL(request.url)
+    let cleanId = searchParams.get("id")
+    const title = searchParams.get("title")?.trim()
+    const depth = parseInt(searchParams.get("depth") || "2")
 
-    let cleanId = idParam;
-    let rootMetadata = null;
-
-    // 1️⃣ Try session cache
-    if (!cleanId && (title || index)) {
-      const match = await getSessionPaperByIndexOrTitle({ title, index });
-      cleanId = match?.id || match?.doi;
-      rootMetadata = match || null;
-    }
-
-    // 2️⃣ Try Semantic Scholar search fallback
+    // 🎯 Resolve by title if ID not provided
     if (!cleanId && title) {
-      console.log("⚠️ Not found in session cache, falling back to Semantic Scholar title search...");
-      const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(title)}&fields=paperId,title,abstract,authors,year,url`;
-      const searchRes = await fetchWithBackoff(searchUrl);
+      console.log("🔍 Resolving by title:", title)
 
-      const match = searchRes.data?.data?.[0];
-      if (match?.paperId) {
-        cleanId = match.paperId;
-        rootMetadata = match;
-        console.log("✅ Fallback paperId resolved from Semantic Scholar:", cleanId);
+      const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(title)}&fields=paperId,title,abstract,authors,year,url`
+      const searchRes = await fetchWithBackoff(searchUrl)
+      const match = searchRes?.data?.data?.find(p => p.title?.toLowerCase() === title.toLowerCase())
+
+      if (!match?.paperId) {
+        console.warn("❌ No exact match found for title.")
+        return NextResponse.json({ error: "Paper not found." }, { status: 404 })
       }
+
+      cleanId = match.paperId
+      console.log("✅ Exact title match found:", match.title)
     }
 
-    // 3️⃣ Validation
     if (!cleanId) {
-      return NextResponse.json(
-        { error: 'Paper ID could not be resolved from title or index.' },
-        { status: 400 }
-      );
+      console.error("💥 No paper ID could be resolved.")
+      return NextResponse.json({ error: "Missing paper ID or title" }, { status: 400 })
     }
 
-    // 4️⃣ Cleanup arXiv style ID if needed
-    if (cleanId.includes('arXiv:')) cleanId = cleanId.replace(/v\d+$/, '');
+    // 🧼 Clean arXiv IDs
+    cleanId = cleanId.replace(/(arXiv:)?(.*?)(v\d+)?$/, "$2")
 
-    console.log(`📌 Building citation tree for paper ID: ${cleanId}`);
-
-    const citationTree = await buildCitationTree(cleanId, depth, rootMetadata);
+    console.log("🌲 Building citation tree for:", cleanId)
+    const citationTree = await buildCitationTree(cleanId, depth)
 
     if (!citationTree) {
-      return NextResponse.json(
-        { error: 'Could not build citation tree for the given paper ID' },
-        { status: 404 }
-      );
+      console.error("💥 Citation tree build failed for:", cleanId)
+      return NextResponse.json({ error: "Could not build citation tree" }, { status: 404 })
     }
 
-    citationTree.children ||= [];
-    citationTree.id ||= cleanId;
-    citationTree.title ||= rootMetadata?.title || 'Unknown Paper';
-    citationTree.authors ||= rootMetadata?.authors?.map(a => a.name) || [];
+    citationTree.id ||= cleanId
+    citationTree.children ||= []
 
-    console.log("🌳 Final citation tree structure:", citationTree);
+    console.log("✅ Citation tree generated for:", citationTree.title)
+    console.log("📦 Tree Node Count:", citationTree.children.length)
 
     const response = NextResponse.json({
       tree: citationTree,
-      message: "Citation tree is ready. Click 'Show Tree' to view it.",
-    });
+      message: "Citation tree is ready. Click 'Show Tree' to view it."
+    })
 
-    response.headers.set('Cache-Control', 'no-store, no-cache');
-    response.headers.set('Pragma', 'no-cache');
-    response.headers.set('Expires', '0');
-    response.headers.set('Surrogate-Control', 'no-store');
+    response.headers.set('Cache-Control', 'no-store, no-cache')
+    response.headers.set('Pragma', 'no-cache')
+    response.headers.set('Expires', '0')
+    response.headers.set('Surrogate-Control', 'no-store')
 
-    return response;
+    return response
   } catch (error) {
-    console.error('💥 Error in citation tree API:', error);
+    console.error("💥 Error in citation tree API:", error)
     return NextResponse.json(
       {
-        error: 'Failed to fetch citation data',
+        error: "Failed to fetch citation data",
         message: error.message,
-        stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        stack: process.env.NODE_ENV === "development" ? error.stack : undefined
       },
       { status: 500 }
-    );
+    )
   }
 }

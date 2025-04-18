@@ -2,65 +2,46 @@ import { NextResponse } from "next/server";
 import { POST as handleChat } from "@/app/api/chat/route";
 import { POST as handleResearch } from "@/app/api/research/route";
 import { GET as handleCitationTree } from "@/app/api/citations/tree/route";
-import { cachePapers, getSessionPaperByIndexOrTitle } from "@/lib/utils/paperLookup";
-import { storeSessionPapers, restoreSessionPapers } from "@/lib/utils/sessionPapers";
 import { supabase } from "@/lib/supabase";
+import { getPaperResults } from "@/lib/paper_search/aggregator";
+
 
 export async function POST(request) {
   try {
     const payload = await request.json();
-    const message = payload?.message || payload?.messages?.slice(-1)[0]?.content;
-    const userId = payload?.user?.id || payload?.user_id || null;
+    const message = payload?.message || payload?.messages?.at(-1)?.content;
 
     if (!message) {
+      console.warn("❌ No message provided.");
       return NextResponse.json({ error: "No message provided." }, { status: 400 });
     }
 
-    // 1️⃣ Restore cached papers if user session exists
     const {
       data: { user },
-      error: authError
     } = await supabase.auth.getUser();
-
-    if (user) {
-      console.log("🔑 Authenticated user:", user.id);
-      await restoreSessionPapers(user.id);
-    } else {
+    if (!user?.id) {
       console.log("⚠️ No user session found — fallback to in-memory only");
     }
 
-    // 2️⃣ Cache retrieved papers (if present in payload)
-    if (payload?.retrievedPapers && Array.isArray(payload.retrievedPapers)) {
-      await cachePapers(payload.retrievedPapers, userId);
-      if (userId) await storeSessionPapers(userId, payload.retrievedPapers);
-      console.log("📦 Papers cached in memory (and persisted)");
-    }
+    console.log("📨 Incoming user message:", message);
 
-    // 3️⃣ Classify intent
+    // 🎯 Intent Classification
     const classifierRes = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/api/query-classifier`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message })
     });
 
-    let parsedClassifier;
-    try {
-      const raw = await classifierRes.text();
-      parsedClassifier = JSON.parse(raw);
-    } catch (err) {
-      console.error("Classifier parse failed:", err);
-      return NextResponse.json({
-        role: "assistant",
-        content: "Could not classify your query.",
-        id: crypto.randomUUID(),
-      });
-    }
+    const parsedClassifier = await classifierRes.json();
+    const { intent, topic, title, index: classifiedIndex, needsClarification } = parsedClassifier;
 
-    const { intent, topic, needsClarification } = parsedClassifier;
+    console.log("🧠 Intent detected:", intent);
+    console.log("🔍 Classifier result:", parsedClassifier);
 
-    // 🔬 RESEARCH MODE
+    // 🔬 Research Mode
     if (intent === "research") {
       if (needsClarification) {
+        console.log("❓ Needs clarification before proceeding with research.");
         return NextResponse.json({
           role: "assistant",
           content: "Could you please clarify the research topic you're interested in?",
@@ -69,7 +50,7 @@ export async function POST(request) {
         });
       }
 
-      const req = new Request("http://localhost/api/research", {
+      const researchReq = new Request("http://localhost/api/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -81,77 +62,100 @@ export async function POST(request) {
         }),
       });
 
-      const res = await handleResearch(req);
+      console.log("📡 Sending to research endpoint...");
+      const res = await handleResearch(researchReq);
       const data = await res.json();
       return NextResponse.json({ ...data, intent });
     }
 
-    // 🌲 CITATION TREE MODE
+    // 🌲 Citation Tree Mode
     if (intent === "citationTree") {
+      console.log("🌳 Building citation tree...");
+    
       const url = new URL("http://localhost/api/citations/tree");
-
+    
+      // Extract index or fallback to topic/title
       const indexMatch = message.match(/(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?|\d+)/i);
       const numberMap = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
-      const resolvedIndex = parsedClassifier.index || (indexMatch ? numberMap[indexMatch[0].toLowerCase()] || parseInt(indexMatch[0]) : null);
-      if (resolvedIndex) url.searchParams.set("index", resolvedIndex);
-
-      // Try to extract fallback title from message
-      const fallbackTitle = (() => {
-        const match = message.match(/["“](.+?)["”]/);
-        if (match && match[1]) return match[1].trim();
-        if (message.length < 200) return message.trim();
-        return "";
-      })();
-
-      let cleanTitle = (topic || parsedClassifier.topic || parsedClassifier.title || fallbackTitle || "").trim();
-
-      if ((!cleanTitle || cleanTitle.length < 8) && resolvedIndex) {
-        const sessionMatch = await getSessionPaperByIndexOrTitle({ index: resolvedIndex });
-        if (sessionMatch?.title) {
-          cleanTitle = sessionMatch.title;
-          console.log(`🧠 Recovered title from session paper [#${resolvedIndex}]:`, cleanTitle);
-        } else {
-          console.warn("❌ Failed to resolve paper title from cache for index", resolvedIndex);
+      const resolvedIndex =
+        classifiedIndex || (indexMatch ? numberMap[indexMatch[0]?.toLowerCase()] || parseInt(indexMatch[0]) : null);
+    
+      console.log("📌 Resolved paper index:", resolvedIndex);
+    
+      // 🧠 Fetch relevant papers
+      const papers = await getPaperResults(message);
+      console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
+    
+      // 🔍 Try match by index first
+      let paper = resolvedIndex ? papers[resolvedIndex - 1] : null;
+    
+      // 🔁 Fallback: fuzzy match by title (from topic)
+      if (!paper && topic) {
+        paper = papers.find(p => p.title?.toLowerCase().includes(topic.toLowerCase()));
+        if (paper) {
+          console.log("🧠 Fallback matched by title:", paper.title);
         }
       }
-
-      if (!cleanTitle && !resolvedIndex) {
-        console.warn("❌ No valid title or index.");
-      } else if (cleanTitle) {
-        url.searchParams.set("title", cleanTitle);
+    
+      if (!paper) {
+        console.warn("❌ Could not resolve paper from index or topic:", resolvedIndex, topic);
+        return NextResponse.json({
+          role: "assistant",
+          content: `Couldn't find the paper. Try rephrasing your query or using a more precise title.`,
+          intent,
+          id: crypto.randomUUID()
+        });
       }
+    
+      // 🔑 Extract citation ID
+      const extractPaperId = (input = "") => {
+        const arxivMatch = input.match(/arxiv\.org\/abs\/(\d{4}\.\d{4,5})(v\d+)?/i);
+        if (arxivMatch) return arxivMatch[1];
+        const colonMatch = input.match(/arxiv:(\d{4}\.\d{4,5})(v\d+)?/i);
+        if (colonMatch) return colonMatch[1];
+        if (input.includes("doi.org")) return input.split("doi.org/")[1].split("?")[0];
+        return input.replace(/v\d+$/, "");
+      };
+    
+      const cleanId = extractPaperId(paper.link || paper.doi || paper.id);
+      console.log("🔑 Cleaned citation ID:", cleanId);
+    
+      // ✅ Set URL params
+      // Prepare request
+url.searchParams.set("id", cleanId);
+url.searchParams.set("title", paper.title);
 
-      console.log("📡 Citation Tree Final Title:", cleanTitle || "(none)");
-
-      const req = new Request(url.toString(), { method: "GET" });
-      const res = await handleCitationTree(req);
-      const data = await res.json();
-      const paperTitle = data.tree?.title || "your selected paper";
-
+    
+      console.log("🚀 Fetching citation tree with:", url.toString());
+    
+      const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
+      const data = await treeRes.json();
+    
       return NextResponse.json({
         ...data,
         role: "assistant",
-        content: `Here is the citation tree for: ${paperTitle}`,
+        content: `Here is the citation tree for: ${paper.title}`,
         citationId: data.tree?.id,
         citationTree: data.tree,
         intent,
         id: crypto.randomUUID()
       });
     }
-
-    // 💬 DEFAULT: CHAT MODE
-    const req = new Request("http://localhost/api/chat", {
+    
+    // 💬 Chat Mode
+    console.log("💬 Routing to chat mode...");
+    const chatReq = new Request("http://localhost/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
 
-    const res = await handleChat(req);
-    const data = await res.json();
+    const chatRes = await handleChat(chatReq);
+    const data = await chatRes.json();
     return NextResponse.json({ ...data, intent });
 
   } catch (err) {
-    console.error("/api/router error:", err);
+    console.error("🔥 /api/router error:", err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

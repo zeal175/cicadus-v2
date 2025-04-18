@@ -283,7 +283,7 @@ export function ChatForm() {
         fileContent,
         fileName: uploadedFile?.name,
       };
-    
+
       // Make the request
       let isResearch = false; // define this early in handleSubmit
 
@@ -339,8 +339,8 @@ export function ChatForm() {
         setCitationId(data.citationId);
         setIsSplitLayout(true);
       }
-      
-      
+
+
     } catch (error) {
       console.error("Error in handleSubmit:", error);
       setError("An error occurred. Please try again.");
@@ -360,8 +360,7 @@ export function ChatForm() {
       return;
     }
 
-    // Clean the ID - remove version numbers from arXiv IDs if present
-    // This matches the fix implemented in the citation building logic
+    // Clean arXiv version suffix if needed
     const cleanId = citationId.includes('arXiv:')
       ? citationId.replace(/v\d+$/, '')
       : citationId;
@@ -369,12 +368,7 @@ export function ChatForm() {
     console.log("Using cleaned citation ID:", cleanId);
 
     try {
-      // Attempt to fetch citation data first
-      setTreePopupOpen(true);
-      setSelectedCitationId(cleanId);
-
-      // We'll let the CitationGraphView component handle the data fetching
-      // This ensures consistent error handling and state management
+      await fetchCitationTree(cleanId); // ✅ USE IT
     } catch (error) {
       console.error("Error preparing citation tree:", error);
     }
@@ -384,31 +378,36 @@ export function ChatForm() {
     try {
       console.log("Fetching citation tree for ID:", citationId);
       setIsLoadingTree(true);
-      setShowCitationPopup(true);
-
-      // Clean the ID if it's an arXiv URL
+      setTreePopupOpen(true);
+  
+      // 🧼 Clean the citationId
       let cleanId = citationId;
-      if (typeof citationId === 'string') {
-        if (citationId.includes('arxiv.org')) {
-          cleanId = citationId.replace(/^.*arxiv.org\/abs\//, '').replace(/v\d+$/, '');
-        } else if (citationId.includes('arXiv:')) {
-          cleanId = citationId.replace(/^arXiv:/, '').replace(/v\d+$/, '');
+      if (typeof cleanId === 'string') {
+        if (cleanId.includes("arxiv.org/abs/")) {
+          cleanId = cleanId.split("arxiv.org/abs/")[1];
         }
+        if (cleanId.includes("arXiv:")) {
+          cleanId = cleanId.replace("arXiv:", "");
+        }
+        cleanId = cleanId.replace(/v\d+$/, "");
       }
-
-      console.log("Using cleaned ID for API call:", cleanId);
-
-      // Use the new API route we implemented
-      const res = await fetch(`/api/citations/tree?id=${cleanId}`);
-
+  
+      const isArxiv = /^\d{4}\.\d{4,5}$/.test(cleanId);
+      const queryParam = isArxiv ? `id=${cleanId}` : `title=${encodeURIComponent(cleanId)}`;
+      const res = await fetch(`/api/citations/tree?${queryParam}`);
+  
       console.log("API response status:", res.status);
       const data = await res.json();
       console.log("API response data:", data);
-
+  
       if (!res.ok) throw new Error(data.error || "Failed to load citation tree");
-
+  
       setCitationTreeData(data);
-      setCitationId(cleanId);
+      let newCitationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
+      setCitationId(newCitationId);
+      setSelectedCitationId(newCitationId);
+setSelectedCitationData(data);
+  
     } catch (err) {
       console.error("Citation Tree Error:", err);
       alert("Failed to load citation tree. Please try again.");
@@ -416,6 +415,8 @@ export function ChatForm() {
       setIsLoadingTree(false);
     }
   };
+  
+
 
   function handleCloseSplit() {
     setIsSplitLayout(false)
