@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { CircularProgress } from '@/components/ui/circular-progress'
 import * as d3 from 'd3';
 
+
 export default function CitationForceGraph({
   data, width = 800, height = 600, onSelectNode, zoomLevel = 1
 }) {
@@ -14,7 +15,6 @@ export default function CitationForceGraph({
   const [nodes, setNodes] = useState(data?.nodes || []);
   const [links, setLinks] = useState(data?.links || []);
   const [hoveredNode, setHoveredNode] = useState(null);
-  const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
   const [forceGraph, setForceGraph] = useState(null);
   const [draggedNodes, setDraggedNodes] = useState({});
@@ -30,7 +30,6 @@ export default function CitationForceGraph({
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [focusedNodeId, setFocusedNodeId] = useState(null);
-  const [showDetailedInfo, setShowDetailedInfo] = useState(false);
 
   // Update nodes and links when data changes
   useEffect(() => {
@@ -525,42 +524,102 @@ export default function CitationForceGraph({
       text.setAttribute("font-size", "11");
       text.textContent = (node.title || node.id || "Unknown").slice(0, 28);
       nodeGroup.appendChild(text);
-      // Hover interaction
-      nodeGroup.addEventListener("mouseenter", (e) => {
-        setHoveredNode(node);
-        setTooltipPosition({ x: node.x, y: node.y - 45 }); // above node
-        const tooltipEl = svgRef.current?.querySelector("#node-tooltip");
+
+      // Sanitize ID for safe use in querySelector
+const safeId = node.id.replace(/[^a-zA-Z0-9-_]/g, '_');
+
+// Create a group for the cylindrical tooltip
+const tooltipGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+tooltipGroup.setAttribute("id", `hover-tooltip-${safeId}`);
+tooltipGroup.setAttribute("visibility", "hidden");
+
+// Cylindrical background rectangle
+const tooltipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+tooltipRect.setAttribute("x", -50);
+tooltipRect.setAttribute("y", -60);
+tooltipRect.setAttribute("width", 100);
+tooltipRect.setAttribute("height", 24);
+tooltipRect.setAttribute("rx", 12);
+tooltipRect.setAttribute("fill", "#0f0");
+tooltipRect.setAttribute("opacity", "0.85");
+
+// Tooltip text (relationship type)
+const tooltipText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+tooltipText.setAttribute("x", 0);
+tooltipText.setAttribute("y", -44);
+tooltipText.setAttribute("text-anchor", "middle");
+tooltipText.setAttribute("font-size", "12");
+tooltipText.setAttribute("fill", "#000");
+tooltipText.textContent = node.relationship?.type || "Unknown";
+
+// Append tooltip elements
+tooltipGroup.appendChild(tooltipRect);
+tooltipGroup.appendChild(tooltipText);
+nodeGroup.appendChild(tooltipGroup);
+
+// Hover interaction
+nodeGroup.addEventListener("mouseenter", () => {
+  const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
+  if (el) el.setAttribute("visibility", "visible");
+});
+
+nodeGroup.addEventListener("mouseleave", () => {
+  const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
+  if (el) el.setAttribute("visibility", "hidden");
+});
+
+
+      // Cylindrical-style tooltip showing relationship type (above node)
+      if (!node.isParent && node.relationship?.type) {
+        const tooltipGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        tooltipGroup.setAttribute("id", `hover-tooltip-${node.id}`);
+        tooltipGroup.setAttribute("visibility", "hidden");
+
+        const tooltipBox = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        tooltipBox.setAttribute("x", -60);
+        tooltipBox.setAttribute("y", -60);
+        tooltipBox.setAttribute("width", 120);
+        tooltipBox.setAttribute("height", 24);
+        tooltipBox.setAttribute("rx", 12);
+        tooltipBox.setAttribute("ry", 12);
+        tooltipBox.setAttribute("fill", "#333");
+        tooltipBox.setAttribute("stroke", "#1AE01A");
+        tooltipBox.setAttribute("stroke-width", "1.5");
+
+        const tooltipText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        tooltipText.setAttribute("x", 0);
+        tooltipText.setAttribute("y", -44);
+        tooltipText.setAttribute("text-anchor", "middle");
+        tooltipText.setAttribute("alignment-baseline", "middle");
+        tooltipText.setAttribute("fill", "#fff");
+        tooltipText.setAttribute("font-size", "10");
+        tooltipText.textContent = node.relationship.type;
+
+        tooltipGroup.appendChild(tooltipBox);
+        tooltipGroup.appendChild(tooltipText);
+        nodeGroup.appendChild(tooltipGroup);
+      }
+
+      // Inside renderNodes function (replace nodeGroup hover interaction section)
+      nodeGroup.addEventListener("mouseenter", () => {
+        setHoveredNode(node); // Store hovered node
+        tooltipGroup.setAttribute("id", `hover-tooltip-${safeId}`);
+        const tooltipEl = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
         if (tooltipEl) {
-          tooltipEl.setAttribute("x", node.x);
-          tooltipEl.setAttribute("y", node.y - 50);
-          tooltipEl.textContent = node.title || node.id;
           tooltipEl.setAttribute("visibility", "visible");
         }
       });
 
       nodeGroup.addEventListener("mouseleave", () => {
-        setHoveredNode(null);
-        const tooltipEl = svgRef.current?.querySelector("#node-tooltip");
-        if (tooltipEl) tooltipEl.setAttribute("visibility", "hidden");
+        const tooltipEl = svgRef.current?.querySelector(`#hover-tooltip-${node.id}`);
+        if (tooltipEl) {
+          tooltipEl.setAttribute("visibility", "hidden");
+        }
       });
+
 
       // Click interaction
-      nodeGroup.addEventListener("click", () => {
-        setSelectedNodeId(node.id);
-        onSelectNode?.(node);
 
-        // Zoom to node
-        const zoomScale = 1.5;
-        const newWidth = width / zoomScale;
-        const newHeight = height / zoomScale;
-        setViewBox({
-          x: node.x - newWidth / 2,
-          y: node.y - newHeight / 2,
-          width: newWidth,
-          height: newHeight
-        });
-        setZoom(zoomScale);
-      });
 
 
       nodesGroup.appendChild(nodeGroup);
@@ -1182,12 +1241,7 @@ export default function CitationForceGraph({
           )}
         </div>
 
-        {/* Paper details panel */}
-        {selectedNodeId && (
-  <div className="w-80 border-l border-gray-800 bg-[#111111] p-4 overflow-y-auto">
-    <PaperDetails paper={nodes.find(n => n.id === selectedNodeId)} />
-  </div>
-)}
+
 
       </div>
     </div>
