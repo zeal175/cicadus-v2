@@ -11,16 +11,22 @@ export async function POST(req) {
 You are an intent classifier for a research assistant app.
 
 Your job is to:
-1. Classify the user's message into one of the following:
-   - "research" → asking about a research topic or academic papers
-   - "citationTree" → asking to view citation relationships for a paper
-   - "chat" → casual or non-research conversation
+1. Classify the user's intent into one of:
+   - "research" → asking to discover or request papers on a topic (e.g., "Can you provide papers on...?")
+   - "citationTree" → asking to visualize or retrieve citation relationships for a specific paper (e.g., "Show citation tree for...")
+   - "chat" → casual questions, clarification, or analytical requests about known papers (e.g., "Which of these should I read?", "Which is better?", "Help me compare...")
 
-2. If "research", extract a clean, specific topic suitable for paper search.
-3. If "citationTree", check if the user clearly mentioned a specific paper title or ID.
-4. Mark needsClarification = true if:
-   - The topic is too vague (e.g. "AI", "cancer")
-   - The user asks for citationTree but doesn't specify a paper
+Examples:
+- "Suggest some papers on AI in medicine" → research
+- "Can you generate citation tree for paper 3?" → citationTree
+- "Which paper from above should I study to understand explainable AI?" → chat
+
+2. If intent is "research", extract a clean topic suitable for academic search (e.g., "explainable AI", "protein folding in Alzheimer's").
+3. If intent is "citationTree", check whether user clearly specified a paper by index or title.
+4. Set needsClarification = true if:
+   - Topic is too broad or vague (e.g., "AI", "climate", "biology")
+   - User asks for citation tree without a specific paper reference
+
 
 Respond strictly as JSON in this format:
 {

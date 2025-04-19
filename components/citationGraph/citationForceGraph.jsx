@@ -526,47 +526,47 @@ export default function CitationForceGraph({
       nodeGroup.appendChild(text);
 
       // Sanitize ID for safe use in querySelector
-const safeId = node.id.replace(/[^a-zA-Z0-9-_]/g, '_');
+      const safeId = node.id.replace(/[^a-zA-Z0-9-_]/g, '_');
 
-// Create a group for the cylindrical tooltip
-const tooltipGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-tooltipGroup.setAttribute("id", `hover-tooltip-${safeId}`);
-tooltipGroup.setAttribute("visibility", "hidden");
+      // Create a group for the cylindrical tooltip
+      const tooltipGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      tooltipGroup.setAttribute("id", `hover-tooltip-${safeId}`);
+      tooltipGroup.setAttribute("visibility", "hidden");
 
-// Cylindrical background rectangle
-const tooltipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-tooltipRect.setAttribute("x", -50);
-tooltipRect.setAttribute("y", -60);
-tooltipRect.setAttribute("width", 100);
-tooltipRect.setAttribute("height", 24);
-tooltipRect.setAttribute("rx", 12);
-tooltipRect.setAttribute("fill", "#0f0");
-tooltipRect.setAttribute("opacity", "0.85");
+      // Cylindrical background rectangle
+      const tooltipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      tooltipRect.setAttribute("x", -50);
+      tooltipRect.setAttribute("y", -60);
+      tooltipRect.setAttribute("width", 100);
+      tooltipRect.setAttribute("height", 24);
+      tooltipRect.setAttribute("rx", 12);
+      tooltipRect.setAttribute("fill", "#0f0");
+      tooltipRect.setAttribute("opacity", "0.85");
 
-// Tooltip text (relationship type)
-const tooltipText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-tooltipText.setAttribute("x", 0);
-tooltipText.setAttribute("y", -44);
-tooltipText.setAttribute("text-anchor", "middle");
-tooltipText.setAttribute("font-size", "12");
-tooltipText.setAttribute("fill", "#000");
-tooltipText.textContent = node.relationship?.type || "Unknown";
+      // Tooltip text (relationship type)
+      const tooltipText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      tooltipText.setAttribute("x", 0);
+      tooltipText.setAttribute("y", -44);
+      tooltipText.setAttribute("text-anchor", "middle");
+      tooltipText.setAttribute("font-size", "12");
+      tooltipText.setAttribute("fill", "#000");
+      tooltipText.textContent = node.relationship?.type || "Unknown";
 
-// Append tooltip elements
-tooltipGroup.appendChild(tooltipRect);
-tooltipGroup.appendChild(tooltipText);
-nodeGroup.appendChild(tooltipGroup);
+      // Append tooltip elements
+      tooltipGroup.appendChild(tooltipRect);
+      tooltipGroup.appendChild(tooltipText);
+      nodeGroup.appendChild(tooltipGroup);
 
-// Hover interaction
-nodeGroup.addEventListener("mouseenter", () => {
-  const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
-  if (el) el.setAttribute("visibility", "visible");
-});
+      // Hover interaction
+      nodeGroup.addEventListener("mouseenter", () => {
+        const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
+        if (el) el.setAttribute("visibility", "visible");
+      });
 
-nodeGroup.addEventListener("mouseleave", () => {
-  const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
-  if (el) el.setAttribute("visibility", "hidden");
-});
+      nodeGroup.addEventListener("mouseleave", () => {
+        const el = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
+        if (el) el.setAttribute("visibility", "hidden");
+      });
 
 
       // Cylindrical-style tooltip showing relationship type (above node)
@@ -611,11 +611,15 @@ nodeGroup.addEventListener("mouseleave", () => {
       });
 
       nodeGroup.addEventListener("mouseleave", () => {
-        const tooltipEl = svgRef.current?.querySelector(`#hover-tooltip-${node.id}`);
+        const tooltipEl = svgRef.current?.querySelector(`#hover-tooltip-${safeId}`);
         if (tooltipEl) {
           tooltipEl.setAttribute("visibility", "hidden");
         }
       });
+
+      nodeGroup.addEventListener("mousedown", (e) => handleDragStart(e, node.id));
+      nodeGroup.addEventListener("touchstart", (e) => handleDragStart(e, node.id));
+
 
 
       // Click interaction

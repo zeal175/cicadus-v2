@@ -379,7 +379,7 @@ export function ChatForm() {
       console.log("Fetching citation tree for ID:", citationId);
       setIsLoadingTree(true);
       setTreePopupOpen(true);
-  
+
       // 🧼 Clean the citationId
       let cleanId = citationId;
       if (typeof cleanId === 'string') {
@@ -391,23 +391,23 @@ export function ChatForm() {
         }
         cleanId = cleanId.replace(/v\d+$/, "");
       }
-  
+
       const isArxiv = /^\d{4}\.\d{4,5}$/.test(cleanId);
       const queryParam = isArxiv ? `id=${cleanId}` : `title=${encodeURIComponent(cleanId)}`;
       const res = await fetch(`/api/citations/tree?${queryParam}`);
-  
+
       console.log("API response status:", res.status);
       const data = await res.json();
       console.log("API response data:", data);
-  
+
       if (!res.ok) throw new Error(data.error || "Failed to load citation tree");
-  
+
       setCitationTreeData(data);
       let newCitationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
       setCitationId(newCitationId);
       setSelectedCitationId(newCitationId);
-setSelectedCitationData(data);
-  
+      setSelectedCitationData(data);
+
     } catch (err) {
       console.error("Citation Tree Error:", err);
       alert("Failed to load citation tree. Please try again.");
@@ -415,7 +415,7 @@ setSelectedCitationData(data);
       setIsLoadingTree(false);
     }
   };
-  
+
 
 
   function handleCloseSplit() {
@@ -516,54 +516,109 @@ setSelectedCitationData(data);
   // Add this function near your other state management functions
 
   const markdownComponents = {
-    p: ({ children }) => <p className="text-[#C5C5C5] mb-6 leading-relaxed text-base">{children}</p>,
-    ul: ({ children }) => <ul className="list-none space-y-4 mb-8">{children}</ul>,
-    ol: ({ children }) => <ol className="list-none space-y-4 mb-8">{children}</ol>,
+    p: ({ children }) => (
+      <p className="text-[#CCCCCC] text-[15px] leading-[1.8] mb-5 max-w-3xl">{children}</p>
+    ),
+  
+    ul: ({ children }) => (
+      <ul className="list-disc list-inside text-[#C5C5C5] space-y-2 mb-6 ml-2">
+        {children}
+      </ul>
+    ),
+  
+    ol: ({ children }) => (
+      <ol className="list-decimal list-inside text-[#C5C5C5] space-y-2 mb-6 ml-2">
+        {children}
+      </ol>
+    ),
+  
     li: ({ children }) => (
-      <li className="flex gap-3 text-[#C5C5C5] mb-2">
-        <span className="text-green-500 mt-[2px]">•</span>
-        <span className="text-base">{children}</span>
-      </li>
+      <li className="text-[15px] text-[#DDDDDD] leading-[1.7]">{children}</li>
     ),
+  
     h1: ({ children }) => (
-      <><h1 className="text-green-500 text-3xl font-semibold mt-10 mb-6 pb-2 border-b border-green-500/30">{children}</h1></>
+      <>
+        <hr className="border-t border-[#2C2C2C] my-8" />
+        <h1 className="text-lime-400 text-3xl font-extrabold mb-4 flex items-center gap-2">
+          {children}
+        </h1>
+      </>
     ),
+  
     h2: ({ children }) => (
-      <><h2 className="text-green-500 text-2xl font-semibold mt-8 mb-4">{children}</h2><div className="w-16 h-0.5 bg-green-500/30 mb-6"></div></>
+      <>
+        <hr className="border-t border-[#222] my-6" />
+        <h2 className="text-lime-300 text-2xl font-bold mb-2 flex items-center gap-2">
+          {children}
+        </h2>
+      </>
     ),
+  
     h3: ({ children }) => (
-      <><h3 className="text-green-400 text-xl font-medium mt-6 mb-3">{children}</h3><div className="w-12 h-0.5 bg-green-500/20 mb-4"></div></>
+      <h3 className="text-lime-200 text-xl font-semibold mt-4 mb-2">{children}</h3>
     ),
-    hr: () => <div className="border-t border-green-500/20 my-8"></div>,
-    strong: ({ children }) => <strong className="font-semibold text-[#FFF] text-base">{children}</strong>,
-    em: ({ children }) => <em className="text-green-500 not-italic text-base">{children}</em>,
+  
+    hr: () => <hr className="my-6 border-t border-[#333]" />,
+  
+    strong: ({ children }) => (
+      <strong className="font-semibold text-white">{children}</strong>
+    ),
+  
+    em: ({ children }) => (
+      <em className="text-lime-400 not-italic">{children}</em>
+    ),
+  
     blockquote: ({ children }) => (
-      <blockquote className="border-l-4 border-green-500/50 pl-4 italic text-gray-300 my-6">{children}</blockquote>
+      <blockquote className="border-l-4 border-lime-500 pl-4 text-[#AAAAAA] italic mb-6">
+        {children}
+      </blockquote>
     ),
+  
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-black rounded px-1 py-0.5 text-[#C5C5C5]">{children}</code>
+        <code className="bg-[#1A1A1A] text-lime-300 px-1 py-0.5 rounded text-sm">
+          {children}
+        </code>
       ) : (
-        <div className="relative">
-          <div className="absolute top-0 right-0 bg-green-900/20 text-green-500 text-xs px-2 py-1 rounded-bl">code</div>
-          <code className="block bg-black rounded p-3 pt-6 mb-4 text-[#C5C5C5] overflow-x-auto">{children}</code>
-        </div>
+        <pre className="bg-[#0F0F0F] text-[#C5C5C5] text-sm p-4 rounded mb-6 overflow-x-auto border border-lime-500/10">
+          <code>{children}</code>
+        </pre>
       );
     },
+  
     pre: ({ children }) => <pre className="mb-6">{children}</pre>,
-    a: ({ children, href }) => <a href={href} className="text-green-500 hover:underline">{children}</a>,
+  
+    a: ({ children, href }) => (
+      <a href={href} target="_blank" rel="noopener noreferrer" className="text-lime-400 hover:underline">
+        {children}
+      </a>
+    ),
+  
     table: ({ children }) => (
       <div className="overflow-x-auto mb-6">
         <table className="w-full border-collapse">{children}</table>
       </div>
     ),
-    thead: ({ children }) => <thead className="bg-[#2D2D2D]">{children}</thead>,
+  
+    thead: ({ children }) => <thead className="bg-[#202020]">{children}</thead>,
+  
     tbody: ({ children }) => <tbody>{children}</tbody>,
-    tr: ({ children }) => <tr className="border-b border-[#333333]">{children}</tr>,
-    th: ({ children }) => <th className="py-2 px-4 text-left text-green-400 font-medium">{children}</th>,
-    td: ({ children }) => <td className="py-2 px-4 text-[#C5C5C5]">{children}</td>,
+  
+    tr: ({ children }) => (
+      <tr className="border-b border-[#333]">{children}</tr>
+    ),
+  
+    th: ({ children }) => (
+      <th className="py-2 px-4 text-left text-lime-300 font-semibold">{children}</th>
+    ),
+  
+    td: ({ children }) => (
+      <td className="py-2 px-4 text-[#CCCCCC] text-sm">{children}</td>
+    ),
   };
+  
+  
 
   const userMarkdownComponents = {
     p: ({ children }) => <p className="m-0 p-0 text-base">{children}</p>,
