@@ -8,8 +8,13 @@ import './globals.css'
 const inter = Inter({ subsets: ["latin"] })
 
 export const metadata = {
-  title: "Cicadus ",
-  description: "AI-powered chat application with conversation history.",
+  title: "Cicadus | Semantic Research Engine",
+  description: "Visualizes citation trees...",
+  icons: {
+    icon: "/cicadus-logo-dark.png",
+    shortcut: "/cicadus-logo-dark.png",
+    apple: "/cicadus-logo-dark.png",
+  },
 }
 
 export default function Layout({ children }) {

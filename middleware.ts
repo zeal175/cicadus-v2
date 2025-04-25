@@ -4,36 +4,26 @@ import type { NextRequest } from 'next/server'
 
 export async function middleware(req: NextRequest) {
   const res = NextResponse.next()
-
-  // Bind the request/response to Supabase
   const supabase = createMiddlewareClient({ req, res })
 
-  // This attaches the session to res.cookies
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-
-  const publicRoutes = [
-    '/login',
-    '/signup',
-    '/auth/callback',
-    '/api/query-classifier',
-    '/api/semantic/relationship',
-    '/api/generateTitle',
-  ]
-
+  const { data: { session } } = await supabase.auth.getSession()
   const pathname = req.nextUrl.pathname
-  const isPublicRoute = publicRoutes.some(route =>
-    pathname === route || pathname.startsWith(`${route}/`)
-  )
-  
+
+  const isPublicRoute =
+    ['/login', '/signup', '/auth/callback', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle'].includes(pathname) ||
+    pathname.startsWith('/auth/callback')
+
+  console.log('🛣️ Path:', pathname)
+  console.log('🧠 Session:', !!session)
+  console.log('🪪 Public route?', isPublicRoute)
+
   if (!session && !isPublicRoute) {
     const redirectUrl = req.nextUrl.clone()
     redirectUrl.pathname = '/login'
     return NextResponse.redirect(redirectUrl)
   }
 
-  if (session && ['/login', '/signup'].includes(pathname)) {
+  if (session && ['/login', '/signup'].includes(pathname) && !pathname.startsWith('/auth/callback')) {
     const redirectUrl = req.nextUrl.clone()
     redirectUrl.pathname = '/'
     return NextResponse.redirect(redirectUrl)

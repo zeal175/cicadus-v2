@@ -513,115 +513,119 @@ export function ChatForm() {
       }
     }, 10);
   };
-  // Add this function near your other state management functions
+
+  const handleAvatarClick = () => {
+    // Toggle the visibility of the user dropdown menu
+    setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu');
+  };
 
   const markdownComponents = {
     p: ({ children }) => (
-      <p className="text-[#CCCCCC] text-[15px] leading-[1.8] mb-5 max-w-3xl">{children}</p>
+      <p className="text-[#CCCCCC] text-[16px] leading-relaxed tracking-wide mb-5 max-w-3xl">{children}</p>
     ),
-  
+
     ul: ({ children }) => (
-      <ul className="list-disc list-inside text-[#C5C5C5] space-y-2 mb-6 ml-2">
-        {children}
-      </ul>
+      <ul className="list-disc list-inside text-[#C5C5C5] space-y-2 mb-6 ml-4">{children}</ul>
     ),
-  
+
     ol: ({ children }) => (
-      <ol className="list-decimal list-inside text-[#C5C5C5] space-y-2 mb-6 ml-2">
-        {children}
-      </ol>
+      <ol className="list-decimal list-inside text-[#C5C5C5] space-y-2 mb-6 ml-4">{children}</ol>
     ),
-  
+
     li: ({ children }) => (
-      <li className="text-[15px] text-[#DDDDDD] leading-[1.7]">{children}</li>
+      <li className="text-[#DDDDDD] text-[15px] leading-relaxed pl-2">{children}</li>
     ),
-  
+
     h1: ({ children }) => (
       <>
-        <hr className="border-t border-[#2C2C2C] my-8" />
-        <h1 className="text-lime-400 text-3xl font-extrabold mb-4 flex items-center gap-2">
+        <hr className="border-t border-[#2C2C2C] my-10" />
+        <h1 className="text-lime-400 text-3xl font-extrabold mb-6 flex items-center gap-2">
+          <DiamondPlus className="w-6 h-6 text-lime-400" />
           {children}
         </h1>
       </>
     ),
-  
+
     h2: ({ children }) => (
       <>
-        <hr className="border-t border-[#222] my-6" />
-        <h2 className="text-lime-300 text-2xl font-bold mb-2 flex items-center gap-2">
-          {children}
-        </h2>
+        <hr className="border-t border-[#222] my-8" />
+        <h2 className="text-lime-300 text-2xl font-bold mb-3">{children}</h2>
       </>
     ),
-  
+
     h3: ({ children }) => (
-      <h3 className="text-lime-200 text-xl font-semibold mt-4 mb-2">{children}</h3>
+      <h3 className="text-lime-200 text-xl font-semibold mt-6 mb-2">{children}</h3>
     ),
-  
+
     hr: () => <hr className="my-6 border-t border-[#333]" />,
-  
+
     strong: ({ children }) => (
       <strong className="font-semibold text-white">{children}</strong>
     ),
-  
+
     em: ({ children }) => (
       <em className="text-lime-400 not-italic">{children}</em>
     ),
-  
+
     blockquote: ({ children }) => (
-      <blockquote className="border-l-4 border-lime-500 pl-4 text-[#AAAAAA] italic mb-6">
+      <blockquote className="border-l-4 border-lime-500 pl-4 text-[#AAAAAA] italic mb-6 bg-gradient-to-r from-[#1f1f1f] to-[#2c2c2c] rounded-md py-2 px-3">
         {children}
       </blockquote>
     ),
-  
+
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-[#1A1A1A] text-lime-300 px-1 py-0.5 rounded text-sm">
+        <code className="bg-[#1A1A1A] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
           {children}
         </code>
       ) : (
-        <pre className="bg-[#0F0F0F] text-[#C5C5C5] text-sm p-4 rounded mb-6 overflow-x-auto border border-lime-500/10">
+        <pre className="bg-[#0F0F0F] text-[#C5C5C5] text-sm p-4 rounded-lg mb-6 overflow-x-auto border border-lime-500/10 shadow-inner font-mono">
           <code>{children}</code>
         </pre>
       );
     },
-  
+
     pre: ({ children }) => <pre className="mb-6">{children}</pre>,
-  
+
     a: ({ children, href }) => (
-      <a href={href} target="_blank" rel="noopener noreferrer" className="text-lime-400 hover:underline">
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-lime-400 hover:text-lime-300 transition duration-150 underline underline-offset-2"
+      >
         {children}
       </a>
     ),
-  
+
     table: ({ children }) => (
-      <div className="overflow-x-auto mb-6">
-        <table className="w-full border-collapse">{children}</table>
+      <div className="overflow-x-auto mb-6 border border-[#333] rounded-lg shadow-sm">
+        <table className="w-full text-sm text-left text-[#C5C5C5]">{children}</table>
       </div>
     ),
-  
+
     thead: ({ children }) => <thead className="bg-[#202020]">{children}</thead>,
-  
+
     tbody: ({ children }) => <tbody>{children}</tbody>,
-  
+
     tr: ({ children }) => (
       <tr className="border-b border-[#333]">{children}</tr>
     ),
-  
+
     th: ({ children }) => (
       <th className="py-2 px-4 text-left text-lime-300 font-semibold">{children}</th>
     ),
-  
+
     td: ({ children }) => (
       <td className="py-2 px-4 text-[#CCCCCC] text-sm">{children}</td>
     ),
   };
-  
-  
+
+
 
   const userMarkdownComponents = {
-    p: ({ children }) => <p className="m-0 p-0 text-base">{children}</p>,
+    p: ({ children }) => <p className="m-0 p-0  text-[15px]">{children}</p>,
     // Copy other components from markdownComponents but remove margins/padding
     ul: ({ children }) => <ul className="list-none m-0 p-0">{children}</ul>,
     ol: ({ children }) => <ol className="list-none m-0 p-0">{children}</ol>,
@@ -672,25 +676,25 @@ export function ChatForm() {
   return (
     <TooltipProvider>
       <div className="min-h-screen flex flex-col sm:flex-row relative">
-        {/* Sidebar Toggle */}
-        <button
-          onClick={() => setSidebarCollapsed(prev => !prev)}
-          className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors\"
-        >
-          <Menu className="h-5 w-5 text-gray-300" />
-        </button>
+         {/* Sidebar Toggle - Always visible */}
+      <button
+        onClick={() => setSidebarCollapsed(prev => !prev)}
+        className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors"
+      >
+        <Menu className="h-5 w-5 text-gray-300" />
+      </button>
 
-        {/* Sidebar */}
-        <div
-          className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
-            }`}
-          style={{
-            scrollbarWidth: 'thin',
-            scrollbarColor: '#333333 transparent',
-            msOverflowStyle: 'none'
-          }}
-        >
-          <style jsx>{`
+      {/* Sidebar */}
+      <div
+        className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
+          }`}
+        style={{
+          scrollbarWidth: 'thin',
+          scrollbarColor: '#333333 transparent',
+          msOverflowStyle: 'none'
+        }}
+      >
+        <style jsx>{`
           div::-webkit-scrollbar {
             width: 5px;
           }
@@ -705,137 +709,161 @@ export function ChatForm() {
             background-color: #444444;
           }
         `}</style>
-          <div className="p-4 flex flex-col h-full mt-16">
-            <div className="mb-8">
-              <Button
-                onClick={createNewChat}
-                variant="outline"
-                className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
-              >
-                <Plus className="h-5 w-5 text-gray-400" />
-                <span className="text-sm">New Chat</span>
-              </Button>
-            </div>
+        <div className="p-4 flex flex-col h-full mt-16 space-y-4">
+          {/* New Chat Button - Only visible when sidebar is expanded */}
+          {!sidebarCollapsed && (
+            <Button
+              onClick={createNewChat}
+              variant="outline"
+              className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
+            >
+              <Plus className="h-5 w-5 text-gray-400" />
+              <span className="text-sm">New Chat</span>
+            </Button>
+          )}
 
-            {conversations.length > 0 && (
-              <>
-                <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
-                {error && (
-                  <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
-                    {error}
-                  </div>
-                )}
-                <div className="space-y-1 w-full">
-                  {conversations.map((conv) => {
-                    const customTitle = conv.title || "New Chat";
-                    return (
-                      <div
-                        key={conv.id}
-                        className={cn(
-                          "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
-                          currentConversationId === conv.id
-                            ? "bg-[#333333]"
-                            : "hover:bg-[#2A2A2A]"
-                        )}
-                        onClick={() => {
-                          setCurrentConversationId(conv.id);
-                          setConversationWasNew(false);
-                        }}
-                      >
-                        <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
-                        <div className="relative">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
-                            }}
-                            className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                          >
-                            <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
-                          </button>
-                          {activeDropdownId === conv.id && (
-                            <div
-                              className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <div className="py-1">
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => console.log("Pin chat:", conv.id)}
-                                >
-                                  <DiamondPlus className="h-4 w-4" />
-                                  <span>Pin</span>
-                                </button>
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => console.log("Rename chat:", conv.id)}
-                                >
-                                  <Clipboard className="h-4 w-4" />
-                                  <span>Rename</span>
-                                </button>
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => {
-                                    deleteConversation(conv.id);
-                                    setActiveDropdownId(null);
-                                  }}
-                                >
-                                  <Trash2Icon className="h-4 w-4" />
-                                  <span>Delete</span>
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+          {/* Conversations List */}
+          {conversations.length > 0 && (
+            <>
+              <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
+              {error && (
+                <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                  {error}
                 </div>
-              </>
-            )}
-
-            {conversations.length === 0 && (
-              <div className="text-gray-500 text-sm text-left mt-4 px-1">
-                No chats yet.
+              )}
+              <div className="space-y-1 w-full">
+                {conversations.map((conv) => {
+                  const customTitle = conv.title || "New Chat";
+                  return (
+                    <div
+                      key={conv.id}
+                      className={cn(
+                        "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
+                        currentConversationId === conv.id
+                          ? "bg-[#333333]"
+                          : "hover:bg-[#2A2A2A]"
+                      )}
+                      onClick={() => {
+                        setCurrentConversationId(conv.id);
+                      }}
+                    >
+                      <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
+                      <div className="relative">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
+                          }}
+                          className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
+                        </button>
+                        {activeDropdownId === conv.id && (
+                          <div
+                            className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="py-1">
+                              <button
+                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                onClick={() => console.log("Pin chat:", conv.id)}
+                              >
+                                <DiamondPlus className="h-4 w-4" />
+                                <span>Pin</span>
+                              </button>
+                              <button
+                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                onClick={() => console.log("Rename chat:", conv.id)}
+                              >
+                                <Clipboard className="h-4 w-4" />
+                                <span>Rename</span>
+                              </button>
+                              <button
+                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                onClick={() => {
+                                  deleteConversation(conv.id);
+                                  setActiveDropdownId(null);
+                                }}
+                              >
+                                <Trash2Icon className="h-4 w-4" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </>
+          )}
 
-            <div className="mt-auto pt-4 border-t border-[#333333]">
-              <Button
+          {conversations.length === 0 && (
+            <div className="text-gray-500 text-sm text-left mt-4 px-1">
+              No chats yet.
+            </div>
+          )}
+
+        </div>
+      </div>
+
+      {/* Avatar Icon in the Top-Right Corner */}
+      <div className="absolute top-4 right-4 z-50">
+        <button
+          onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+          className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-2 ring-offset-[#1A1A1A]"
+        >
+          <Avatar className="h-10 w-10">
+            {user?.user_metadata?.avatar_url ? (
+              <img
+                src={user.user_metadata.avatar_url}
+                alt="User Avatar"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+            )}
+          </Avatar>
+        </button>
+        {activeDropdownId === 'user-menu' && (
+          <div className="absolute right-0 mt-2 w-48 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+            <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+              {user.email}
+            </div>
+            <div className="py-2">
+              <button
+                className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
                 onClick={handleSignOut}
-                variant="ghost"
-                className="flex items-center justify-start gap-2 text-gray-400 hover:text-lime-500 hover:bg-[#2D2D2D] w-full px-3 py-2 rounded-lg"
               >
-                <LogOutIcon className="h-4 w-4" />
-                <span className="text-sm">Sign out</span>
-              </Button>
+                <LogOutIcon className="w-4 h-4" />
+                Sign out
+              </button>
             </div>
           </div>
-        </div>
+        )}
+      </div>
 
-        {/* Main Chat Form */}
-        <div
-          className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'
-            }`}
-        >
-          {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
-              <header className="flex items-center justify-end p-4">
-                <div className="flex items-center gap-2">
-                  <Avatar className="h-8 w-8 bg-orange-500">
-                    <AvatarFallback>A</AvatarFallback>
-                  </Avatar>
-                </div>
-              </header>
-              <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
-                  Welcome Scholar
-                </h1>
-                <div className="w-full max-w-3xl relative">
-                  <form
-                    onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-gray-500/70"
-                  >
+      {/* Main Chat Form */}
+      <div
+        className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
+        }
+      >
+        {conversationWasNew ? (
+          <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
+            <header className="flex items-center justify-end p-4">
+              <div className="flex items-center gap-2">
+              </div>
+            </header>
+            <main className="flex-1 flex flex-col items-center justify-center p-4">
+              <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
+                Welcome Scholar
+              </h1>
+              <div className="w-full max-w-3xl relative">
+                <form
+                  onSubmit={handleSubmit}
+                  className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-gray-500/70"
+                >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
                         <div
