@@ -62,8 +62,7 @@ export function AuthProvider({ children }) {
           flow: 'pkce',
         },
       });
-    },
-    
+    },    
     user,
     loading,
     supabase,

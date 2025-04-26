@@ -5,20 +5,35 @@ import {
   analyzeRelationships,
   formatRelationshipsForTree,
 } from "@/lib/paper_search/geminiRelationshipAnalyzer";
-import { supabase } from "@/lib/supabase";
+import { 
+  normalizePaperId,
+  getCitationTreeFromCache,
+  saveCitationTreeToCache
+} from "@/lib/paper_search/paperMetadataCache";
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const rawId = searchParams.get("id");
+    const forceRefresh = searchParams.get("refresh") === "true";
 
     if (!rawId) {
       return NextResponse.json({ error: "Paper ID is required" }, { status: 400 });
     }
 
-    const cleanId = rawId.replace(/(arXiv:)?(.*?)(v\d+)?$/, "$2");
+    const cleanId = normalizePaperId(rawId);
     const depth = parseInt(searchParams.get("depth") || "1");
+    
+    // Check cache first (unless force refresh is requested)
+    if (!forceRefresh) {
+      const cachedTree = await getCitationTreeFromCache(cleanId);
+      if (cachedTree) {
+        console.log("🔄 Using cached citation tree for:", cleanId);
+        return NextResponse.json(cachedTree);
+      }
+    }
 
+    console.log(`🔍 Building citation tree for ${cleanId} (depth: ${depth})`);
     const baseTree = await buildCitationTree(cleanId, depth);
     if (!baseTree?.children || baseTree.children.length === 0) {
       return NextResponse.json({ error: "No citation tree found" }, { status: 404 });
@@ -33,13 +48,10 @@ export async function GET(request) {
     const enrichedChildren = await analyzeRelationships(root, children);
     const formattedTree = formatRelationshipsForTree(root, enrichedChildren);
 
-    await supabase.from("citation_trees").upsert({
-      paper_id: cleanId,
-      tree: formattedTree,
-      updated_at: new Date(),
-    });
+    // Save to cache
+    await saveCitationTreeToCache(cleanId, formattedTree);
 
-    return NextResponse.json(formattedTree); // ✅ Return directly, not wrapped in { tree: ... }
+    return NextResponse.json(formattedTree);
 
   } catch (err) {
     console.error("Semantic citation analysis failed:", err);

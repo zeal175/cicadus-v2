@@ -77,92 +77,7 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Email Field */}
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-white/90 text-sm">
-                Email
-              </Label>
-              <div className="relative">
-                <div className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7AB627]/70">
-                  <MailIcon size={18} />
-                </div>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="m@example.com"
-                  required
-                  value={email}
-                  className="bg-black/50 border-[#7AB627]/30 pl-10 h-12 focus:border-[#7AB627] focus:ring-[#7AB627]/20 text-white transition-all"
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Password Field */}
-            <div className="space-y-2">
-              <div className="flex items-center">
-                <Label htmlFor="password" className="text-white/90 text-sm">
-                  Password
-                </Label>
-                <Link
-                  href="#"
-                  className="ml-auto text-[#7AB627] hover:text-[#7AB627]/80 text-xs transition-colors"
-                >
-                  Forgot password?
-                </Link>
-              </div>
-              <div className="relative">
-                <div className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7AB627]/70">
-                  <LockIcon size={18} />
-                </div>
-                <Input
-                  id="password"
-                  type="password"
-                  required
-                  value={password}
-                  className="bg-black/50 border-[#7AB627]/30 pl-10 h-12 focus:border-[#7AB627] focus:ring-[#7AB627]/20 text-white transition-all"
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Submit Button */}
-            <Button
-              type="submit"
-              className="w-full bg-[#7AB627] hover:bg-[#7AB627]/90 text-black font-medium h-12 transition-all duration-300 group"
-              disabled={loading}
-            >
-              {loading ? (
-                <span className="flex items-center justify-center">
-                  <svg
-                    className="animate-spin -ml-1 mr-2 h-4 w-4 text-black"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    ></circle>
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    ></path>
-                  </svg>
-                  Signing in...
-                </span>
-              ) : (
-                <span className="flex items-center justify-center">
-                  Log in
-                  <ArrowRightIcon className="ml-2 opacity-70 group-hover:translate-x-1 transition-transform" />
-                </span>
-              )}
-            </Button>
+            
 
             {/* Divider */}
             <div className="relative text-center">
@@ -170,7 +85,6 @@ export default function LoginPage() {
                 <div className="w-full border-t border-[#7AB627]/20"></div>
               </div>
               <div className="relative flex justify-center">
-                <span className="bg-black px-2 text-sm text-[#7AB627]/70">Or continue with</span>
               </div>
             </div>
 
