@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
 import { Menu } from "lucide-react";
+import "../styles/animations.css";
+import  MessageList  from "@/components/MessageList";
 import {
   ArrowUp,
   Square,
@@ -59,6 +61,7 @@ export function ChatForm() {
   const [thinkingPhase, setThinkingPhase] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeDropdownId, setActiveDropdownId] = useState(null);
+  const [isResearch, setIsResearch] = useState(false);
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -219,19 +222,35 @@ export function ChatForm() {
       conversation_id: currentConversationId,
     };
 
-    // 2) Immediately add user message & placeholder to state
-    // 2) Immediately add user message & placeholder to state
+    // Define placeholderId in the outer scope so it's accessible later
     const placeholderId = "assistant-placeholder-" + Date.now();
-    const placeholderMessage = {
-      id: placeholderId,
-      role: "assistant",
-      content: "",
-      conversation_id: conversationId,
-      isPlaceholder: true,
-      isThinking: true,
-    };
-    setMessages((prev) => [...prev, userMessage, placeholderMessage]);
-    setIsGenerating(true);
+    
+    // 2) First add only the user message to state
+    setMessages((prev) => [...prev, userMessage]);
+    
+    // Small delay to ensure user message is rendered and scrolled to
+    setTimeout(() => {
+      // Find and scroll to the user message element
+      const userMessageElement = document.querySelector(`[data-role="user"][data-message-id="${userMessage.id}"]`);
+      if (userMessageElement) {
+        userMessageElement.scrollIntoView({ 
+          behavior: "smooth", 
+          block: "start" 
+        });
+      }
+      
+      // Then add the placeholder message
+      const placeholderMessage = {
+        id: placeholderId, // Use the ID from outer scope
+        role: "assistant",
+        content: "",
+        conversation_id: conversationId,
+        isPlaceholder: true,
+        isThinking: true,
+      };
+      setMessages((prev) => [...prev, placeholderMessage]);
+      setIsGenerating(true);
+    }, 100);
 
     setInput("");
     setIsLoading(true);
@@ -285,7 +304,7 @@ export function ChatForm() {
       };
 
       // Make the request
-      let isResearch = false; // define this early in handleSubmit
+      setIsResearch(false); // Reset research state
 
       const response = await fetch(endpoint, {
         method: "POST",
@@ -301,7 +320,7 @@ export function ChatForm() {
       const data = await response.json();
       console.log("📦 Response from /api/router:", data);
       const assistantContent = data.content?.trim() || "No response received.";
-      isResearch = data.intent === "research"; // <-- THIS IS THE FIX
+      setIsResearch(data.intent === "research"); // Update research state
       let citationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
 
       // Handle citationTree intent or if tree is present in research result
@@ -323,11 +342,14 @@ export function ChatForm() {
         conversation_id: conversationId,
       };
 
-      // 3) Remove placeholder & add final assistant message
-      setMessages((prev) =>
-        prev.filter((msg) => msg.id !== placeholderId).concat(assistantMessage)
+      // 3) Replace placeholder with the assistant message in place
+      setMessages((prev) => 
+        prev.map(msg => 
+          msg.id === placeholderId ? assistantMessage : msg
+        )
       );
 
+      // Set the current message ID for typing animation
       setCurrentMessageId(assistantMessage.id);
 
       // Save assistant message to DB
@@ -345,10 +367,15 @@ export function ChatForm() {
       console.error("Error in handleSubmit:", error);
       setError("An error occurred. Please try again.");
       // Remove user message & placeholder if error
-      setMessages((prev) => prev.filter((msg) => msg.id !== userMessage?.id && !msg.isPlaceholder));
+      setMessages((prev) => prev.filter((msg) => 
+        msg.id !== userMessage?.id && msg.id !== placeholderId
+      ));
     } finally {
       setIsLoading(false);
-      setIsGenerating(false);
+      // Keep isGenerating true until the typing animation completes
+      // The typing animation component will call onComplete when done
+      // which will set isGenerating to false
+      // This is handled in the useEffect that watches currentMessageId
     }
   };
 
@@ -625,12 +652,14 @@ export function ChatForm() {
 
 
   const userMarkdownComponents = {
-    p: ({ children }) => <p className="m-0 p-0  text-[15px]">{children}</p>,
-    // Copy other components from markdownComponents but remove margins/padding
-    ul: ({ children }) => <ul className="list-none m-0 p-0">{children}</ul>,
-    ol: ({ children }) => <ol className="list-none m-0 p-0">{children}</ol>,
-    li: ({ children }) => <li className="m-0 p-0 text-base">{children}</li>,
-    // Add other components as needed, with minimal styling
+    p: ({ children }) => <p className="m-0 p-0 text-[14px] leading-tight tracking-wide">{children}</p>,
+    // More compact styling for user messages
+    ul: ({ children }) => <ul className="list-none m-0 p-0 space-y-1">{children}</ul>,
+    ol: ({ children }) => <ol className="list-none m-0 p-0 space-y-1">{children}</ol>,
+    li: ({ children }) => <li className="m-0 p-0 text-[14px] leading-tight">{children}</li>,
+    code: ({ children }) => <code className="bg-[#222] text-white px-1 py-0.5 rounded text-xs">{children}</code>,
+    pre: ({ children }) => <pre className="bg-[#222] p-2 rounded text-xs my-1 overflow-x-auto">{children}</pre>,
+    a: ({ href, children }) => <a href={href} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">{children}</a>,
   };
 
   const getFileTypeStyles = (fileName) => {
@@ -676,25 +705,25 @@ export function ChatForm() {
   return (
     <TooltipProvider>
       <div className="min-h-screen flex flex-col sm:flex-row relative">
-         {/* Sidebar Toggle - Always visible */}
-      <button
-        onClick={() => setSidebarCollapsed(prev => !prev)}
-        className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors"
-      >
-        <Menu className="h-5 w-5 text-gray-300" />
-      </button>
+        {/* Sidebar Toggle - Always visible */}
+        <button
+          onClick={() => setSidebarCollapsed(prev => !prev)}
+          className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors"
+        >
+          <Menu className="h-5 w-5 text-gray-300" />
+        </button>
 
-      {/* Sidebar */}
-      <div
-        className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
-          }`}
-        style={{
-          scrollbarWidth: 'thin',
-          scrollbarColor: '#333333 transparent',
-          msOverflowStyle: 'none'
-        }}
-      >
-        <style jsx>{`
+        {/* Sidebar */}
+        <div
+          className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
+            }`}
+          style={{
+            scrollbarWidth: 'thin',
+            scrollbarColor: '#333333 transparent',
+            msOverflowStyle: 'none'
+          }}
+        >
+          <style jsx>{`
           div::-webkit-scrollbar {
             width: 5px;
           }
@@ -709,161 +738,127 @@ export function ChatForm() {
             background-color: #444444;
           }
         `}</style>
-        <div className="p-4 flex flex-col h-full mt-16 space-y-4">
-          {/* New Chat Button - Only visible when sidebar is expanded */}
-          {!sidebarCollapsed && (
-            <Button
-              onClick={createNewChat}
-              variant="outline"
-              className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
-            >
-              <Plus className="h-5 w-5 text-gray-400" />
-              <span className="text-sm">New Chat</span>
-            </Button>
-          )}
-
-          {/* Conversations List */}
-          {conversations.length > 0 && (
-            <>
-              <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
-              {error && (
-                <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
-                  {error}
-                </div>
-              )}
-              <div className="space-y-1 w-full">
-                {conversations.map((conv) => {
-                  const customTitle = conv.title || "New Chat";
-                  return (
-                    <div
-                      key={conv.id}
-                      className={cn(
-                        "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
-                        currentConversationId === conv.id
-                          ? "bg-[#333333]"
-                          : "hover:bg-[#2A2A2A]"
-                      )}
-                      onClick={() => {
-                        setCurrentConversationId(conv.id);
-                      }}
-                    >
-                      <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
-                      <div className="relative">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
-                          }}
-                          className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                        >
-                          <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
-                        </button>
-                        {activeDropdownId === conv.id && (
-                          <div
-                            className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="py-1">
-                              <button
-                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                onClick={() => console.log("Pin chat:", conv.id)}
-                              >
-                                <DiamondPlus className="h-4 w-4" />
-                                <span>Pin</span>
-                              </button>
-                              <button
-                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                onClick={() => console.log("Rename chat:", conv.id)}
-                              >
-                                <Clipboard className="h-4 w-4" />
-                                <span>Rename</span>
-                              </button>
-                              <button
-                                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                onClick={() => {
-                                  deleteConversation(conv.id);
-                                  setActiveDropdownId(null);
-                                }}
-                              >
-                                <Trash2Icon className="h-4 w-4" />
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {conversations.length === 0 && (
-            <div className="text-gray-500 text-sm text-left mt-4 px-1">
-              No chats yet.
-            </div>
-          )}
-
-        </div>
-      </div>
-
-      {/* Avatar Icon in the Top-Right Corner */}
-      <div className="absolute top-4 right-4 z-50">
-        <button
-          onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-          className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-2 ring-offset-[#1A1A1A]"
-        >
-          <Avatar className="h-10 w-10">
-            {user?.user_metadata?.avatar_url ? (
-              <img
-                src={user.user_metadata.avatar_url}
-                alt="User Avatar"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
-            )}
-          </Avatar>
-        </button>
-        {activeDropdownId === 'user-menu' && (
-          <div className="absolute right-0 mt-2 w-48 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-            <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
-              {user.email}
-            </div>
-            <div className="py-2">
-              <button
-                className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
-                onClick={handleSignOut}
+          <div className="p-4 flex flex-col h-full mt-16 space-y-4">
+            {/* New Chat Button - Only visible when sidebar is expanded */}
+            {!sidebarCollapsed && (
+              <Button
+                onClick={createNewChat}
+                variant="outline"
+                className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
               >
-                <LogOutIcon className="w-4 h-4" />
-                Sign out
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+                <Plus className="h-5 w-5 text-gray-400" />
+                <span className="text-sm">New Chat</span>
+              </Button>
+            )}
 
-      {/* Main Chat Form */}
-      <div
-        className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
-        }
-      >
-        {conversationWasNew ? (
-          <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
-            <header className="flex items-center justify-end p-4">
-              <div className="flex items-center gap-2">
+            {/* Conversations List */}
+            {conversations.length > 0 && (
+              <>
+                <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
+                {error && (
+                  <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                    {error}
+                  </div>
+                )}
+                <div className="space-y-1 w-full">
+                  {conversations.map((conv) => {
+                    const customTitle = conv.title || "New Chat";
+                    return (
+                      <div
+                        key={conv.id}
+                        className={cn(
+                          "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
+                          currentConversationId === conv.id
+                            ? "bg-[#333333]"
+                            : "hover:bg-[#2A2A2A]"
+                        )}
+                        onClick={() => {
+                          setCurrentConversationId(conv.id);
+                        }}
+                      >
+                        <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
+                        <div className="relative">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
+                            }}
+                            className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                          >
+                            <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
+                          </button>
+                          {activeDropdownId === conv.id && (
+                            <div
+                              className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="py-1">
+                                <button
+                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                  onClick={() => console.log("Pin chat:", conv.id)}
+                                >
+                                  <DiamondPlus className="h-4 w-4" />
+                                  <span>Pin</span>
+                                </button>
+                                <button
+                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                  onClick={() => console.log("Rename chat:", conv.id)}
+                                >
+                                  <Clipboard className="h-4 w-4" />
+                                  <span>Rename</span>
+                                </button>
+                                <button
+                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                  onClick={() => {
+                                    deleteConversation(conv.id);
+                                    setActiveDropdownId(null);
+                                  }}
+                                >
+                                  <Trash2Icon className="h-4 w-4" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {conversations.length === 0 && (
+              <div className="text-gray-500 text-sm text-left mt-4 px-1">
+                No chats yet.
               </div>
-            </header>
-            <main className="flex-1 flex flex-col items-center justify-center p-4">
-              <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
-                Welcome Scholar
-              </h1>
-              <div className="w-full max-w-3xl relative">
-                <form
-                  onSubmit={handleSubmit}
-                  className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-gray-500/70"
-                >
+            )}
+
+          </div>
+        </div>
+
+        {/* Removed the absolute positioned avatar - it will be in the top bar now */}
+
+        {/* Main Chat Form */}
+        <div
+          className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
+          }
+        >
+          {conversationWasNew ? (
+            <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
+              <header className="flex items-center justify-end p-4">
+                <div className="flex items-center gap-2">
+                </div>
+              </header>
+              <main className="flex-1 flex flex-col items-center justify-center p-4">
+                <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
+                  Welcome Scholar
+                </h1>
+                <div className="w-full max-w-3xl relative">
+                  <form
+                    onSubmit={handleSubmit}
+                    className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-gray-500/70"
+                  >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
                         <div
@@ -967,13 +962,54 @@ export function ChatForm() {
                   </div>
                 </div>
               )}
+              {/* Top Bar with Avatar */}
+              <div className="h-16 border-b border-[#2A2A2A] flex items-center justify-between px-4 sticky top-0 bg-[#1A1A1A] z-10">
+                <div className="text-gray-300 text-sm font-medium">
+                  {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
+                </div>
+                <button
+                  onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#1A1A1A]"
+                >
+                  <Avatar className="h-8 w-8">
+                    {user?.user_metadata?.avatar_url ? (
+                      <img
+                        src={user.user_metadata.avatar_url}
+                        alt="User Avatar"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+                    )}
+                  </Avatar>
+                </button>
+                {activeDropdownId === 'user-menu' && (
+                  <div className="absolute right-4 mt-10 w-48 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                    <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+                      {user.email}
+                    </div>
+                    <div className="py-2">
+                      <button
+                        className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
+                        onClick={handleSignOut}
+                      >
+                        <LogOutIcon className="w-4 h-4" />
+                        Sign out
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              
+              {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32"
+                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container"
                 style={{
                   scrollbarWidth: 'thin',
                   scrollbarColor: '#333333 transparent',
-                  msOverflowStyle: 'none'
+                  msOverflowStyle: 'none',
+                  overscrollBehavior: 'contain' // Prevents scroll chaining
                 }}
               >
                 <style jsx>{`
@@ -991,117 +1027,17 @@ export function ChatForm() {
                     background-color: #444444;
                   }
                 `}</style>
-                <div className="min-h-full py-4 space-y-6 max-w-[800px] mx-auto px-4">
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      data-message
-                      className={cn(
-                        "w-full flex",
-                        m.role === "user" ? "justify-end" : "justify-start"
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          m.role === "user"
-                            ? "bg-[#393939] text-white py-2 px-4 rounded-xl max-w-[85%]"
-                            : "max-w-[85%]",
-                          m.role === "assistant" && !m.isThinking
-                            ? "prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0"
-                            : ""
-                        )}
-                      >
-                        {m.isThinking ? (
-                          // Thinking animation without text
-                          <div className="flex flex-col space-y-3 py-2">
-                            <div className="flex items-center">
-                              <div className="w-6 h-6 rounded-full bg-lime-600/20 flex items-center justify-center">
-                                <div className="w-3.5 h-3.5 rounded-full bg-lime-500 animate-pulse"></div>
-                              </div>
-                            </div>
-                            <div className="pl-1">
-                              <div className="h-1.5 bg-lime-700/20 rounded-full w-24 mb-2 overflow-hidden">
-                                <div className="h-full bg-lime-500/40 rounded-full animate-pulse"></div>
-                              </div>
-                              <div className="h-1.5 bg-lime-700/20 rounded-full w-16 overflow-hidden">
-                                <div className="h-full bg-lime-500/40 rounded-full animate-pulse"></div>
-                              </div>
-                            </div>
-                          </div>
-                        ) : m.role === "assistant" && m.id === currentMessageId ? (
-                          <div className="prose prose-invert max-w-none prose-headings:no-underline prose-headings:text-gray-200 prose-headings:font-normal prose-h1:border-b-0 prose-h2:border-b-0 prose-h3:border-b-0">
-                            <TypingAnimation
-                              text={m.content}
-                              isLatest={true}
-                              speed={200}
-                              markdownComponents={markdownComponents}
-                              onComplete={() => {
-                                setIsGenerating(false);
-                                setCurrentMessageId(null);
-                              }}
-                            />
-                          </div>
-                        ) : (
-                          <>
-                            <ReactMarkdown components={m.role === "user" ? userMarkdownComponents : markdownComponents}>
-                              {m.content}
-                            </ReactMarkdown>
-                            {m.role === "assistant" && (
-                              <div className="flex space-x-2 mt-2 text-gray-300">
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() =>
-                                        handleCopy(m.id, m.content)
-                                      }
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      {copiedMessageId === m.id ? (
-                                        <Check className="w-4 h-4 text-green-400" />
-                                      ) : (
-                                        <Clipboard className="w-4 h-4" />
-                                      )}
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Copy to clipboard
-                                  </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() => handleFeedback("up", m.id)}
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      <ThumbsUp className="w-4 h-4" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Mark as good response
-                                  </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={() => handleFeedback("down", m.id)}
-                                      className="p-1 hover:bg-gray-600 rounded-md"
-                                    >
-                                      <ThumbsDown className="w-4 h-4" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    Mark as bad response
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={messagesEndRef} style={{ height: "100px" }} />
-                </div>
+                <MessageList
+                  messages={messages}
+                  markdownComponents={markdownComponents}
+                  userMarkdownComponents={userMarkdownComponents}
+                  currentTypingMessageId={currentMessageId}
+                  onCopy={handleCopy}
+                  onFeedback={handleFeedback}
+                  copiedMessageId={copiedMessageId}
+                  isGenerating={isGenerating}
+                  queryType={isResearch ? "research" : "chat"}
+                />
               </div>
               <div className={`fixed bottom-0 ${sidebarCollapsed ? 'left-0' : 'left-[256px]'} right-0 bg-[#1A1A1A] py-6 transition-all duration-300 ease-in-out`}>
                 <div className="max-w-[800px] mx-auto px-4">

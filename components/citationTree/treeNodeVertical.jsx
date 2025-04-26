@@ -101,7 +101,7 @@ export default function TreeNodeVertical({
               </div>
 
               <div className="flex justify-between items-center mt-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span
                     className={cn(
                       "text-xs font-medium",
@@ -121,6 +121,24 @@ export default function TreeNodeVertical({
                   >
                     {node.year || "Unknown Year"}
                   </Badge>
+                  
+                  {/* Semantic relationship badge */}
+                  {node.relationship && (
+                    <Badge
+                      className={cn(
+                        "text-xs px-1.5 py-0 h-5",
+                        node.relationship === "background" && "bg-blue-900/60 text-blue-300 border-blue-800",
+                        node.relationship === "methodology" && "bg-purple-900/60 text-purple-300 border-purple-800",
+                        node.relationship === "result" && "bg-amber-900/60 text-amber-300 border-amber-800",
+                        node.relationship === "application" && "bg-green-900/60 text-green-300 border-green-800",
+                        node.relationship === "extension" && "bg-rose-900/60 text-rose-300 border-rose-800",
+                        !["background", "methodology", "result", "application", "extension"].includes(node.relationship) && 
+                          "bg-gray-800/60 text-gray-300 border-gray-700"
+                      )}
+                    >
+                      {node.relationship ? node.relationship.charAt(0).toUpperCase() + node.relationship.slice(1) : "Related"}
+                    </Badge>
+                  )}
                 </div>
 
                 {/* Expand/Collapse Button */}

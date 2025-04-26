@@ -1,0 +1,59 @@
+/* Animation delay utilities */
+.animation-delay-200 {
+  animation-delay: 200ms;
+}
+
+.animation-delay-400 {
+  animation-delay: 400ms;
+}
+
+/* Typing cursor animation */
+.typing-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  background-color: #84cc16; /* Lime-500 color */
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* Fix spacing in assistant messages */
+.prose p {
+  margin-bottom: 0.75em;
+  line-height: 1.6;
+}
+
+.prose ul, .prose ol {
+  margin-top: 0.5em;
+  margin-bottom: 0.75em;
+}
+
+.prose li {
+  margin-bottom: 0.25em;
+}
+
+/* Ensure proper spacing in code blocks */
+.prose pre {
+  margin: 1em 0;
+}
+
+/* Ensure proper spacing between paragraphs */
+.prose p + p {
+  margin-top: 0.5em;
+}
+
+/* Smart scroll anchoring */
+[data-role="user"] {
+  scroll-margin-top: 30vh; /* Position user messages at the top third of the viewport */
+}
+
+/* Smooth scrolling for the entire chat container */
+.chat-container {
+  scroll-behavior: smooth;
+}
