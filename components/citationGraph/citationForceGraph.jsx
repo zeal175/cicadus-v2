@@ -310,13 +310,31 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
   const handleNodeClick = useCallback(
     (node) => {
       console.log("🧠 Node selected in graph:", node)
+      
+      if (!node || !node.id) {
+        console.error("Invalid node data in handleNodeClick:", node)
+        return
+      }
+      
       setSelectedNodeId(node.id)
-
+      
+      // Find the complete node data from the nodes array
+      const completeNode = nodes.find(n => n.id === node.id)
+      
+      if (!completeNode) {
+        console.warn("Node not found in nodes array:", node.id)
+      }
+      
+      // Use the complete node data if available, otherwise use the provided node
+      const nodeToPass = completeNode || node
+      
+      console.log("Passing node data to onSelectNode:", nodeToPass)
+      
       if (onSelectNode) {
-        onSelectNode(node)
+        onSelectNode(nodeToPass)
       }
     },
-    [onSelectNode],
+    [onSelectNode, nodes],
   )
 
   const handleBackgroundClick = useCallback((event) => {

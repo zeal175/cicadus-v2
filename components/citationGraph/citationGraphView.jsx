@@ -204,23 +204,59 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   const handleNodeSelect = (node) => {
     console.log("🧠 Node selected:", node)
+    
+    if (!node || !node.id) {
+      console.error("Invalid node data received in handleNodeSelect:", node)
+      return
+    }
+    
     // Find the node data from either nodes or children arrays
-    const nodeData = data?.nodes?.find((n) => n.id === node.id) || data?.children?.find((n) => n.id === node.id)
-
-    setSelectedPaper({
+    let nodeData = null
+    
+    // First try to find in nodes array
+    if (data?.nodes && Array.isArray(data.nodes)) {
+      nodeData = data.nodes.find((n) => n.id === node.id)
+    }
+    
+    // If not found, try to find in children array
+    if (!nodeData && data?.children && Array.isArray(data.children)) {
+      nodeData = data.children.find((n) => n.id === node.id)
+    }
+    
+    // If still not found, use the node itself as fallback
+    if (!nodeData) {
+      console.warn("Node data not found in nodes or children arrays:", node.id)
+      nodeData = node
+    }
+    
+    console.log("Found node data:", nodeData)
+    
+    // Create a complete paper object with all necessary properties
+    const paperData = {
       ...nodeData,
+      id: node.id,
+      title: nodeData.title || node.title || "Unknown Title",
+      abstract: nodeData.abstract || node.abstract || "No abstract available",
+      authors: nodeData.authors || node.authors || [],
+      year: nodeData.year || node.year || "",
+      citations: nodeData.citations || node.citations || 0,
+      url: nodeData.url || node.url || "#",
       x: node.x,
       y: node.y,
       vx: node.vx,
       vy: node.vy,
       index: node.index,
-      relationship: nodeData?.relationship || node.relationship || null,
-      metadata: nodeData?.metadata || {},
-    })
-
+      // Ensure relationship data is preserved
+      relationship: nodeData.relationship || node.relationship || null,
+      metadata: nodeData.metadata || node.metadata || {},
+    }
+    
+    console.log("Setting selected paper:", paperData)
+    setSelectedPaper(paperData)
+    
     // Pass the selected node to the onSelectNode callback
     if (onSelectNode) {
-      onSelectNode(node)
+      onSelectNode(paperData)
     }
   }
 

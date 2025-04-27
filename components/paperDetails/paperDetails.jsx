@@ -4,12 +4,22 @@ import { ExternalLink, Download } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
 export default function PaperDetails({ paper }) {
+  // Add debugging to help diagnose issues
+  console.log("PaperDetails received paper:", paper)
+  
   if (!paper) {
     return (
       <div className="flex items-center justify-center h-full">
         <p className="text-gray-500">Select a paper to view details</p>
       </div>
     )
+  }
+  
+  // Log relationship data specifically
+  if (paper.relationship) {
+    console.log("Paper relationship data:", paper.relationship)
+  } else {
+    console.warn("No relationship data found in paper object")
   }
 
   const formatAuthors = (authors) => {
@@ -78,12 +88,20 @@ export default function PaperDetails({ paper }) {
           </Button>
         )}
 
-        {!!paper.relationship?.type && (
+        {/* Enhanced relationship display with better handling of different data structures */}
+        {(!!paper.relationship?.type || !!paper.relationship?.relationshipType) && (
           <div className="pt-2 border-t border-gray-800 mt-3">
             <h3 className="text-sm font-medium text-gray-400 mb-1">Semantic Relationship</h3>
             <div className="text-sm text-green-400">
-              <span className="capitalize font-semibold">{paper.relationship.type}</span>
-              {paper.relationship.reason ? `: ${paper.relationship.reason}` : ''}
+              <span className="capitalize font-semibold">
+                {paper.relationship.type || paper.relationship.relationshipType}
+              </span>
+              {paper.relationship.reason ? 
+                `: ${paper.relationship.reason}` : 
+                paper.relationship.explanation ? 
+                  `: ${paper.relationship.explanation}` : 
+                  ''
+              }
             </div>
           </div>
         )}

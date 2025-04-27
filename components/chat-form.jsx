@@ -149,11 +149,20 @@ export function ChatForm() {
   const loadMessages = async (conversationId) => {
     try {
       setError(null);
+      // Set flag to indicate we're loading a conversation
+      isLoadingConversation.current = true;
       const data = await chatService.getConversation(conversationId);
       setMessages(data);
+      
+      // Scroll to bottom only when loading a conversation
+      setTimeout(() => {
+        scrollToBottom(true); // Use smooth scrolling
+        isLoadingConversation.current = false;
+      }, 100);
     } catch (error) {
       console.error('Error loading messages:', error);
       setError('Failed to load messages.');
+      isLoadingConversation.current = false;
     }
   };
 
@@ -523,11 +532,11 @@ export function ChatForm() {
     }
   };
 
-  useEffect(() => {
-    if (messages.length > 0) {
-      scrollToBottom();
-    }
-  }, [messages]);
+  // We'll use a ref to track if we're loading a conversation
+  const isLoadingConversation = useRef(false);
+  
+  // We don't want to auto-scroll on every message change
+  // This was causing the locked-at-bottom behavior
 
   const scrollToBottom = (smooth = false) => {
     // Add a small timeout to ensure DOM has updated
@@ -774,6 +783,7 @@ export function ChatForm() {
                         )}
                         onClick={() => {
                           setCurrentConversationId(conv.id);
+                          loadMessages(conv.id);
                         }}
                       >
                         <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>

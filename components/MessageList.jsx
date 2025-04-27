@@ -56,8 +56,9 @@ const MessageList = ({
     const hasNewUserMessage = hasNewMessages && messages[messages.length - 1]?.role === 'user';
     const isAssistantTyping = messages.some(msg => msg.isThinking) || Boolean(currentTypingMessageId);
     
-    // Set scroll flag based on conditions
-    setShouldScrollToBottom(isAtBottom || isAssistantTyping || isGenerating);
+    // Only scroll if user was already at the bottom or if it's a new user message
+    // Removed isAssistantTyping and isGenerating conditions to prevent forced scrolling
+    setShouldScrollToBottom(isAtBottom || hasNewUserMessage);
     setPrevMessageCount(messages.length);
   }, [messages, prevMessageCount, isGenerating]);
 
@@ -101,20 +102,8 @@ const MessageList = ({
     }
   }, [messages, shouldScrollToBottom, isGenerating, shouldScrollToUserMessage]);
 
-  // Additional effect to ensure continuous scrolling during generation
-  useEffect(() => {
-    let scrollInterval;
-    
-    if (isGenerating && shouldScrollToBottom && !shouldScrollToUserMessage) {
-      scrollInterval = setInterval(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
-      }, 500); // Check and scroll every 500ms during generation
-    }
-    
-    return () => {
-      if (scrollInterval) clearInterval(scrollInterval);
-    };
-  }, [isGenerating, shouldScrollToBottom, shouldScrollToUserMessage]);
+  // Removed the continuous scrolling interval during generation
+  // This was causing the locked-at-bottom behavior
 
   if (!messages || messages.length === 0) {
     return <div className="flex-1 flex items-center justify-center text-gray-500">No messages yet</div>;
