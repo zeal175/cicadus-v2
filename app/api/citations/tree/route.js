@@ -13,36 +13,21 @@ export async function GET(request) {
     if (!cleanId && title) {
       console.log("🔍 Resolving by title:", title)
 
-      // First, check if it's a known paper title
-      if (title.toLowerCase().includes("mental models of ai") || 
-          title.toLowerCase().includes("player-ai interaction")) {
-        cleanId = "2103.16168";
-        console.log("🔑 Using known citation ID for AI paper:", cleanId);
-      } else if (title.toLowerCase().includes("aphasic") && 
-                title.toLowerCase().includes("recognition and detection")) {
-      cleanId = "2104.01539"; 
-          console.log("🔑 Using citation ID for aphasic paper:", cleanId);
-      } else {
-        // For unknown papers, try to find a match in Semantic Scholar
-        const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(title)}&fields=paperId,title,abstract,authors,year,url`
-        const searchRes = await fetchWithBackoff(searchUrl)
-        const match = searchRes?.data?.data?.find(p => p.title?.toLowerCase() === title.toLowerCase())
+      // For unknown papers, try to find a match in Semantic Scholar
+      const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(title)}&fields=paperId,title,abstract,authors,year,url`
+      const searchRes = await fetchWithBackoff(searchUrl)
+      const match = searchRes?.data?.data?.find(p => p.title?.toLowerCase() === title.toLowerCase())
 
-        if (match?.paperId) {
-          // Use the paperId directly if it's in a proper format
-          if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(match.paperId) || 
-              /^10\.\d+\//.test(match.paperId)) {
-            cleanId = match.paperId;
-          } else {
-            // For other papers, use a fixed ID format
-            cleanId = "2103.16168"; // Default to the AI paper ID
-          }
-          console.log("✅ Exact title match found:", match.title);
-        } else {
-          console.warn("❌ No exact match found for title.");
-          // Default to the AI paper ID for any unknown paper
-          cleanId = "2103.16168";
+      if (match?.paperId) {
+        // Use the paperId directly if it's in a proper format
+        if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(match.paperId) || 
+            /^10\.\d+\//.test(match.paperId)) {
+          cleanId = match.paperId;
         }
+        console.log("✅ Exact title match found:", match.title);
+      } else {
+        console.warn("❌ No exact match found for title.");
+        return NextResponse.json({ error: "Could not find paper with given title" }, { status: 404 });
       }
       
       console.log("🔑 Cleaned citation ID:", cleanId);

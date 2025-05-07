@@ -109,19 +109,20 @@ export async function POST(request) {
     
       // 🔑 Extract citation ID
       const extractPaperId = (input = "") => {
-        // Check for known papers by title
-        if (typeof paper.title === 'string') {
-          if (paper.title.toLowerCase().includes("mental models of ai") || 
-              paper.title.toLowerCase().includes("player-ai interaction")) {
-            return "2103.16168";
-          } else if (paper.title.toLowerCase().includes("aphasic") && 
-                    paper.title.toLowerCase().includes("recognition and detection")) {
-            return "2104.01539";
-          }
+        if (paper.paperId) {
+          return paper.paperId;
         }
-        
-        // Default to the AI paper ID for any other paper
-        return "2103.16168";
+        // Extract arxiv ID from URL if present
+        const arxivMatch = (paper.link || "").match(/arxiv.org\/abs\/(\d{4}\.\d{4,5})/);
+        if (arxivMatch) {
+          return arxivMatch[1];
+        }
+        // Extract DOI if present
+        const doiMatch = (paper.doi || "").match(/10\.\d+\/[^\/]+/);
+        if (doiMatch) {
+          return doiMatch[0];
+        }
+        return paper.id || null;
       };
     
       const cleanId = extractPaperId(paper.link || paper.doi || paper.id);
