@@ -18,7 +18,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
 
-  // Draw the infinite grid with + symbols
+  // Draw the Figma-like grid with white dots
   useEffect(() => {
     if (canvasRef.current && graphWidth && graphHeight) {
       const canvas = canvasRef.current
@@ -33,24 +33,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
       // Set grid properties
       const gridSize = 40
-      const plusSize = 4
-      ctx.strokeStyle = "rgba(132, 255, 0, 0.15)" // Lime green with low opacity
-      ctx.lineWidth = 1
+      const dotSize = 2
+      ctx.fillStyle = "rgba(255, 255, 255, 0.15)" // White with low opacity
 
-      // Draw the grid of + symbols
+      // Draw the grid of dots
       for (let x = gridSize; x < graphWidth; x += gridSize) {
         for (let y = gridSize; y < graphHeight; y += gridSize) {
-          // Draw horizontal line of the +
+          // Draw a dot
           ctx.beginPath()
-          ctx.moveTo(x - plusSize, y)
-          ctx.lineTo(x + plusSize, y)
-          ctx.stroke()
-
-          // Draw vertical line of the +
-          ctx.beginPath()
-          ctx.moveTo(x, y - plusSize)
-          ctx.lineTo(x, y + plusSize)
-          ctx.stroke()
+          ctx.arc(x, y, dotSize, 0, Math.PI * 2)
+          ctx.fill()
         }
       }
     }
@@ -93,7 +85,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   useEffect(() => {
     // Update data when citationData prop changes
-    if (citationData?.tree) {  // Check for tree property specifically
+    if (citationData?.tree) {
+      // Check for tree property specifically
       setData(citationData.tree)
     }
   }, [citationData])
@@ -131,40 +124,40 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   const processData = (rawInput) => {
     try {
-      const tree = rawInput?.tree || rawInput;
-      console.log("📦 Raw tree data received:", tree);
-  
-      const parentNode = processNode(tree, true);
-      const children = Array.isArray(tree.children) ? tree.children : [];
-  
-      console.log(`🧵 Found ${children.length} child nodes in tree`);
-      const childNodes = children.map((c, i) => processNode(c, false, i)).filter(Boolean);
-  
-      const uniqueNodes = [parentNode, ...childNodes.filter(n => n.id !== parentNode.id)];
-  
+      const tree = rawInput?.tree || rawInput
+      console.log("📦 Raw tree data received:", tree)
+
+      const parentNode = processNode(tree, true)
+      const children = Array.isArray(tree.children) ? tree.children : []
+
+      console.log(`🧵 Found ${children.length} child nodes in tree`)
+      const childNodes = children.map((c, i) => processNode(c, false, i)).filter(Boolean)
+
+      const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
+
       // Arrange nodes in circle + randomize slightly
-      const centerX = graphWidth / 2;
-      const centerY = graphHeight / 2;
-      const radius = Math.min(graphWidth, graphHeight) / 2.5;
-  
+      const centerX = graphWidth / 2
+      const centerY = graphHeight / 2
+      const radius = Math.min(graphWidth, graphHeight) / 2.5
+
       uniqueNodes.forEach((node, i) => {
-        const angle = (2 * Math.PI * i) / uniqueNodes.length;
-        node.x = centerX + radius * Math.cos(angle);
-        node.y = centerY + radius * Math.sin(angle);
-        node.x += (Math.random() - 0.5) * 20;
-        node.y += (Math.random() - 0.5) * 20;
-      });
-  
-      const links = childNodes.map(child => ({
+        const angle = (2 * Math.PI * i) / uniqueNodes.length
+        node.x = centerX + radius * Math.cos(angle)
+        node.y = centerY + radius * Math.sin(angle)
+        node.x += (Math.random() - 0.5) * 20
+        node.y += (Math.random() - 0.5) * 20
+      })
+
+      const links = childNodes.map((child) => ({
         source: parentNode.id,
         target: child.id,
         relationship: child.relationship,
         type: child.relationship?.type || "background",
-      }));
-  
-      console.log("✅ Nodes prepared for graph:", uniqueNodes);
-      console.log("🔗 Links prepared:", links);
-  
+      }))
+
+      console.log("✅ Nodes prepared for graph:", uniqueNodes)
+      console.log("🔗 Links prepared:", links)
+
       setData({
         id: parentNode.id,
         title: parentNode.title,
@@ -176,32 +169,32 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         nodes: uniqueNodes,
         links,
         children: childNodes,
-      });
-  
-      setSelectedPaper(parentNode);
-      setLoading(false);
+      })
+
+      setSelectedPaper(parentNode)
+      setLoading(false)
     } catch (err) {
-      console.error("❌ Error processing citation data:", err);
-      setError(`Error processing citation data: ${err.message}`);
-      setLoading(false);
+      console.error("❌ Error processing citation data:", err)
+      setError(`Error processing citation data: ${err.message}`)
+      setLoading(false)
     }
-  };
-  
+  }
+
   const fetchData = async (forceRefresh = false) => {
     if (!citationId) return
     setLoading(true)
     setError(null)
     try {
-      console.log(`🌐 Fetching citation tree for: ${citationId}${forceRefresh ? ' (force refresh)' : ''}`)
-      const url = forceRefresh 
-        ? `/api/citations/semantic?id=${citationId}&refresh=true` 
+      console.log(`🌐 Fetching citation tree for: ${citationId}${forceRefresh ? " (force refresh)" : ""}`)
+      const url = forceRefresh
+        ? `/api/citations/semantic?id=${citationId}&refresh=true`
         : `/api/citations/semantic?id=${citationId}`
-      
+
       const res = await fetch(url)
       if (!res.ok) throw new Error(await res.text())
       const raw = await res.json()
       console.log("📬 API response:", raw)
-      if (!raw.tree && (!raw.title && !raw.id)) throw new Error("Invalid response from API")
+      if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
       processData(raw.tree || raw)
     } catch (err) {
       setError(`Failed to load citation data: ${err.message}`)
@@ -211,33 +204,33 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   const handleNodeSelect = (node) => {
     console.log("🧠 Node selected:", node)
-    
+
     if (!node || !node.id) {
       console.error("Invalid node data received in handleNodeSelect:", node)
       return
     }
-    
+
     // Find the node data from either nodes or children arrays
     let nodeData = null
-    
+
     // First try to find in nodes array
     if (data?.nodes && Array.isArray(data.nodes)) {
       nodeData = data.nodes.find((n) => n.id === node.id)
     }
-    
+
     // If not found, try to find in children array
     if (!nodeData && data?.children && Array.isArray(data.children)) {
       nodeData = data.children.find((n) => n.id === node.id)
     }
-    
+
     // If still not found, use the node itself as fallback
     if (!nodeData) {
       console.warn("Node data not found in nodes or children arrays:", node.id)
       nodeData = node
     }
-    
+
     console.log("Found node data:", nodeData)
-    
+
     // Create a complete paper object with all necessary properties
     const paperData = {
       ...nodeData,
@@ -257,10 +250,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       relationship: nodeData.relationship || node.relationship || null,
       metadata: nodeData.metadata || node.metadata || {},
     }
-    
+
     console.log("Setting selected paper:", paperData)
     setSelectedPaper(paperData)
-    
+
     // Pass the selected node to the onSelectNode callback
     if (onSelectNode) {
       onSelectNode(paperData)
@@ -280,7 +273,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       const newData = await response.json()
       if (newData.tree) {
         setData(newData.tree)
-        setRefreshKey(prev => prev + 1)
+        setRefreshKey((prev) => prev + 1)
       } else {
         setError("No citation data available")
       }
@@ -292,31 +285,31 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   }
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#141414]" ref={containerRef}>
+    <div className="flex flex-col h-full w-full bg-[#1e1e1e]" ref={containerRef}>
       {loading ? (
         <div className="flex flex-1 items-center justify-center">
-          <CircularProgress className="w-8 h-8 text-[#84ff00]" />
-          <span className="ml-2 text-[#84ff00]/70">Loading citation data...</span>
+          <CircularProgress className="w-8 h-8 text-white" />
+          <span className="ml-2 text-white/70">Loading citation data...</span>
         </div>
       ) : error ? (
         <div className="flex flex-1 items-center justify-center flex-col">
           <div className="text-red-500 mb-4">{error}</div>
           <Button
             onClick={() => {
-              setRefreshKey((prev) => prev + 1);
-              fetchData(true); // Force refresh from API
+              setRefreshKey((prev) => prev + 1)
+              fetchData(true) // Force refresh from API
             }}
             variant="outline"
             size="sm"
-            className="border-[#84ff00] text-[#84ff00] hover:bg-[#84ff00]/10"
+            className="border-white text-white hover:bg-white/10"
           >
             <RefreshCw className="mr-2 h-4 w-4" /> Retry
           </Button>
         </div>
       ) : data ? (
         <div className="flex flex-1 flex-col lg:flex-row w-full h-full">
-          <div className="flex-1 border-r border-[#84ff00]/20 relative">
-            {/* Canvas grid with + symbols */}
+          <div className="flex-1 border-r border-white/20 relative">
+            {/* Canvas grid with white dots */}
             <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full pointer-events-none z-0" />
 
             {/* Graph visualization */}
@@ -329,6 +322,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                 onNodeClick={handleNodeClick}
                 zoomLevel={zoomLevel}
                 ref={canvasRef}
+                nodeColor="white"
+                linkColor="rgba(255, 255, 255, 0.3)"
               />
             </div>
 
@@ -337,7 +332,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
               <Button
                 variant="outline"
                 size="sm"
-                className="bg-[#141414]/80 border-[#84ff00]/40 text-[#84ff00] hover:bg-[#84ff00]/10 backdrop-blur-sm"
+                className="bg-[#1e1e1e]/80 border-white/40 text-white hover:bg-white/10 backdrop-blur-sm"
                 onClick={handleRefresh}
                 disabled={loading}
                 title="Refresh citation data (bypass cache)"
@@ -347,7 +342,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </div>
           </div>
           {selectedPaper && (
-            <div className="w-full lg:w-1/3 xl:w-1/4 overflow-y-auto border-t lg:border-t-0 border-[#84ff00]/20 bg-[#141414]">
+            <div className="w-full lg:w-1/3 xl:w-1/4 overflow-y-auto border-t lg:border-t-0 border-white/20 bg-[#1e1e1e]">
               <div className="p-4">
                 <PaperDetails paper={selectedPaper} />
               </div>
@@ -355,7 +350,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           )}
         </div>
       ) : (
-        <div className="flex flex-1 items-center justify-center text-[#84ff00]/70">No citation data available</div>
+        <div className="flex flex-1 items-center justify-center text-white/70">No citation data available</div>
       )}
     </div>
   )
