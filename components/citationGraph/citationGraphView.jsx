@@ -91,6 +91,13 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     fetchData()
   }, [citationId, refreshKey])
 
+  useEffect(() => {
+    // Update data when citationData prop changes
+    if (citationData?.tree) {  // Check for tree property specifically
+      setData(citationData.tree)
+    }
+  }, [citationData])
+
   const processNode = (node, isParent = false, index = 0) => {
     console.log("🔍 Raw node:", node)
     console.log("🔍 node.title:", node.title)
@@ -260,6 +267,30 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
+  const handleNodeClick = (node) => {
+    setSelectedPaper(node)
+    if (onSelectNode) onSelectNode(node)
+  }
+
+  const handleRefresh = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const response = await fetch(`/api/citations/tree?id=${citationId}&refresh=true`)
+      const newData = await response.json()
+      if (newData.tree) {
+        setData(newData.tree)
+        setRefreshKey(prev => prev + 1)
+      } else {
+        setError("No citation data available")
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <div className="flex flex-col h-full w-full bg-[#141414]" ref={containerRef}>
       {loading ? (
@@ -295,8 +326,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                 data={data}
                 width={graphWidth}
                 height={graphHeight}
-                onSelectNode={handleNodeSelect}
+                onNodeClick={handleNodeClick}
                 zoomLevel={zoomLevel}
+                ref={canvasRef}
               />
             </div>
 
@@ -306,10 +338,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                 variant="outline"
                 size="sm"
                 className="bg-[#141414]/80 border-[#84ff00]/40 text-[#84ff00] hover:bg-[#84ff00]/10 backdrop-blur-sm"
-                onClick={() => {
-                  setRefreshKey((prev) => prev + 1);
-                  fetchData(true); // Force refresh from API
-                }}
+                onClick={handleRefresh}
+                disabled={loading}
                 title="Refresh citation data (bypass cache)"
               >
                 <RefreshCw className="h-4 w-4" />

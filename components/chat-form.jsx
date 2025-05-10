@@ -267,7 +267,7 @@ export function ChatForm() {
     setFileContent(null);
 
     try {
-      // Check if we need to update the conversation’s title
+      // Check if we need to update the conversation's title
       const conversation = conversations.find((conv) => conv.id === conversationId);
       if (
         conversationWasNew || // or check any condition you prefer
@@ -299,11 +299,11 @@ export function ChatForm() {
         setConversations((prev) => [newConversation, ...prev]);
       }
 
-      // If user uploaded a file, you’ve already added fileMessage to state above
+      // If user uploaded a file, you've already added fileMessage to state above
       // Save user message to DB
       await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
 
-      // Decide if it’s a research or chat request
+      // Decide if it's a research or chat request
       const endpoint = "/api/router";
 
       const payload = {
@@ -333,12 +333,20 @@ export function ChatForm() {
       let citationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
 
       // Handle citationTree intent or if tree is present in research result
-      if (data.intent === "citationTree" && citationId && data.tree) {
-        setCitationId(citationId);
+      if (data.intent === "citationTree" && data.tree) {
+        console.log("📊 Setting citation data:", {
+          id: data.tree.id,
+          treeData: data.tree
+        });
+        setCitationId(data.tree.id);  // Make sure we're getting the ID from the tree
         setCitationTreeData(data.tree);
         setIsSplitLayout(true);
-      } else if (data.intent === "research" && data.citationTree && citationId) {
-        setCitationId(citationId);
+      } else if (data.intent === "research" && data.citationTree) {
+        console.log("📊 Setting research citation data:", {
+          id: data.citationTree.id,
+          treeData: data.citationTree
+        });
+        setCitationId(data.citationTree.id);
         setCitationTreeData(data.citationTree);
         setIsSplitLayout(true);
       }
@@ -363,14 +371,6 @@ export function ChatForm() {
 
       // Save assistant message to DB
       await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-      // If this is a research query and a citation tree was returned, store it in state
-      if ((data.intent === "citationTree" || data.intent === "research") && data.citationTree) {
-        console.log("✅ Detected citationTree — triggering split layout with ID:", data.citationId);
-        setCitationTreeData(data.citationTree);
-        setCitationId(data.citationId);
-        setIsSplitLayout(true);
-      }
-
 
     } catch (error) {
       console.error("Error in handleSubmit:", error);
@@ -388,26 +388,20 @@ export function ChatForm() {
     }
   };
 
-  const handleShowCitationTree = async (citationId) => {
-    console.log("Show Tree clicked for citation ID:", citationId);
-
-    if (!citationId) {
-      console.error("No citation ID provided");
+  const handleShowCitationTree = async (id) => {
+    if (!id || !citationTreeData) {
+      console.warn("Missing citation ID or tree data");
       return;
     }
 
-    // Clean arXiv version suffix if needed
-    const cleanId = citationId.includes('arXiv:')
-      ? citationId.replace(/v\d+$/, '')
-      : citationId;
-
-    console.log("Using cleaned citation ID:", cleanId);
-
-    try {
-      await fetchCitationTree(cleanId); // ✅ USE IT
-    } catch (error) {
-      console.error("Error preparing citation tree:", error);
-    }
+    console.log("🌳 Opening tree popup with data:", { id, citationTreeData });
+    
+    // Set the selected citation data for the popup
+    setSelectedCitationId(id);
+    setSelectedCitationData(citationTreeData);
+    
+    // Open the popup
+    setTreePopupOpen(true);
   };
 
   const fetchCitationTree = async (citationId) => {
@@ -1104,15 +1098,17 @@ export function ChatForm() {
                         >
                           <PaperclipIcon className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500/50'} disabled:text-gray-600`} />
                         </button>
-                        {citationId && (
+                        {/* Debug log */}
+                        {console.log("🔍 Citation data:", { citationId, citationTreeData })}
+                        {/* Modified Show Tree button condition */}
+                        {(citationId || citationTreeData?.id) && (
                           <button
                             type="button"
-                            onClick={() => handleShowCitationTree(citationId)}
+                            onClick={() => handleShowCitationTree(citationId || citationTreeData.id)}
                             className="flex items-center gap-1 p-1 hover:text-lime-500 rounded-md transition-colors"
-                            disabled={!citationTreeData}
                           >
-                            <SearchIcon className={`h-5 w-5 ${citationTreeData ? 'text-green-500' : 'text-gray-400'}`} />
-                            <span className={`text-sm ${citationTreeData ? 'text-green-500' : 'text-gray-400'}`}>Show Tree</span>
+                            <SearchIcon className="h-5 w-5 text-green-500" />
+                            <span className="text-sm text-green-500">Show Tree</span>
                           </button>
                         )}
                       </div>

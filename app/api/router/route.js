@@ -74,19 +74,38 @@ export async function POST(request) {
     
       const url = new URL("http://localhost/api/citations/tree");
     
-      // Extract index or fallback to topic/title
+      // 🧠 Fetch relevant papers
+      const papers = await getPaperResults(message);
+      console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
+    
+      // If we have an arXiv paper, use it directly
+      const arxivPaper = papers.find(p => p.isArxiv);
+      if (arxivPaper) {
+        console.log("📑 Using arXiv paper directly:", arxivPaper.id);
+        
+        url.searchParams.set("id", arxivPaper.id);
+        url.searchParams.set("title", arxivPaper.title);
+    
+        console.log("🚀 Fetching citation tree with:", url.toString());
+    
+        const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
+        const data = await treeRes.json();
+    
+        return NextResponse.json({
+          role: "assistant",
+          content: `Here is the citation tree for: ${arxivPaper.title}`,
+          tree: data.tree,
+          intent,
+          id: crypto.randomUUID()
+        });
+      }
+    
+      // Existing fallback logic for non-arXiv papers...
       const indexMatch = message.match(/(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?|\d+)/i);
       const numberMap = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
       const resolvedIndex =
         classifiedIndex || (indexMatch ? numberMap[indexMatch[0]?.toLowerCase()] || parseInt(indexMatch[0]) : null);
     
-      console.log("📌 Resolved paper index:", resolvedIndex);
-    
-      // 🧠 Fetch relevant papers
-      const papers = await getPaperResults(message);
-      console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
-    
-      // 🔍 Try match by index first
       let paper = resolvedIndex ? papers[resolvedIndex - 1] : null;
     
       // 🔁 Fallback: fuzzy match by title (from topic)
@@ -107,32 +126,44 @@ export async function POST(request) {
         });
       }
     
-      // 🔑 Extract citation ID
-      const extractPaperId = (input = "") => {
-        if (paper.paperId) {
-          return paper.paperId;
+      // 🔑 Extract citation ID - prioritize arXiv ID
+      const extractPaperId = (paper) => {
+        // If it's already an arXiv ID format, return it
+        if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
+          return paper.id;
         }
-        // Extract arxiv ID from URL if present
-        const arxivMatch = (paper.link || "").match(/arxiv.org\/abs\/(\d{4}\.\d{4,5})/);
+        
+        // Check for arXiv ID in URL
+        const arxivMatch = (paper.url || "").match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/);
         if (arxivMatch) {
           return arxivMatch[1];
         }
-        // Extract DOI if present
-        const doiMatch = (paper.doi || "").match(/10\.\d+\/[^\/]+/);
-        if (doiMatch) {
-          return doiMatch[0];
+
+        // Check if paper.id contains arXiv ID
+        const idMatch = (paper.id || "").match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
+        if (idMatch) {
+          return idMatch[1];
         }
-        return paper.id || null;
+
+        return null;
       };
     
-      const cleanId = extractPaperId(paper.link || paper.doi || paper.id);
+      const cleanId = extractPaperId(paper);
       console.log("🔑 Cleaned citation ID:", cleanId);
     
+      if (!cleanId) {
+        console.warn("❌ Could not extract valid arXiv ID");
+        return NextResponse.json({
+          role: "assistant",
+          content: "Could not find a valid arXiv ID for this paper. Please try with a different paper.",
+          intent,
+          id: crypto.randomUUID()
+        });
+      }
+    
       // ✅ Set URL params
-      // Prepare request
-url.searchParams.set("id", cleanId);
-url.searchParams.set("title", paper.title);
-
+      url.searchParams.set("id", cleanId);
+      url.searchParams.set("title", paper.title);
     
       console.log("🚀 Fetching citation tree with:", url.toString());
     
@@ -140,11 +171,9 @@ url.searchParams.set("title", paper.title);
       const data = await treeRes.json();
     
       return NextResponse.json({
-        ...data,
         role: "assistant",
-        content: `Here is the citation tree for: ${paper.title}`,
-        citationId: data.tree?.id,
-        citationTree: data.tree,
+        content: `Here is the citation tree for: ${arxivPaper?.title || paper.title}`,
+        tree: data.tree,
         intent,
         id: crypto.randomUUID()
       });

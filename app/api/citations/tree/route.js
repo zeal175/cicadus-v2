@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { buildCitationTree } from '@/lib/paper_search/citationGraph'
-import { fetchWithBackoff } from '@/lib/paper_search/semanticCitations'
+import { fetchWithBackoff, extractProperPaperId } from '@/lib/paper_search/semanticCitations'
 
 export async function GET(request) {
   try {
@@ -9,43 +9,24 @@ export async function GET(request) {
     const title = searchParams.get("title")?.trim()
     const depth = parseInt(searchParams.get("depth") || "2")
 
-    // 🎯 Resolve by title if ID not provided
-    if (!cleanId && title) {
-      console.log("🔍 Resolving by title:", title)
-
-      // For unknown papers, try to find a match in Semantic Scholar
-      const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(title)}&fields=paperId,title,abstract,authors,year,url`
-      const searchRes = await fetchWithBackoff(searchUrl)
-      const match = searchRes?.data?.data?.find(p => p.title?.toLowerCase() === title.toLowerCase())
-
-      if (match?.paperId) {
-        // Use the paperId directly if it's in a proper format
-        if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(match.paperId) || 
-            /^10\.\d+\//.test(match.paperId)) {
-          cleanId = match.paperId;
-        }
-        console.log("✅ Exact title match found:", match.title);
-      } else {
-        console.warn("❌ No exact match found for title.");
-        return NextResponse.json({ error: "Could not find paper with given title" }, { status: 404 });
-      }
-      
-      console.log("🔑 Cleaned citation ID:", cleanId);
-    }
-
     if (!cleanId) {
       console.error("💥 No paper ID could be resolved.")
-      return NextResponse.json({ error: "Missing paper ID or title" }, { status: 400 })
+      return NextResponse.json({ error: "Missing paper ID" }, { status: 400 })
     }
 
     // 🧼 Clean arXiv IDs but preserve version numbers
     if (cleanId.startsWith("arXiv:")) {
       cleanId = cleanId.substring(6);
     }
+
+    // Validate the cleaned ID format
+    const isValidArxiv = /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanId);
+    if (!isValidArxiv) {
+      console.error("💥 Invalid arXiv ID format:", cleanId);
+      return NextResponse.json({ error: "Invalid arXiv ID format" }, { status: 400 });
+    }
     
-    // Always log the cleaned citation ID
-    console.log("🔑 Cleaned citation ID:", cleanId);
-    console.log("🌲 Building citation tree for:", cleanId);
+    console.log("🔑 Building citation tree for:", cleanId);
     const citationTree = await buildCitationTree(cleanId, depth);
 
     if (!citationTree) {
@@ -53,31 +34,23 @@ export async function GET(request) {
       return NextResponse.json({ error: "Could not build citation tree" }, { status: 404 })
     }
 
-    citationTree.id ||= cleanId
-    citationTree.children ||= []
-
-    console.log("✅ Citation tree generated for:", citationTree.title)
-    console.log("📦 Tree Node Count:", citationTree.children.length)
+    console.log("✅ Citation tree generated with", citationTree.children?.length || 0, "citations");
 
     const response = NextResponse.json({
       tree: citationTree,
-      message: "Citation tree is ready. Click 'Show Tree' to view it."
-    })
+      message: "Citation tree generated successfully"
+    });
 
-    response.headers.set('Cache-Control', 'no-store, no-cache')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-    response.headers.set('Surrogate-Control', 'no-store')
+    // Prevent caching
+    response.headers.set('Cache-Control', 'no-store, no-cache');
+    response.headers.set('Pragma', 'no-cache');
 
-    return response
+    return response;
+
   } catch (error) {
     console.error("💥 Error in citation tree API:", error)
     return NextResponse.json(
-      {
-        error: "Failed to fetch citation data",
-        message: error.message,
-        stack: process.env.NODE_ENV === "development" ? error.stack : undefined
-      },
+      { error: "Failed to generate citation tree", details: error.message },
       { status: 500 }
     )
   }
