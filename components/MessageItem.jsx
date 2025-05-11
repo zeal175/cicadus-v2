@@ -30,9 +30,9 @@ const MessageItem = memo(({
                 <div className="bg-[#1A1A1A] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px]">
                     <div className="flex flex-col space-y-2">
                         <div className="flex items-center space-x-2">
-                            <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full" />
-                            <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-200" />
-                            <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-400" />
+                            <div className="animate-pulse bg-lime-500 h-3 w-3 rounded-full" />
+                            <div className="animate-pulse bg-lime-500 h-3 w-3 rounded-full animation-delay-200" />
+                            <div className="animate-pulse bg-lime-500 h-3 w-3 rounded-full animation-delay-400" />
                         </div>
                         <div className="text-[#7AB627]/80 text-xs pl-1">{loadingMessage}</div>
                     </div>
@@ -43,7 +43,7 @@ const MessageItem = memo(({
 
     return (
         <div 
-            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} py-1.5`}
+            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} py-1.5 message`}
             data-role={message.role}
             data-message-id={message.id}
         >

@@ -10,7 +10,7 @@ export function CircularProgress({ size = 'default', className = '' }) {
   const sizeClass = sizeClasses[size] || sizeClasses.default
   
   return (
-    <div className={`inline-block animate-spin rounded-full border-2 border-solid border-current border-t-transparent text-emerald-600 ${sizeClass} ${className}`} role="status" aria-label="loading">
+    <div className={`inline-block animate-spin rounded-full border-4 border-solid border-lime-500 border-t-transparent ${sizeClass} ${className}`} role="status" aria-label="loading">
       <span className="sr-only">Loading...</span>
     </div>
   )

@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 import { useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
+import { CircularProgress } from "@/components/ui/circular-progress";
 
 export default function AuthCallback() {
   const router = useRouter();
@@ -35,5 +36,9 @@ export default function AuthCallback() {
     handleOAuth();
   }, [router, searchParams]);
 
-  return <div className="text-white p-8">🔐 Signing you in...</div>;
+  return (
+    <div className="flex items-center justify-center min-h-screen p-8">
+      <CircularProgress size="default" />
+    </div>
+  );
 }

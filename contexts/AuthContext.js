@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { chatService } from '@/lib/chatService' // adjust path as needed
+import { CircularProgress } from "@/components/ui/circular-progress";
 
 const AuthContext = createContext()
 
@@ -132,8 +133,14 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={value}>
-    {loading ? <div className="text-white p-8">🔐 Checking session...</div> : children}
-  </AuthContext.Provider>
+      {loading ? (
+    <div className="flex items-center justify-center min-h-screen p-8">
+          <CircularProgress size="default" />
+        </div>
+      ) : (
+        children
+      )}
+    </AuthContext.Provider>
   )
 }
 

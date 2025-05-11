@@ -1,30 +1,43 @@
 "use client"
 
-import { useEffect, useRef } from "react"
-import TextareaAutosize from 'react-textarea-autosize'
-import { cn } from "@/lib/utils"
+import React, { useRef, useEffect } from "react"
 
-export function AutoResizeTextarea({ value, onChange, onKeyDown, ...props }) {
+export const AutoResizeTextarea = React.forwardRef(({ value, onChange, className, rows = 1, ...props }, ref) => {
   const textareaRef = useRef(null)
-
-  useEffect(() => {
-    if (textareaRef.current) {
-      // Ensure the textarea resizes when value changes
-      textareaRef.current.style.height = 'auto'
-      textareaRef.current.style.height = textareaRef.current.scrollHeight + 'px'
+  const combinedRef = (node) => {
+    textareaRef.current = node
+    if (typeof ref === "function") {
+      ref(node)
+    } else if (ref) {
+      ref.current = node
     }
+  }
+
+  // Auto-resize logic
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+
+    // Reset height to auto to get the correct scrollHeight
+    textarea.style.height = "auto"
+
+    // Calculate new height (with a small buffer to prevent scrollbar flicker)
+    const newHeight = Math.min(textarea.scrollHeight + 2, Number.parseInt(getComputedStyle(textarea).maxHeight))
+
+    // Apply new height with smooth transition
+    textarea.style.height = `${newHeight}px`
   }, [value])
 
   return (
-    <TextareaAutosize
-      ref={textareaRef}
-      value={value || ''}
+    <textarea
+      ref={combinedRef}
+      value={value}
       onChange={onChange}
-      onKeyDown={onKeyDown}
-      minRows={1}
-      maxRows={4}
+      rows={rows}
+      className={`transition-height duration-200 ${className}`}
       {...props}
     />
   )
-}
+})
 
+AutoResizeTextarea.displayName = "AutoResizeTextarea"

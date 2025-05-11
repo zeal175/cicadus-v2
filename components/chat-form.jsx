@@ -5,9 +5,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
-import { Menu } from "lucide-react";
+import { Menu, ArrowDown } from "lucide-react";
 import "../styles/animations.css";
-import  MessageList  from "@/components/MessageList";
+import MessageList from "@/components/MessageList";
 import {
   ArrowUp,
   Square,
@@ -62,6 +62,7 @@ export function ChatForm() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeDropdownId, setActiveDropdownId] = useState(null);
   const [isResearch, setIsResearch] = useState(false);
+  const [showScrollButton, setShowScrollButton] = useState(false);
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -133,6 +134,20 @@ export function ChatForm() {
     }
   }, [currentMessageId, isGenerating, messages]);
 
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleScroll = () => {
+      const { scrollTop, scrollHeight, clientHeight } = container;
+      const isNearBottom = scrollHeight - scrollTop - clientHeight < 100;
+      setShowScrollButton(!isNearBottom);
+    };
+
+    container.addEventListener('scroll', handleScroll);
+    return () => container.removeEventListener('scroll', handleScroll);
+  }, []);
+
   const loadConversations = async () => {
     try {
       setError(null);
@@ -153,7 +168,7 @@ export function ChatForm() {
       isLoadingConversation.current = true;
       const data = await chatService.getConversation(conversationId);
       setMessages(data);
-      
+
       // Scroll to bottom only when loading a conversation
       setTimeout(() => {
         scrollToBottom(true); // Use smooth scrolling
@@ -233,21 +248,21 @@ export function ChatForm() {
 
     // Define placeholderId in the outer scope so it's accessible later
     const placeholderId = "assistant-placeholder-" + Date.now();
-    
+
     // 2) First add only the user message to state
     setMessages((prev) => [...prev, userMessage]);
-    
+
     // Small delay to ensure user message is rendered and scrolled to
     setTimeout(() => {
       // Find and scroll to the user message element
       const userMessageElement = document.querySelector(`[data-role="user"][data-message-id="${userMessage.id}"]`);
       if (userMessageElement) {
-        userMessageElement.scrollIntoView({ 
-          behavior: "smooth", 
-          block: "start" 
+        userMessageElement.scrollIntoView({
+          behavior: "smooth",
+          block: "start"
         });
       }
-      
+
       // Then add the placeholder message
       const placeholderMessage = {
         id: placeholderId, // Use the ID from outer scope
@@ -360,8 +375,8 @@ export function ChatForm() {
       };
 
       // 3) Replace placeholder with the assistant message in place
-      setMessages((prev) => 
-        prev.map(msg => 
+      setMessages((prev) =>
+        prev.map(msg =>
           msg.id === placeholderId ? assistantMessage : msg
         )
       );
@@ -376,7 +391,7 @@ export function ChatForm() {
       console.error("Error in handleSubmit:", error);
       setError("An error occurred. Please try again.");
       // Remove user message & placeholder if error
-      setMessages((prev) => prev.filter((msg) => 
+      setMessages((prev) => prev.filter((msg) =>
         msg.id !== userMessage?.id && msg.id !== placeholderId
       ));
     } finally {
@@ -395,11 +410,11 @@ export function ChatForm() {
     }
 
     console.log("🌳 Opening tree popup with data:", { id, citationTreeData });
-    
+
     // Set the selected citation data for the popup
     setSelectedCitationId(id);
     setSelectedCitationData(citationTreeData);
-    
+
     // Open the popup
     setTreePopupOpen(true);
   };
@@ -528,20 +543,25 @@ export function ChatForm() {
 
   // We'll use a ref to track if we're loading a conversation
   const isLoadingConversation = useRef(false);
-  
+
   // We don't want to auto-scroll on every message change
   // This was causing the locked-at-bottom behavior
 
-  const scrollToBottom = (smooth = false) => {
-    // Add a small timeout to ensure DOM has updated
-    setTimeout(() => {
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTo({
-          top: scrollContainerRef.current.scrollHeight,
-          behavior: smooth ? "smooth" : "auto"
+  const scrollToBottom = () => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      const lastMessage = container.querySelector('.message:last-of-type');
+      if (lastMessage) {
+        const viewportHeight = container.clientHeight;
+        const topOffset = viewportHeight * 0.3;
+        const targetScroll = lastMessage.offsetTop - topOffset;
+
+        container.scrollTo({
+          top: targetScroll,
+          behavior: 'smooth'
         });
       }
-    }, 10);
+    }
   };
 
   const handleAvatarClick = () => {
@@ -606,7 +626,7 @@ export function ChatForm() {
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-[#1A1A1A] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
+        <code className="bg-[#121213] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
           {children}
         </code>
       ) : (
@@ -635,7 +655,7 @@ export function ChatForm() {
       </div>
     ),
 
-    thead: ({ children }) => <thead className="bg-[#202020]">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-[#121213]">{children}</thead>,
 
     tbody: ({ children }) => <tbody>{children}</tbody>,
 
@@ -678,7 +698,7 @@ export function ChatForm() {
       case 'docx':
         return 'bg-[#1D2A3B] text-[#2196F3] border-[#2196F3]';
       case 'txt':
-        return 'bg-[#2D2D2D] text-gray-300 border-gray-500';
+        return 'bg-[#282928] text-gray-300 border-gray-500';
       case 'js':
       case 'jsx':
       case 'ts':
@@ -691,7 +711,7 @@ export function ChatForm() {
       case 'md':
         return 'bg-[#2D2D3B] text-[#9C27B0] border-[#9C27B0]';
       default:
-        return 'bg-[#2D2D2D] text-gray-300 border-gray-500';
+        return 'bg-[#282928] text-gray-300 border-gray-500';
     }
   };
 
@@ -708,56 +728,55 @@ export function ChatForm() {
   return (
     <TooltipProvider>
       <div className="min-h-screen flex flex-col sm:flex-row relative">
-        {/* Sidebar Toggle - Always visible */}
-        <button
-          onClick={() => setSidebarCollapsed(prev => !prev)}
-          className="fixed top-4 left-4 z-50 p-2 rounded-full bg-[#2D2D2D] hover:bg-[#3A3A3A] transition-colors"
-        >
-          <Menu className="h-5 w-5 text-gray-300" />
-        </button>
 
-        {/* Sidebar */}
+        {/* Header with buttons - Always visible */}
+        <div className="fixed top-2 left-2 z-50 flex justify-around items-center gap-4 p-2">
+          {/* Sidebar Toggle */}
+          <button
+            onClick={() => setSidebarCollapsed(prev => !prev)}
+            className="p-3 rounded-xl bg-[#282928] hover:bg-[#3A3A3A] transition-colors"
+          >
+            <Menu className="h-5 w-5 text-gray-300" />
+          </button>
+
+          {/* New Chat Button - Always visible */}
+          <button
+            onClick={createNewChat}
+            className="p-3 rounded-xl bg-[#282928] hover:bg-[#3A3A3A] transition-colors"
+          >
+            <svg 
+              stroke="currentColor" 
+              fill="none" 
+              strokeWidth="2" 
+              viewBox="0 0 24 24" 
+              strokeLinecap="round" 
+              strokeLinejoin="round" 
+              className="h-5 w-5 text-gray-300" 
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+
+        {/* Sidebar Container */}
         <div
-          className={`fixed left-0 top-0 z-40 h-full bg-[#1A1A1A] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
-            }`}
+          className={`fixed left-0 top-0 z-40 h-full bg-[#121213] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${
+            sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
+          }`}
           style={{
             scrollbarWidth: 'thin',
             scrollbarColor: '#333333 transparent',
             msOverflowStyle: 'none'
           }}
         >
-          <style jsx>{`
-          div::-webkit-scrollbar {
-            width: 5px;
-          }
-          div::-webkit-scrollbar-track {
-            background: transparent;
-          }
-          div::-webkit-scrollbar-thumb {
-            background-color: #333333;
-            border-radius: 20px;
-          }
-          div::-webkit-scrollbar-thumb:hover {
-            background-color: #444444;
-          }
-        `}</style>
-          <div className="p-4 flex flex-col h-full mt-16 space-y-4">
-            {/* New Chat Button - Only visible when sidebar is expanded */}
-            {!sidebarCollapsed && (
-              <Button
-                onClick={createNewChat}
-                variant="outline"
-                className="flex items-center gap-3 text-gray-300 hover:text-lime-500 bg-[#2D2D2D] hover:bg-[#2D2D2D] w-full border-none rounded-lg py-3 px-4"
-              >
-                <Plus className="h-5 w-5 text-gray-400" />
-                <span className="text-sm">New Chat</span>
-              </Button>
-            )}
-
+          {/* Chat list - adjusted to start below header */}
+          <div className="flex flex-col h-full pt-[150px]">
             {/* Conversations List */}
             {conversations.length > 0 && (
-              <>
-                <h2 className="text-lime-500/90 text-xs font-medium mb-3 px-1">Recent Chats</h2>
+              <div className="p-4 space-y-4">
+                <h2 className="text-[#84CC16]/90 text-xs font-medium px-1">Recent Chats</h2>
                 {error && (
                   <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
                     {error}
@@ -772,8 +791,8 @@ export function ChatForm() {
                         className={cn(
                           "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
                           currentConversationId === conv.id
-                            ? "bg-[#333333]"
-                            : "hover:bg-[#2A2A2A]"
+                            ? "bg-[#282928]"
+                            : "hover:bg-[#1B1B1B]"
                         )}
                         onClick={() => {
                           setCurrentConversationId(conv.id);
@@ -793,7 +812,7 @@ export function ChatForm() {
                           </button>
                           {activeDropdownId === conv.id && (
                             <div
-                              className="absolute right-0 mt-1 w-36 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-lg z-50"
+                              className="absolute right-0 mt-1 w-36 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-lg z-50"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="py-1">
@@ -829,15 +848,8 @@ export function ChatForm() {
                     );
                   })}
                 </div>
-              </>
-            )}
-
-            {conversations.length === 0 && (
-              <div className="text-gray-500 text-sm text-left mt-4 px-1">
-                No chats yet.
               </div>
             )}
-
           </div>
         </div>
 
@@ -845,11 +857,11 @@ export function ChatForm() {
 
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col bg-[#1A1A1A] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
+          className={`flex-1 flex flex-col bg-[#121213] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
           }
         >
           {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#1A1A1A] text-white">
+            <div className="flex flex-col h-full bg-[#121213] text-white">
               <header className="flex items-center justify-end p-4">
                 <div className="flex items-center gap-2">
                 </div>
@@ -861,7 +873,7 @@ export function ChatForm() {
                 <div className="w-full max-w-3xl relative">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-gray-500/70"
+                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-gray-500/70"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -952,7 +964,7 @@ export function ChatForm() {
               className={cn(
                 "h-full flex flex-col relative",
                 isDragging &&
-                "after:absolute after:inset-0 after:bg-[#1A1A1A] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
+                "after:absolute after:inset-0 after:bg-[#121213] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
               )}
               onDragEnter={handleDragEnter}
               onDragLeave={handleDragLeave}
@@ -967,13 +979,13 @@ export function ChatForm() {
                 </div>
               )}
               {/* Top Bar with Avatar */}
-              <div className="h-16 border-b border-[#2A2A2A] flex items-center justify-between px-4 sticky top-0 bg-[#1A1A1A] z-10">
+              <div className="h-16 border-b border-[#1B1B1A] flex items-center justify-between px-4 sticky top-0 bg-[#121213] z-10">
                 <div className="text-gray-300 text-sm font-medium">
                   {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
                 </div>
                 <button
                   onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#1A1A1A]"
+                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#121213]"
                 >
                   <Avatar className="h-8 w-8">
                     {user?.user_metadata?.avatar_url ? (
@@ -988,7 +1000,7 @@ export function ChatForm() {
                   </Avatar>
                 </button>
                 {activeDropdownId === 'user-menu' && (
-                  <div className="absolute right-4 mt-10 w-48 bg-[#2D2D2D] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                  <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
                     <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
                       {user.email}
                     </div>
@@ -1004,16 +1016,16 @@ export function ChatForm() {
                   </div>
                 )}
               </div>
-              
+
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container"
+                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative"
                 style={{
                   scrollbarWidth: 'thin',
                   scrollbarColor: '#333333 transparent',
                   msOverflowStyle: 'none',
-                  overscrollBehavior: 'contain' // Prevents scroll chaining
+                  overscrollBehavior: 'contain'
                 }}
               >
                 <style jsx>{`
@@ -1042,12 +1054,25 @@ export function ChatForm() {
                   isGenerating={isGenerating}
                   queryType={isResearch ? "research" : "chat"}
                 />
+
+                {/* Scroll to bottom button */}
+                {showScrollButton && (
+                  <div className="fixed bottom-24 right-8 z-50">
+                    <button
+                      onClick={scrollToBottom}
+                      className="p-2 rounded-full bg-[#282928] hover:bg-[#3D3D3D] transition-colors shadow-lg"
+                      aria-label="Scroll to bottom"
+                    >
+                      <ArrowDown className="h-5 w-5 text-white" />
+                    </button>
+                  </div>
+                )}
               </div>
-              <div className={`fixed bottom-0 ${sidebarCollapsed ? 'left-0' : 'left-[256px]'} right-0 bg-[#1A1A1A] py-6 transition-all duration-300 ease-in-out`}>
+              <div className={`fixed bottom-0 ${sidebarCollapsed ? 'left-0' : 'left-[256px]'} right-0 bg-[#121213] py-6 transition-all duration-300 ease-in-out`}>
                 <div className="max-w-[800px] mx-auto px-4">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#1A1A1A] rounded-2xl shadow-lg border border-[#333333]"
+                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-[#333333]"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -1094,7 +1119,7 @@ export function ChatForm() {
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="p-1 border border-[#2D2D2D] hover:text-lime-500 rounded-md transition-colors"
+                          className="p-1 border border-[#282928] hover:text-lime-500 rounded-md transition-colors"
                         >
                           <PaperclipIcon className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500/50'} disabled:text-gray-600`} />
                         </button>

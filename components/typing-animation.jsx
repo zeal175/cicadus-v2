@@ -21,9 +21,7 @@ export const TypingAnimation = ({
     
     if (queryType === "research") {
       return "Processing research papers tailored for you. This may take a few seconds...";
-    } else {
-      return "Thinking...";
-    }
+    } 
   };
 
   useEffect(() => {
@@ -65,9 +63,16 @@ export const TypingAnimation = ({
         // Only scroll occasionally to avoid disrupting the smart scroll anchoring
         if (index % 15 === 0) {
           requestAnimationFrame(() => {
-            const messagesEnd = document.getElementById('messages-end');
-            if (messagesEnd) {
-              messagesEnd.scrollIntoView({ behavior: 'smooth' });
+            const lastMessage = document.querySelector('.message:last-of-type');
+            if (lastMessage) {
+              const viewportHeight = window.innerHeight;
+              const topOffset = viewportHeight * 0.3;
+              const targetScroll = lastMessage.offsetTop - topOffset;
+              
+              window.scrollTo({
+                top: targetScroll,
+                behavior: 'smooth'
+              });
             }
           });
         }
