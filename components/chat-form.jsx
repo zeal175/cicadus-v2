@@ -366,13 +366,28 @@ export function ChatForm() {
         setIsSplitLayout(true);
       }
 
+      const processResearchResponse = (data) => {
+        // Assuming data.papers contains the research results
+        const formattedContent = {
+          summary: data.summary,
+          papers: data.papers.map(paper => ({
+            title: paper.title,
+            author: paper.authors.join(', '),
+            year: paper.year,
+            abstract: paper.abstract,
+            citation: paper.citation
+          }))
+        };
 
-      const assistantMessage = {
-        id: data.id || Date.now().toString(),
-        role: "assistant",
-        content: assistantContent,
-        conversation_id: conversationId,
+        return {
+          id: data.id || Date.now().toString(),
+          role: "assistant",
+          content: JSON.stringify(formattedContent),
+          conversation_id: conversationId,
+        };
       };
+
+      const assistantMessage = processResearchResponse(data);
 
       // 3) Replace placeholder with the assistant message in place
       setMessages((prev) =>

@@ -419,7 +419,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       rect.setAttribute("height", height)
       rect.setAttribute("rx", "8")
       rect.setAttribute("ry", "8")
-      rect.setAttribute("fill", isParent ? "#1a1a1a" : "#141414")
+      rect.setAttribute("fill", isParent ? "#121213" : "#141414")
       rect.setAttribute("stroke", isSelected ? "#84ff00" : "#444444")
       rect.setAttribute("stroke-width", isSelected ? "2" : "1")
 

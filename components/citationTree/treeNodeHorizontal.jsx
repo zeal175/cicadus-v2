@@ -28,8 +28,8 @@ export default function TreeNodeHorizontal({
         className={cn(
           "flex items-start gap-3 p-4 rounded-md transition-all duration-300 cursor-pointer backdrop-blur-sm shadow-sm",
           isHighlighted
-            ? "bg-[#1A1A1A]/90 border-l-4 border-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
-            : "bg-[#141414]/90 border-l-4 border-transparent hover:bg-[#1A1A1A]/90"
+            ? "bg-[#121213]/90 border-l-4 border-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
+            : "bg-[#141414]/90 border-l-4 border-transparent hover:bg-[#121213]/90"
         )}
         onClick={() => onSelectPaper(node)}
       >
@@ -76,7 +76,7 @@ export default function TreeNodeHorizontal({
                   className={cn(
                     "text-xs px-1.5 py-0 h-5",
                     isHighlighted
-                      ? "bg-[#1A1A1A] text-emerald-300 border-gray-800"
+                      ? "bg-[#121213] text-emerald-300 border-gray-800"
                       : "bg-[#141414] text-gray-400 border-gray-800"
                   )}
                 >
