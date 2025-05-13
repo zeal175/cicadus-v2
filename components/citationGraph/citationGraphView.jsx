@@ -5,7 +5,7 @@ import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
 import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
-import{ PaperDetailsPopover } from "../paperDetails/paperDetailsPopover"
+import PaperDetailsPopover from "../paperDetails/paperDetailsPopover"
 
 export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode }) {
   const [data, setData] = useState(null)

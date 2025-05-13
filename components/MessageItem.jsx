@@ -334,131 +334,81 @@ const MessageItem = memo(({
       );
     }
 
-    const renderResearchResults = (content) => {
-      try {
-        // Check if content has "Research Summary" and papers
-        if (typeof content === 'string' && content.includes('Research Summary')) {
-          const sections = content.split('\n\n');
-          let summary = '';
-          const papers = [];
-          let currentPaper = null;
-
-          sections.forEach(section => {
-            if (section.includes('Research Summary')) {
-              // Extract summary
-              summary = section.replace('Research Summary', '').trim();
-            } else if (section.includes('Paper')) {
-              // Start a new paper
-              currentPaper = {};
-              const lines = section.split('\n');
-              
-              lines.forEach(line => {
-                line = line.trim();
-                if (line.startsWith('Title:')) {
-                  currentPaper.title = line.replace('Title:', '').trim();
-                } else if (line.startsWith('Authors:')) {
-                  currentPaper.author = line.replace('Authors:', '').trim();
-                } else if (line.startsWith('Year:')) {
-                  currentPaper.year = line.replace('Year:', '').trim();
-                } else if (line.startsWith('Link:')) {
-                  currentPaper.link = line.replace('Link:', '').trim();
-                } else if (line.startsWith('Summary:')) {
-                  currentPaper.abstract = line.replace('Summary:', '').trim();
-                } else if (line.includes('citations')) {
-                  // Extract citation count from text
-                  const citationMatch = line.match(/(\d+)\s+citations?/i);
-                  if (citationMatch) {
-                    currentPaper.citations = parseInt(citationMatch[1]);
-                  }
-                }
-              });
-              
-              if (currentPaper.title) {
-                // Set default citation count if not found
-                if (!currentPaper.citations) {
-                  currentPaper.citations = 0;
-                }
-                papers.push(currentPaper);
-              }
-            }
-          });
-
-          if (papers.length > 0) {
-            return renderPapers({
-              summary: summary,
-              papers: papers
-            });
-          }
-        }
-
-        // Handle existing formats
-        if (typeof content === 'object' && content.papers) {
-          return renderPapers(content);
-        }
-
-        if (typeof content === 'string' && content.trim().startsWith('{')) {
-          const data = JSON.parse(content);
-          if (data.papers && Array.isArray(data.papers)) {
-            return renderPapers(data);
-          }
-        }
-
-        // Default to markdown rendering
+    const renderMessageContent = () => {
+      // For user messages, always render as markdown
+      if (message.role === "user") {
         return (
-          <ReactMarkdown 
-            components={message.role === "user" ? userMarkdownComponents : markdownComponents}
-          >
-            {content}
-          </ReactMarkdown>
+          <div className="text-white/90 leading-relaxed">
+            <ReactMarkdown components={userMarkdownComponents}>
+              {message.content}
+            </ReactMarkdown>
+          </div>
         );
-      } catch (e) {
-        console.error('Error rendering research results:', e);
+      }
+      
+      // For assistant messages, check content type or try to detect it
+      const contentType = message.contentType || (isJsonString(message.content) ? "research" : "chat");
+      
+      if (contentType === "research") {
+        try {
+          const data = JSON.parse(message.content);
+          // Render summary first if available
+          return (
+            <div className="space-y-4">
+              {data.summary && (
+                <div className="text-gray-300 mb-4 p-4 bg-[#1A1A1A] rounded-lg">
+                  {data.summary}
+                </div>
+              )}
+              {/* Map through papers array and render each paper in an accordion */}
+              {Array.isArray(data.papers) && data.papers.map((paper, index) => (
+                <PaperAccordion 
+                  key={`${paper.title}-${index}`}
+                  paper={{
+                    title: paper.title || "Untitled",
+                    author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+                    year: paper.year || "N/A",
+                    abstract: paper.abstract || "No abstract available",
+                    citations: paper.citations,
+                    link: paper.url || paper.link,
+                    doi: paper.doi
+                  }}
+                  userQuery={message.userQuery || ""}
+                />
+              ))}
+            </div>
+          );
+        } catch (e) {
+          console.error("Failed to parse research response", e);
+          // Fallback to markdown if JSON parsing fails
+          return (
+            <div className="prose prose-invert max-w-none">
+              <ReactMarkdown components={markdownComponents}>
+                {message.content}
+              </ReactMarkdown>
+            </div>
+          );
+        }
+      } else {
+        // Regular chat message with markdown
         return (
-          <ReactMarkdown 
-            components={message.role === "user" ? userMarkdownComponents : markdownComponents}
-          >
-            {content}
-          </ReactMarkdown>
+          <div className="prose prose-invert max-w-none">
+            <ReactMarkdown components={markdownComponents}>
+              {message.content}
+            </ReactMarkdown>
+          </div>
         );
       }
     };
 
-    // Update renderPapers to handle empty papers array
-    const renderPapers = (data) => {
-      return (
-        <div className="space-y-4">
-          {data.summary && (
-            <div className="mb-6">
-              <h3 className="text-[#84CC16] text-sm font-medium mb-2">Research Summary</h3>
-              <p className="text-gray-200 whitespace-pre-wrap">{data.summary}</p>
-            </div>
-          )}
-          
-          <div>
-            <h3 className="text-[#84CC16] text-sm font-medium mb-3">
-              {data.papers.length > 0 
-                ? `Here's ${data.papers.length} papers that are best suited for your case:`
-                : "No papers found matching your criteria."}
-            </h3>
-            <div className="space-y-2">
-              {data.papers.map((paper, index) => (
-                <PaperAccordion 
-                  key={index} 
-                  paper={paper}
-                  userQuery={message.userQuery || message.content} // Pass user query from message
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Add narrative conclusion */}
-          <div className="mt-6 pt-4 border-t border-[#333]">
-            <p className="text-gray-300 text-sm italic">
-              {data.conclusion || "Based on these papers, you'll find valuable insights into your research area. Each paper offers unique perspectives and methodologies that could enhance your understanding."}
-            </p>
-          </div>
-        </div>
-      );
+    // Helper function to detect JSON strings
+    const isJsonString = (str) => {
+      try {
+        const result = JSON.parse(str);
+        return typeof result === 'object' && result !== null;
+      } catch (e) {
+        return false;
+      }
     };
 
     return (
@@ -470,7 +420,7 @@ const MessageItem = memo(({
             <div className={`${
                 message.role === "user" 
                     ? "inline-block bg-gradient-to-r from-[#2D2D2D] to-[#3D3D3D] text-white rounded-2xl rounded-tr-sm px-4 py-2 max-w-[80%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh]"
-                    : `bg-[#121213] rounded-xl p-4 ml-1 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
+                    : `bg-[#121213] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
                        ${message.role === "assistant" ? `transition-all duration-500 ease-in-out 
                        ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''}`
             }`}>
@@ -490,7 +440,7 @@ const MessageItem = memo(({
                         ? `transition-opacity duration-500 ease-in-out ${isVisible ? 'opacity-100' : 'opacity-0'}`
                         : ''
                     }>
-                        {renderResearchResults(message.content)}
+                        {renderMessageContent()}
                     </div>
                 )}
 

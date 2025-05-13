@@ -249,11 +249,36 @@ export function ChatForm() {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
 
+    let conversationId = currentConversationId;
+
+    // Define processResearchResponse here where it has access to conversationId
+    const processResearchResponse = (data) => {
+      // Ensure data has the expected structure, use defaults for missing properties
+      const formattedContent = {
+        papers: Array.isArray(data.papers) 
+          ? data.papers.map(paper => ({
+              title: paper.title || "Untitled",
+              author: Array.isArray(paper.authors) ? paper.authors.join(', ') : paper.author || "Unknown author",
+              year: paper.year || "",
+              abstract: paper.abstract || "No abstract available",
+              citation: paper.citation || ""
+            }))
+          : [] // Default to empty array if papers is not an array
+      };
+
+      return {
+        id: data.id || Date.now().toString(),
+        role: "assistant",
+        content: JSON.stringify(formattedContent),
+        conversation_id: conversationId,
+        contentType: "research" // Mark as research type for rendering
+      };
+    };
+
     // 1) Immediately switch layout out of "new chat"
     setConversationWasNew(false);
 
     // Prepare user message
-    let conversationId = currentConversationId;
     const userMessage = {
       id: Date.now().toString(),
       role: "user",
@@ -358,9 +383,21 @@ export function ChatForm() {
 
       const data = await response.json();
       console.log("📦 Response from /api/router:", data);
-      const assistantContent = data.content?.trim() || "No response received.";
-      setIsResearch(data.intent === "research"); // Update research state
-      let citationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
+      let assistantMessage;
+
+      if (data.intent === "research") {
+        // Process as research response
+        assistantMessage = processResearchResponse(data);
+      } else {
+        // Process as regular chat response
+        assistantMessage = {
+          id: data.id || Date.now().toString(),
+          role: "assistant",
+          content: data.content?.trim() || "No response received.",
+          conversation_id: conversationId,
+          contentType: "chat" // Mark as chat type for rendering
+        };
+      }
 
       // Handle citationTree intent or if tree is present in research result
       if (data.intent === "citationTree" && data.tree) {
@@ -380,29 +417,6 @@ export function ChatForm() {
         setCitationTreeData(data.citationTree);
         setIsSplitLayout(true);
       }
-
-      const processResearchResponse = (data) => {
-        // Assuming data.papers contains the research results
-        const formattedContent = {
-          summary: data.summary,
-          papers: data.papers.map(paper => ({
-            title: paper.title,
-            author: paper.authors.join(', '),
-            year: paper.year,
-            abstract: paper.abstract,
-            citation: paper.citation
-          }))
-        };
-
-        return {
-          id: data.id || Date.now().toString(),
-          role: "assistant",
-          content: JSON.stringify(formattedContent),
-          conversation_id: conversationId,
-        };
-      };
-
-      const assistantMessage = processResearchResponse(data);
 
       // 3) Replace placeholder with the assistant message in place
       setMessages((prev) =>

@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect, useState } from "react";
 import MessageItem from "@/components/MessageItem";
+import ReactMarkdown from "react-markdown";
 
 const MessageList = ({ 
   messages, 
@@ -46,6 +47,41 @@ const MessageList = ({
     
     setPrevMessageCount(messages.length);
   }, [messages, isGenerating, prevMessageCount]);
+
+  // Add a helper function to determine if content is JSON or plain text
+  const isJsonString = (str) => {
+    try {
+      const result = JSON.parse(str);
+      return typeof result === 'object' && result !== null;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  // Modify the message display logic
+  const renderMessageContent = (message) => {
+    // If the message has a content property and is a string
+    if (message.content && typeof message.content === 'string') {
+      // Try to parse it as JSON first
+      if (isJsonString(message.content)) {
+        // This is JSON content, render as before with accordion UI
+        // (your existing accordion UI rendering code)
+        return (
+          <AccordionComponent data={JSON.parse(message.content)} />
+        );
+      } else {
+        // This is plain text/markdown from a chat message, render with markdown
+        return (
+          <div className="prose prose-invert max-w-none">
+            <ReactMarkdown>{message.content}</ReactMarkdown>
+          </div>
+        );
+      }
+    }
+    
+    // Fallback for other content types
+    return <div>{String(message.content)}</div>;
+  };
 
   if (!messages || messages.length === 0) {
     return <div className="flex-1 flex items-center justify-center text-gray-500">No messages yet</div>;
