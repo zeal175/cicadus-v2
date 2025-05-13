@@ -352,30 +352,40 @@ const MessageItem = memo(({
       if (contentType === "research") {
         try {
           const data = JSON.parse(message.content);
-          // Render summary first if available
           return (
             <div className="space-y-4">
-              {data.summary && (
-                <div className="text-gray-300 mb-4 p-4 bg-[#1A1A1A] rounded-lg">
-                  {data.summary}
+              {/* Gemini's introduction */}
+              {data.prelude && (
+                <div className="text-gray-300 mb-6 leading-relaxed">
+                  {data.prelude}
                 </div>
               )}
-              {/* Map through papers array and render each paper in an accordion */}
-              {Array.isArray(data.papers) && data.papers.map((paper, index) => (
-                <PaperAccordion 
-                  key={`${paper.title}-${index}`}
-                  paper={{
-                    title: paper.title || "Untitled",
-                    author: paper.author || paper.authors?.join(', ') || "Unknown Author",
-                    year: paper.year || "N/A",
-                    abstract: paper.abstract || "No abstract available",
-                    citations: paper.citations,
-                    link: paper.url || paper.link,
-                    doi: paper.doi
-                  }}
-                  userQuery={message.userQuery || ""}
-                />
-              ))}
+
+              {/* Papers list */}
+              <div className="border-l-2 border-[#2A2A2A] pl-4 py-2">
+                {Array.isArray(data.papers) && data.papers.map((paper, index) => (
+                  <PaperAccordion 
+                    key={`${paper.title}-${index}`}
+                    paper={{
+                      title: paper.title || "Untitled",
+                      author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+                      year: paper.year || "N/A",
+                      abstract: paper.abstract || "No abstract available",
+                      citations: paper.citations,
+                      link: paper.url || paper.link,
+                      doi: paper.doi
+                    }}
+                    userQuery={message.userQuery || ""}
+                  />
+                ))}
+              </div>
+
+              {/* Gemini's conclusion */}
+              {data.conclusion && (
+                <div className="text-gray-300 mt-6 leading-relaxed">
+                  {data.conclusion}
+                </div>
+              )}
             </div>
           );
         } catch (e) {

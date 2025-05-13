@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import CitationGraphView from "@/components/citationGraph/citationGraphView"
 
 export default function CitationTreePopup({ open, onOpenChange, citationData, citationId }) {
@@ -47,7 +47,11 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="p-0 overflow-hidden sm:max-w-[90vw] max-h-[90vh]">
+      <DialogContent className="max-w-[90vw] max-h-[90vh] p-0 gap-0">
+        <DialogTitle className="sr-only">
+          Citation Tree View
+        </DialogTitle>
+        
         <div className="flex flex-col h-full bg-[#1e1e1e] text-white">
           {/* Graph */}
           <div className="flex-1 relative min-h-[80vh]">

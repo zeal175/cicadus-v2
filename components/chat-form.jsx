@@ -255,6 +255,7 @@ export function ChatForm() {
     const processResearchResponse = (data) => {
       // Ensure data has the expected structure, use defaults for missing properties
       const formattedContent = {
+        prelude: data.prelude || "Here are some relevant papers I found that might help you understand LLM foundation models:",
         papers: Array.isArray(data.papers) 
           ? data.papers.map(paper => ({
               title: paper.title || "Untitled",
@@ -263,7 +264,8 @@ export function ChatForm() {
               abstract: paper.abstract || "No abstract available",
               citation: paper.citation || ""
             }))
-          : [] // Default to empty array if papers is not an array
+          : [], // Default to empty array if papers is not an array
+        conclusion: data.conclusion || "These papers should give you a good foundation in understanding LLMs. Would you like me to explain any specific concepts from these papers in more detail?"
       };
 
       return {
