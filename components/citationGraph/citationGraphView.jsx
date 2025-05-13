@@ -3,9 +3,9 @@
 import { useState, useEffect, useRef } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw } from "lucide-react"
+import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
-import PaperDetails from "../paperDetails/paperDetails"
+import{ PaperDetailsPopover } from "../paperDetails/paperDetailsPopover"
 
 export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode }) {
   const [data, setData] = useState(null)
@@ -15,10 +15,13 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [graphWidth, setGraphWidth] = useState(800)
   const [graphHeight, setGraphHeight] = useState(600)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [popoverPosition, setPopoverPosition] = useState({ x: 0, y: 0 })
+  const [showPopover, setShowPopover] = useState(false)
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
+  const [isFullScreen, setIsFullScreen] = useState(false)
 
-  // Draw the Figma-like grid with white dots
+  // Draw the FigJam-like grid with dots
   useEffect(() => {
     if (canvasRef.current && graphWidth && graphHeight) {
       const canvas = canvasRef.current
@@ -33,8 +36,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
       // Set grid properties
       const gridSize = 40
-      const dotSize = 2
-      ctx.fillStyle = "rgba(255, 255, 255, 0.15)" // White with low opacity
+      const dotSize = 1.5
 
       // Draw the grid of dots
       for (let x = gridSize; x < graphWidth; x += gridSize) {
@@ -42,6 +44,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           // Draw a dot
           ctx.beginPath()
           ctx.arc(x, y, dotSize, 0, Math.PI * 2)
+          ctx.fillStyle = "rgba(255, 255, 255, 0.15)"
           ctx.fill()
         }
       }
@@ -67,6 +70,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setData(null)
     setError(null)
     setSelectedPaper(null)
+    setShowPopover(false)
     setRefreshKey((prev) => prev + 1)
   }, [citationId])
 
@@ -202,7 +206,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
-  const handleNodeSelect = (node) => {
+  const handleNodeSelect = (node, nodeX, nodeY) => {
     console.log("🧠 Node selected:", node)
 
     if (!node || !node.id) {
@@ -254,14 +258,20 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     console.log("Setting selected paper:", paperData)
     setSelectedPaper(paperData)
 
+    // Set popover position and show it
+    setPopoverPosition({ x: nodeX, y: nodeY })
+    setShowPopover(true)
+
     // Pass the selected node to the onSelectNode callback
     if (onSelectNode) {
       onSelectNode(paperData)
     }
   }
 
-  const handleNodeClick = (node) => {
+  const handleNodeClick = (node, x, y) => {
     setSelectedPaper(node)
+    setPopoverPosition({ x, y })
+    setShowPopover(true)
     if (onSelectNode) onSelectNode(node)
   }
 
@@ -274,6 +284,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       if (newData.tree) {
         setData(newData.tree)
         setRefreshKey((prev) => prev + 1)
+        // Ensure dot pattern is redrawn after data is loaded
+        setTimeout(() => {
+          drawDotPattern()
+        }, 100)
       } else {
         setError("No citation data available")
       }
@@ -284,8 +298,124 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
+  const closePopover = () => {
+    setShowPopover(false)
+  }
+
+  const toggleFullScreen = () => {
+    if (!document.fullscreenElement) {
+      // Enter fullscreen
+      if (containerRef.current.requestFullscreen) {
+        containerRef.current.requestFullscreen().catch(err => {
+          console.error(`Error attempting to enable fullscreen: ${err.message}`)
+        })
+      }
+    } else {
+      // Exit fullscreen
+      if (document.exitFullscreen) {
+        document.exitFullscreen()
+      }
+    }
+  }
+
+  // Monitor fullscreen changes
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullScreen(!!document.fullscreenElement)
+      // Allow the graph to redraw with new dimensions
+      setTimeout(() => {
+        setRefreshKey(prev => prev + 1)
+        // Ensure dot pattern is redrawn
+        drawDotPattern()
+      }, 100)
+    }
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    }
+  }, [])
+
+  // Separate the dot pattern drawing into its own function
+  const drawDotPattern = () => {
+    if (canvasRef.current && graphWidth && graphHeight) {
+      const canvas = canvasRef.current
+      const ctx = canvas.getContext("2d")
+
+      // Set canvas dimensions
+      canvas.width = graphWidth
+      canvas.height = graphHeight
+
+      // Clear canvas
+      ctx.clearRect(0, 0, graphWidth, graphHeight)
+
+      // Set grid properties
+      const gridSize = 40
+      const dotSize = 1.5
+
+      // Draw the grid of dots
+      for (let x = gridSize; x < graphWidth; x += gridSize) {
+        for (let y = gridSize; y < graphHeight; y += gridSize) {
+          // Draw a dot
+          ctx.beginPath()
+          ctx.arc(x, y, dotSize, 0, Math.PI * 2)
+          ctx.fillStyle = "rgba(255, 255, 255, 0.15)"
+          ctx.fill()
+        }
+      }
+    }
+  }
+
+  const handleZoomIn = () => {
+    // This is just a stub - you'll need to implement actual zoom functionality
+    console.log("Zoom in clicked")
+  }
+
+  const handleZoomOut = () => {
+    // This is just a stub - you'll need to implement actual zoom functionality
+    console.log("Zoom out clicked")
+  }
+
   return (
-    <div className="flex flex-col h-full w-full bg-[#1e1e1e]" ref={containerRef}>
+    <div className={`flex flex-col h-full w-full bg-[#1e1e1e] ${isFullScreen ? 'fixed inset-0 z-50' : ''}`} ref={containerRef}>
+      {/* Title bar */}
+      <div className="absolute top-4 left-4 z-20">
+        <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
+          {data?.title || "Untitled"}
+        </div>
+      </div>
+
+      {/* Controls bar */}
+      <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+        <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
+          <button 
+            onClick={handleZoomOut}
+            className="p-2 text-white hover:bg-[#404040] rounded-l-lg transition-colors"
+          >
+            <ZoomOut className="h-5 w-5" />
+          </button>
+          <span className="text-sm text-white px-2">100%</span>
+          <button 
+            onClick={handleZoomIn}
+            className="p-2 text-white hover:bg-[#404040] transition-colors"
+          >
+            <ZoomIn className="h-5 w-5" />
+          </button>
+          <button
+            onClick={handleRefresh}
+            className="p-2 text-white hover:bg-[#404040] transition-colors"
+          >
+            <RefreshCw className="h-5 w-5" />
+          </button>
+          <button 
+            onClick={toggleFullScreen}
+            className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors"
+          >
+            {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+
       {loading ? (
         <div className="flex flex-1 items-center justify-center">
           <CircularProgress className="w-8 h-8 text-white" />
@@ -307,9 +437,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           </Button>
         </div>
       ) : data ? (
-        <div className="flex flex-1 flex-col lg:flex-row w-full h-full">
-          <div className="flex-1 border-r border-white/20 relative">
-            {/* Canvas grid with white dots */}
+        <div className="flex flex-1 w-full h-full">
+          <div className="flex-1 relative">
+            {/* Canvas grid with dots */}
             <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full pointer-events-none z-0" />
 
             {/* Graph visualization */}
@@ -322,32 +452,14 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                 onNodeClick={handleNodeClick}
                 zoomLevel={zoomLevel}
                 ref={canvasRef}
-                nodeColor="white"
-                linkColor="rgba(255, 255, 255, 0.3)"
               />
             </div>
 
-            {/* Canvas controls */}
-            <div className="absolute bottom-4 right-4 flex gap-2 z-20">
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-[#1e1e1e]/80 border-white/40 text-white hover:bg-white/10 backdrop-blur-sm"
-                onClick={handleRefresh}
-                disabled={loading}
-                title="Refresh citation data (bypass cache)"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </Button>
-            </div>
+            {/* Paper details popover */}
+            {showPopover && selectedPaper && (
+              <PaperDetailsPopover paper={selectedPaper} position={popoverPosition} onClose={closePopover} />
+            )}
           </div>
-          {selectedPaper && (
-            <div className="w-full lg:w-1/3 xl:w-1/4 overflow-y-auto border-t lg:border-t-0 border-white/20 bg-[#1e1e1e]">
-              <div className="p-4">
-                <PaperDetails paper={selectedPaper} />
-              </div>
-            </div>
-          )}
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-center text-white/70">No citation data available</div>

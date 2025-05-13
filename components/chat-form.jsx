@@ -88,10 +88,19 @@ export function ChatForm() {
           setConversationWasNew(true);
           setCitationId(null);
         } else {
-          const latest = convs[0];
+          // Get saved conversation ID from localStorage
+          const savedConversationId = localStorage.getItem('currentConversationId');
+          
+          // Check if the saved conversation still exists in the user's conversations
+          const savedConversationExists = savedConversationId && 
+            convs.some(conv => conv.id === savedConversationId);
+          
+          // Either use the saved conversation or fall back to the latest one
+          const conversationId = savedConversationExists ? savedConversationId : convs[0].id;
+          
           setConversations(convs);
-          setCurrentConversationId(latest.id);
-          const msgs = await chatService.getConversation(latest.id);
+          setCurrentConversationId(conversationId);
+          const msgs = await chatService.getConversation(conversationId);
           setMessages(msgs);
           setConversationWasNew(msgs.length === 0);
         }
@@ -147,6 +156,12 @@ export function ChatForm() {
     container.addEventListener('scroll', handleScroll);
     return () => container.removeEventListener('scroll', handleScroll);
   }, []);
+
+  useEffect(() => {
+    if (currentConversationId) {
+      localStorage.setItem('currentConversationId', currentConversationId);
+    }
+  }, [currentConversationId]);
 
   const loadConversations = async () => {
     try {

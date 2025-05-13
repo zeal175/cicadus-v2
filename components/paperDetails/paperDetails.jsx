@@ -39,6 +39,32 @@ export default function PaperDetails({ paper }) {
   const displayAuthors = formatAuthors(paper.authors)
   const displayYear = paper.year || "Unknown year"
 
+  // FigJam-style color based on relationship type
+  let relationshipColor = "#FF7262" // Default red for background
+
+  if (paper.relationship?.type) {
+    switch (paper.relationship.type) {
+      case "methodology":
+        relationshipColor = "#00A3FF"
+        break // Blue
+      case "improvement":
+        relationshipColor = "#00CF9D"
+        break // Green
+      case "application":
+        relationshipColor = "#FFB800"
+        break // Yellow
+      case "validation":
+        relationshipColor = "#9747FF"
+        break // Purple
+      case "comparison":
+        relationshipColor = "#FF66C4"
+        break // Pink
+      case "critique":
+        relationshipColor = "#7C5CFF"
+        break // Violet
+    }
+  }
+
   return (
     <div className="text-gray-200 flex flex-col h-full">
       <h2 className="text-xl font-semibold text-white mb-2">{displayTitle}</h2>
@@ -82,19 +108,27 @@ export default function PaperDetails({ paper }) {
           </Button>
         )}
 
-        {/* Enhanced relationship display with better handling of different data structures */}
+        {/* Enhanced relationship display with FigJam styling */}
         {(!!paper.relationship?.type || !!paper.relationship?.relationshipType) && (
           <div className="pt-2 border-t border-white/20 mt-3">
             <h3 className="text-sm font-medium text-gray-400 mb-1">Semantic Relationship</h3>
-            <div className="text-sm text-white">
-              <span className="capitalize font-semibold">
+            <div
+              className="text-sm p-2 rounded-md"
+              style={{
+                backgroundColor: `${relationshipColor}20`,
+                borderLeft: `3px solid ${relationshipColor}`,
+              }}
+            >
+              <span className="capitalize font-semibold" style={{ color: relationshipColor }}>
                 {paper.relationship.type || paper.relationship.relationshipType}
               </span>
-              {paper.relationship.reason
-                ? `: ${paper.relationship.reason}`
-                : paper.relationship.explanation
-                  ? `: ${paper.relationship.explanation}`
-                  : ""}
+              {paper.relationship.reason ? (
+                <span className="text-white/80">{`: ${paper.relationship.reason}`}</span>
+              ) : paper.relationship.explanation ? (
+                <span className="text-white/80">{`: ${paper.relationship.explanation}`}</span>
+              ) : (
+                ""
+              )}
             </div>
           </div>
         )}
