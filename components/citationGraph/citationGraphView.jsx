@@ -3,9 +3,10 @@
 import { useState, useEffect, useRef } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react"
+import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsPopover from "../paperDetails/paperDetailsPopover"
+import { Dock, DockIcon } from "src/components/magicui/dock"
 
 const GRID_CONFIG = {
   baseSize: 40,  // Base grid size in pixels
@@ -26,6 +27,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
   const [isFullScreen, setIsFullScreen] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [position, setPosition] = useState({ x: 0, y: 0 })
 
   // Update the drawDotPattern function
   const drawDotPattern = () => {
@@ -396,15 +399,18 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     };
   }, []);
 
-  const handleZoomIn = () => {
-    // This is just a stub - you'll need to implement actual zoom functionality
-    console.log("Zoom in clicked")
-  }
+  const handleZoom = (delta) => {
+    setZoom(prev => {
+      const newZoom = prev + delta;
+      return Math.min(Math.max(0.5, newZoom), 2); // Limit zoom between 0.5x and 2x
+    });
+  };
 
-  const handleZoomOut = () => {
-    // This is just a stub - you'll need to implement actual zoom functionality
-    console.log("Zoom out clicked")
-  }
+  const handleReset = () => {
+    setZoom(1);
+    setPosition({ x: 0, y: 0 });
+    drawDotPattern();
+  };
 
   return (
     <div 
@@ -439,14 +445,14 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
         <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
           <button 
-            onClick={handleZoomOut}
+            onClick={() => handleZoom(-0.1)}
             className="p-2 text-white hover:bg-[#404040] rounded-l-lg transition-colors"
           >
             <ZoomOut className="h-5 w-5" />
           </button>
           <span className="text-sm text-white px-2">100%</span>
           <button 
-            onClick={handleZoomIn}
+            onClick={() => handleZoom(0.1)}
             className="p-2 text-white hover:bg-[#404040] transition-colors"
           >
             <ZoomIn className="h-5 w-5" />
@@ -502,6 +508,35 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         ) : (
           <div className="flex flex-1 items-center justify-center text-white/70">No citation data available</div>
         )}
+      </div>
+
+      {/* Add Dock at the bottom */}
+      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
+        <Dock>
+          <DockIcon onClick={() => handleZoom(-0.1)}>
+            <ZoomOut className="w-5 h-5 text-white/80" />
+          </DockIcon>
+          
+          <DockIcon onClick={() => handleZoom(0.1)}>
+            <ZoomIn className="w-5 h-5 text-white/80" />
+          </DockIcon>
+          
+          <DockIcon onClick={handleReset}>
+            <Home className="w-5 h-5 text-white/80" />
+          </DockIcon>
+          
+          <DockIcon onClick={handleRefresh}>
+            <RefreshCw className="w-5 h-5 text-white/80" />
+          </DockIcon>
+          
+          <DockIcon onClick={toggleFullScreen}>
+            {isFullScreen ? (
+              <Minimize2 className="w-5 h-5 text-white/80" />
+            ) : (
+              <Maximize2 className="w-5 h-5 text-white/80" />
+            )}
+          </DockIcon>
+        </Dock>
       </div>
 
       {/* Paper details popover */}

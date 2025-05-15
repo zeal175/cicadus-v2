@@ -21,6 +21,12 @@ const nextConfig = {
     parallelServerBuildTraces: true,
     parallelServerCompiles: true,
   },
+  webpack: (config, { isServer }) => {
+    // Ensure pdfjs-dist works with webpack
+    config.resolve.alias.canvas = false;
+    
+    return config;
+  },
 }
 
 mergeConfig(nextConfig, userConfig)
