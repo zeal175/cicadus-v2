@@ -74,8 +74,9 @@ export async function POST(request) {
     
       const url = new URL("http://localhost/api/citations/tree");
     
-      // 🧠 Fetch relevant papers
-      const papers = await getPaperResults(message);
+      // 🧠 Fetch relevant papers using just the topic
+      const searchTopic = topic || message; // Fallback to message if no topic
+      const papers = await getPaperResults(searchTopic.trim()); // Use topic directly
       console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
     
       // If we have an arXiv paper, use it directly
