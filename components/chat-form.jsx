@@ -776,19 +776,19 @@ export function ChatForm() {
       <div className="min-h-screen flex flex-col sm:flex-row relative">
 
         {/* Header with buttons - Always visible */}
-        <div className="fixed top-2 left-2 z-50 flex justify-around items-center gap-4 p-2">
+        <div className="fixed top-2 left-2 z-50 flex justify-between items-center gap-36 p-2">
           {/* Sidebar Toggle */}
           <button
             onClick={() => setSidebarCollapsed(prev => !prev)}
-            className="p-3 rounded-xl bg-[#282928] hover:bg-[#3A3A3A] transition-colors"
+            className="p-3 rounded-3xl hover:bg-[#3A3A3A] transition-colors"
           >
-            <Menu className="h-5 w-5 text-gray-300" />
+            <Menu className="h-4 w-4 text-gray-300" />
           </button>
 
           {/* New Chat Button - Always visible */}
           <button
             onClick={createNewChat}
-            className="p-3 rounded-xl bg-[#282928] hover:bg-[#3A3A3A] transition-colors"
+            className="p-3 rounded-3xl  hover:bg-[#3A3A3A] transition-colors"
           >
             <svg 
               stroke="currentColor" 
@@ -913,13 +913,13 @@ export function ChatForm() {
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-lime-300 to-green-500 font-semibold mb-8">
-                  Welcome Scholar
+              <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-[#D6FF77] via-[#77FFB3] to-[#77FFF0] font-medium mb-8 tracking-wide">
+              Welcome Scholar
                 </h1>
                 <div className="w-full max-w-3xl relative">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-gray-500/70"
+                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-neutral-700"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -944,7 +944,7 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask anything"
+                      placeholder="Ask Cicadus"
                       className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
                       rows={1}
                       onKeyDown={(e) => {
@@ -974,10 +974,10 @@ export function ChatForm() {
                           <button
                             type="button"
                             onClick={() => handleShowCitationTree(citationId)}
-                            className="flex items-center gap-1 p-1 hover:bg-gray-800 rounded-md"
+                            className="flex items-center gap-1 p-1 hover:bg-neutral-700 rounded-md"
                           >
-                            <SearchIcon className="h-5 w-5 text-gray-400" />
-                            <span className="text-sm text-gray-400">Show Tree</span>
+                            <SearchIcon className="h-5 w-5 text-neutral-700" />
+                            <span className="text-sm text-neutral-700">Show Tree</span>
                           </button>
                         )}
                       </div>
@@ -1143,7 +1143,7 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask anything"
+                      placeholder="Ask Cicadus"
                       className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
                       rows={1}
                       onKeyDown={(e) => {
