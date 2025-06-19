@@ -84,7 +84,7 @@ const MessageList = ({
   };
 
   if (!messages || messages.length === 0) {
-    return <div className="flex-1 flex items-center justify-center text-gray-500">No messages yet</div>;
+    return <div className="flex-1 flex items-center justify-center text-white">No messages yet</div>;
   }
 
   return (

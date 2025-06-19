@@ -4,6 +4,7 @@ import { POST as handleResearch } from "@/app/api/research/route";
 import { GET as handleCitationTree } from "@/app/api/citations/tree/route";
 import { supabase } from "@/lib/supabase";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
+import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 
 
 export async function POST(request) {
@@ -42,9 +43,10 @@ export async function POST(request) {
     if (intent === "research") {
       if (needsClarification) {
         console.log("❓ Needs clarification before proceeding with research.");
+        const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
         return NextResponse.json({
           role: "assistant",
-          content: "Could you please clarify the research topic you're interested in?",
+          content: clarificationQuestion,
           intent,
           id: crypto.randomUUID()
         });

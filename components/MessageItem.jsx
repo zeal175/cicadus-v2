@@ -139,7 +139,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
 
   return (
     <>
-      <div className={`border rounded-lg mb-2 overflow-hidden transition-all duration-300 ${
+      <div className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
         isOpen ? 'border-[#84CC16]' : 'border-[#333]'
       }`}>
         <div className="flex items-center justify-between p-3 hover:bg-[#282928] transition-colors">
@@ -382,7 +382,7 @@ const MessageItem = memo(({
 
               {/* Gemini's conclusion */}
               {data.conclusion && (
-                <div className="text-gray-300 mt-6 leading-relaxed">
+                <div className="text-white mt-6 leading-relaxed">
                   {data.conclusion}
                 </div>
               )}
@@ -402,7 +402,7 @@ const MessageItem = memo(({
       } else {
         // Regular chat message with markdown
         return (
-          <div className="prose prose-invert max-w-none">
+          <div className="prose prose-invert text-white font-poppins max-w-none">
             <ReactMarkdown components={markdownComponents}>
               {message.content}
             </ReactMarkdown>
@@ -455,7 +455,7 @@ const MessageItem = memo(({
                 )}
 
                 {message.role === "assistant" && (
-                    <div className="flex space-x-2 mt-2 text-gray-300 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                    <div className="flex space-x-2 mt-4 text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200">
                         {/* Your copy / thumbs buttons */}
                     </div>
                 )}

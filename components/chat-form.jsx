@@ -387,11 +387,11 @@ export function ChatForm() {
       console.log("📦 Response from /api/router:", data);
       let assistantMessage;
 
-      if (data.intent === "research") {
+      if (data.intent === "research" && data.papers) {
         // Process as research response
         assistantMessage = processResearchResponse(data);
       } else {
-        // Process as regular chat response
+        // Process as regular chat response (this includes clarifications for research)
         assistantMessage = {
           id: data.id || Date.now().toString(),
           role: "assistant",

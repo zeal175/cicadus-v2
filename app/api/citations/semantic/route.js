@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { buildCitationTree } from "@/lib/paper_search/citationGraph";
 import {
-  analyzeRelationships,
+  analyzeCitationRelationship,
   formatRelationshipsForTree,
 } from "@/lib/paper_search/geminiRelationshipAnalyzer";
 import { 
@@ -45,7 +45,51 @@ export async function GET(request) {
       id: c.id || `child-${i}`
     }));
 
-    const enrichedChildren = await analyzeRelationships(root, children);
+    // Analyze relationships for each child individually
+    const relationshipPromises = children.map(child => {
+      // ONLY analyze if we have a specific context from the PDF body.
+      if (child.context) {
+        const prompt = `Analyze the relationship where a parent paper cites a child paper.
+        
+        Parent Paper: { title: "${root.title}" }
+        Child Paper: { title: "${child.title}", abstract: "${child.abstract}" }
+
+        Context: The parent paper mentions the child paper in this specific context: "${child.context}"
+
+        Based ONLY on the provided context, what is the primary relationship? Respond in JSON with a single "relationship" object containing "type", "description", "sentiment", "confidence", and "relevantContext".
+        The "type" MUST be one of: background, methodology, comparison, builds_upon, critique. If the context is insufficient, respond with "unknown".`;
+        
+        return analyzeCitationRelationship(prompt);
+      } else {
+        // If no context, return a default "unknown" relationship without calling the AI.
+        return Promise.resolve({ 
+          relationship: { 
+            type: "unknown", 
+            description: "No specific context was found in the parent paper's body." 
+          } 
+        });
+      }
+    });
+
+    const relationships = await Promise.all(relationshipPromises);
+    
+    console.log("\n🔍 Final Relationship Analysis Results:");
+    relationships.forEach((rel, index) => {
+        const child = children[index];
+        const type = rel?.relationship?.type || 'unknown';
+        if (type === 'unknown') {
+            const reason = child.context ? "AI analysis of the provided context was inconclusive." : "No specific citation context was found in the PDF.";
+            console.log(`⚠️ For "${child.title}": Relationship is UNKNOWN. Reason: ${reason}`);
+        } else {
+            console.log(`✅ For "${child.title}": Found relationship type -> ${type.toUpperCase()}`);
+        }
+    });
+
+    const enrichedChildren = children.map((child, index) => ({
+      ...child,
+      relationship: relationships[index]?.relationship || null
+    }));
+
     const formattedTree = formatRelationshipsForTree(root, enrichedChildren);
 
     // Save to cache

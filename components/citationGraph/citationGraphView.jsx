@@ -16,6 +16,7 @@ const GRID_CONFIG = {
 
 export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode }) {
   const [data, setData] = useState(null)
+  const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [selectedPaper, setSelectedPaper] = useState(null)
@@ -124,6 +125,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     if (!citationId) return
     console.log("🔁 Citation ID changed:", citationId)
     setData(null)
+    setRawTreeData(null)
     setError(null)
     setSelectedPaper(null)
     setShowPopover(false)
@@ -132,9 +134,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   useEffect(() => {
     if (citationData) {
-      const treeData = citationData.tree || citationData
-      console.log("📥 Processing injected citationData...", treeData)
-      processData(treeData)
+      console.log("📥 Processing injected citationData...", citationData)
+      setRawTreeData(citationData)
+      processData(citationData)
     }
   }, [citationData, refreshKey])
 
@@ -161,6 +163,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     const meta = node.metadata || {}
     const actual = { ...meta, ...node } // node last = takes priority
 
+    // Handle potentially nested relationship object
+    const relationshipData = actual.relationship?.relationship || actual.relationship;
+
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
     const title = actual.title || id || "Untitled Paper"
 
@@ -176,7 +181,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       citations: actual.citations ?? 0,
       year: actual.year || "",
       url: actual.url || "#",
-      relationship: node.relationship || null,
+      // Assign null to parent, and handle default for children
+      relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
       isParent,
       index,
     }
@@ -185,13 +191,21 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const processData = (rawInput) => {
     try {
       const tree = rawInput?.tree || rawInput
+      const relationships = rawInput?.relationships || {};
       console.log("📦 Raw tree data received:", tree)
 
       const parentNode = processNode(tree, true)
       const children = Array.isArray(tree.children) ? tree.children : []
 
       console.log(`🧵 Found ${children.length} child nodes in tree`)
-      const childNodes = children.map((c, i) => processNode(c, false, i)).filter(Boolean)
+      const childNodes = children.map((c, i) => {
+        const nodeWithRelationship = { ...c };
+        // Check for external relationship and assign it if it exists
+        if (relationships[c.id]) {
+          nodeWithRelationship.relationship = relationships[c.id];
+        }
+        return processNode(nodeWithRelationship, false, i)
+      }).filter(Boolean)
 
       const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
 
@@ -211,8 +225,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       const links = childNodes.map((child) => ({
         source: parentNode.id,
         target: child.id,
-        relationship: child.relationship,
-        type: child.relationship?.type || "background",
+        type: child.relationship?.type,
+        description: child.relationship?.description,
       }))
 
       console.log("✅ Nodes prepared for graph:", uniqueNodes)
@@ -255,7 +269,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       const raw = await res.json()
       console.log("📬 API response:", raw)
       if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
-      processData(raw.tree || raw)
+      setRawTreeData(raw)
+      processData(raw)
     } catch (err) {
       setError(`Failed to load citation data: ${err.message}`)
       setLoading(false)
@@ -332,27 +347,31 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   }
 
   const handleRefresh = async () => {
-    setLoading(true)
-    setError(null)
+    console.log("♻️ Forcing graph refresh from server to get latest relationship data.");
+    setLoading(true);
+    setError(null);
     try {
-      const response = await fetch(`/api/citations/tree?id=${citationId}&refresh=true`)
-      const newData = await response.json()
-      if (newData.tree) {
-        setData(newData.tree)
-        setRefreshKey((prev) => prev + 1)
-        // Ensure dot pattern is redrawn after data is loaded
-        setTimeout(() => {
-          drawDotPattern()
-        }, 100)
+      const response = await fetch(`/api/citations/semantic?id=${citationId}&refresh=true`);
+      if (!response.ok) {
+        throw new Error(`API Error: ${response.status} ${await response.text()}`);
+      }
+      const newData = await response.json();
+
+      if (newData) {
+        setRawTreeData(newData); // Update cache
+        processData(newData); // Process and render new data
+        setRefreshKey((prev) => prev + 1);
+        setTimeout(() => drawDotPattern(), 100);
       } else {
-        setError("No citation data available")
+        setError("No citation data available after refresh.");
       }
     } catch (err) {
-      setError(err.message)
+      console.error("Failed to refresh citation data:", err);
+      setError(err.message);
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
 
   const closePopover = () => {
     setShowPopover(false)
