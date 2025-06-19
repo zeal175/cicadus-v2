@@ -1,11 +1,11 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
 import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
-import PaperDetailsPopover from "../paperDetails/paperDetailsPopover"
+import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
 
 const GRID_CONFIG = {
@@ -23,8 +23,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [graphWidth, setGraphWidth] = useState(800)
   const [graphHeight, setGraphHeight] = useState(600)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [popoverPosition, setPopoverPosition] = useState({ x: 0, y: 0 })
-  const [showPopover, setShowPopover] = useState(false)
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
   const [isFullScreen, setIsFullScreen] = useState(false)
@@ -128,7 +126,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setRawTreeData(null)
     setError(null)
     setSelectedPaper(null)
-    setShowPopover(false)
     setRefreshKey((prev) => prev + 1)
   }, [citationId])
 
@@ -154,10 +151,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   }, [citationData])
 
   const processNode = (node, isParent = false, index = 0) => {
-    console.log("🔍 Raw node:", node)
-    console.log("🔍 node.title:", node.title)
-    console.log("🔍 node.metadata?.title:", node.metadata?.title)
-
     if (!node || typeof node !== "object") return null
 
     const meta = node.metadata || {}
@@ -192,12 +185,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     try {
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
-      console.log("📦 Raw tree data received:", tree)
-
+      
       const parentNode = processNode(tree, true)
       const children = Array.isArray(tree.children) ? tree.children : []
 
-      console.log(`🧵 Found ${children.length} child nodes in tree`)
       const childNodes = children.map((c, i) => {
         const nodeWithRelationship = { ...c };
         // Check for external relationship and assign it if it exists
@@ -209,28 +200,12 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
       const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
 
-      // Arrange nodes in circle + randomize slightly
-      const centerX = graphWidth / 2
-      const centerY = graphHeight / 2
-      const radius = Math.min(graphWidth, graphHeight) / 2.5
-
-      uniqueNodes.forEach((node, i) => {
-        const angle = (2 * Math.PI * i) / uniqueNodes.length
-        node.x = centerX + radius * Math.cos(angle)
-        node.y = centerY + radius * Math.sin(angle)
-        node.x += (Math.random() - 0.5) * 20
-        node.y += (Math.random() - 0.5) * 20
-      })
-
       const links = childNodes.map((child) => ({
         source: parentNode.id,
         target: child.id,
         type: child.relationship?.type,
         description: child.relationship?.description,
       }))
-
-      console.log("✅ Nodes prepared for graph:", uniqueNodes)
-      console.log("🔗 Links prepared:", links)
 
       setData({
         id: parentNode.id,
@@ -259,7 +234,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setLoading(true)
     setError(null)
     try {
-      console.log(`🌐 Fetching citation tree for: ${citationId}${forceRefresh ? " (force refresh)" : ""}`)
       const url = forceRefresh
         ? `/api/citations/semantic?id=${citationId}&refresh=true`
         : `/api/citations/semantic?id=${citationId}`
@@ -267,7 +241,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       const res = await fetch(url)
       if (!res.ok) throw new Error(await res.text())
       const raw = await res.json()
-      console.log("📬 API response:", raw)
       if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
       setRawTreeData(raw)
       processData(raw)
@@ -277,77 +250,22 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
-  const handleNodeSelect = (node, nodeX, nodeY) => {
-    console.log("🧠 Node selected:", node)
-
+  const handleNodeClick = useCallback((node) => {
     if (!node || !node.id) {
-      console.error("Invalid node data received in handleNodeSelect:", node)
+      console.error("Invalid node data received in handleNodeClick:", node)
       return
     }
-
-    // Find the node data from either nodes or children arrays
-    let nodeData = null
-
-    // First try to find in nodes array
-    if (data?.nodes && Array.isArray(data.nodes)) {
-      nodeData = data.nodes.find((n) => n.id === node.id)
+    const nodeData = data?.nodes.find((n) => n.id === node.id);
+    if (nodeData) {
+      setSelectedPaper(nodeData);
+      if (onSelectNode) onSelectNode(nodeData);
+    } else {
+      setSelectedPaper(node);
+      if (onSelectNode) onSelectNode(node);
     }
-
-    // If not found, try to find in children array
-    if (!nodeData && data?.children && Array.isArray(data.children)) {
-      nodeData = data.children.find((n) => n.id === node.id)
-    }
-
-    // If still not found, use the node itself as fallback
-    if (!nodeData) {
-      console.warn("Node data not found in nodes or children arrays:", node.id)
-      nodeData = node
-    }
-
-    console.log("Found node data:", nodeData)
-
-    // Create a complete paper object with all necessary properties
-    const paperData = {
-      ...nodeData,
-      id: node.id,
-      title: nodeData.title || node.title || "Unknown Title",
-      abstract: nodeData.abstract || node.abstract || "No abstract available",
-      authors: nodeData.authors || node.authors || [],
-      year: nodeData.year || node.year || "",
-      citations: nodeData.citations || node.citations || 0,
-      url: nodeData.url || node.url || "#",
-      x: node.x,
-      y: node.y,
-      vx: node.vx,
-      vy: node.vy,
-      index: node.index,
-      // Ensure relationship data is preserved
-      relationship: nodeData.relationship || node.relationship || null,
-      metadata: nodeData.metadata || node.metadata || {},
-    }
-
-    console.log("Setting selected paper:", paperData)
-    setSelectedPaper(paperData)
-
-    // Set popover position and show it
-    setPopoverPosition({ x: nodeX, y: nodeY })
-    setShowPopover(true)
-
-    // Pass the selected node to the onSelectNode callback
-    if (onSelectNode) {
-      onSelectNode(paperData)
-    }
-  }
-
-  const handleNodeClick = (node, x, y) => {
-    setSelectedPaper(node)
-    setPopoverPosition({ x, y })
-    setShowPopover(true)
-    if (onSelectNode) onSelectNode(node)
-  }
+  }, [data, onSelectNode])
 
   const handleRefresh = async () => {
-    console.log("♻️ Forcing graph refresh from server to get latest relationship data.");
     setLoading(true);
     setError(null);
     try {
@@ -373,8 +291,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   };
 
-  const closePopover = () => {
-    setShowPopover(false)
+  const closeSidebar = () => {
+    setSelectedPaper(null)
   }
 
   const toggleFullScreen = () => {
@@ -433,34 +351,23 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   return (
     <div 
-      className={`flex flex-col relative ${
+      className={`relative ${
         isFullScreen 
           ? 'fixed inset-0 w-screen h-screen z-50' 
           : 'h-full w-full'
-      } bg-[#1e1e1e]`} 
+      } bg-[#1e1e1e]`}
       ref={containerRef}
     >
-      {/* Background canvas */}
       <canvas 
         ref={canvasRef} 
         className="absolute inset-0 w-full h-full"
-        style={{ 
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          pointerEvents: 'none',
-          zIndex: 1
-        }}
+        style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', zIndex: 1 }}
       />
-
-      {/* Title bar */}
       <div className="absolute top-4 left-4 z-20">
         <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
           {data?.title || "Untitled"}
         </div>
       </div>
-
-      {/* Controls bar */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
         <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
           <button 
@@ -469,43 +376,32 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           >
             <ZoomOut className="h-5 w-5" />
           </button>
-          <span className="text-sm text-white px-2">100%</span>
+          <span className="text-sm text-white px-2">{Math.round(zoom * 100)}%</span>
           <button 
             onClick={() => handleZoom(0.1)}
             className="p-2 text-white hover:bg-[#404040] transition-colors"
           >
             <ZoomIn className="h-5 w-5" />
           </button>
-          <button
-            onClick={handleRefresh}
-            className="p-2 text-white hover:bg-[#404040] transition-colors"
-          >
+          <button onClick={handleRefresh} className="p-2 text-white hover:bg-[#404040] transition-colors">
             <RefreshCw className="h-5 w-5" />
           </button>
-          <button 
-            onClick={toggleFullScreen}
-            className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors"
-          >
+          <button onClick={toggleFullScreen} className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors">
             {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </button>
         </div>
       </div>
-
-      {/* Graph content */}
-      <div className="relative flex-1 z-10">
+      <div className="relative w-full h-full z-10">
         {loading ? (
-          <div className="flex flex-1 items-center justify-center">
+          <div className="flex w-full h-full items-center justify-center">
             <CircularProgress className="w-8 h-8 text-white" />
             <span className="ml-2 text-white/70">Loading citation data...</span>
           </div>
         ) : error ? (
-          <div className="flex flex-1 items-center justify-center flex-col">
+          <div className="flex w-full h-full items-center justify-center flex-col">
             <div className="text-red-500 mb-4">{error}</div>
             <Button
-              onClick={() => {
-                setRefreshKey((prev) => prev + 1)
-                fetchData(true) // Force refresh from API
-              }}
+              onClick={() => fetchData(true)}
               variant="outline"
               size="sm"
               className="border-white text-white hover:bg-white/10"
@@ -514,56 +410,33 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </Button>
           </div>
         ) : data ? (
-          <div className="relative w-full h-full">
-            <CitationForceGraph
-              key={`graph-view-${refreshKey}`}
-              data={data}
-              width={graphWidth}
-              height={graphHeight}
-              onNodeClick={handleNodeClick}
-              zoomLevel={zoomLevel}
-            />
-          </div>
+          <CitationForceGraph
+            key={`graph-view-${refreshKey}`}
+            data={data}
+            width={graphWidth}
+            height={graphHeight}
+            onNodeClick={handleNodeClick}
+            zoomLevel={zoomLevel}
+          />
         ) : (
-          <div className="flex flex-1 items-center justify-center text-white/70">No citation data available</div>
+          <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
         )}
       </div>
-
-      {/* Add Dock at the bottom */}
       <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
         <Dock>
-          <DockIcon onClick={() => handleZoom(-0.1)}>
-            <ZoomOut className="w-5 h-5 text-white/80" />
-          </DockIcon>
-          
-          <DockIcon onClick={() => handleZoom(0.1)}>
-            <ZoomIn className="w-5 h-5 text-white/80" />
-          </DockIcon>
-          
-          <DockIcon onClick={handleReset}>
-            <Home className="w-5 h-5 text-white/80" />
-          </DockIcon>
-          
-          <DockIcon onClick={handleRefresh}>
-            <RefreshCw className="w-5 h-5 text-white/80" />
-          </DockIcon>
-          
-          <DockIcon onClick={toggleFullScreen}>
-            {isFullScreen ? (
-              <Minimize2 className="w-5 h-5 text-white/80" />
-            ) : (
-              <Maximize2 className="w-5 h-5 text-white/80" />
-            )}
-          </DockIcon>
+          <DockIcon onClick={() => handleZoom(-0.1)}><ZoomOut className="w-5 h-5 text-white/80" /></DockIcon>
+          <DockIcon onClick={() => handleZoom(0.1)}><ZoomIn className="w-5 h-5 text-white/80" /></DockIcon>
+          <DockIcon onClick={handleReset}><Home className="w-5 h-5 text-white/80" /></DockIcon>
+          <DockIcon onClick={handleRefresh}><RefreshCw className="w-5 h-5 text-white/80" /></DockIcon>
+          <DockIcon onClick={toggleFullScreen}>{isFullScreen ? <Minimize2 className="w-5 h-5 text-white/80" /> : <Maximize2 className="w-5 h-5 text-white/80" />}</DockIcon>
         </Dock>
       </div>
 
       {/* Paper details popover */}
-      {showPopover && selectedPaper && (
-        <PaperDetailsPopover 
-          paper={selectedPaper} 
-          position={popoverPosition} 
-          onClose={closePopover} 
+      {selectedPaper && (
+        <PaperDetailsSidebar 
+          paper={selectedPaper}
+          onClose={closeSidebar} 
         />
       )}
     </div>
