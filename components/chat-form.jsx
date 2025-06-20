@@ -5,7 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
-import { Menu, ArrowDown } from "lucide-react";
+import { Menu, ArrowDown, Settings, FilePenLine, User, Bot, ShieldCheck } from "lucide-react";
 import "../styles/animations.css";
 import MessageList from "@/components/MessageList";
 import {
@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
 import { TypingAnimation } from "@/components/typing-animation";
@@ -672,7 +673,7 @@ export function ChatForm() {
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-[#121213] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
+        <code className="bg-[#141313] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
           {children}
         </code>
       ) : (
@@ -701,7 +702,7 @@ export function ChatForm() {
       </div>
     ),
 
-    thead: ({ children }) => <thead className="bg-[#121213]">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-[#141313]">{children}</thead>,
 
     tbody: ({ children }) => <tbody>{children}</tbody>,
 
@@ -721,7 +722,7 @@ export function ChatForm() {
 
 
   const userMarkdownComponents = {
-    p: ({ children }) => <p className="m-0 p-0 text-[14px] leading-tight tracking-wide">{children}</p>,
+    p: ({ children }) => <p className="m-0 p-0 text-[16px] tracking-wide">{children}</p>,
     // More compact styling for user messages
     ul: ({ children }) => <ul className="list-none m-0 p-0 space-y-1">{children}</ul>,
     ol: ({ children }) => <ol className="list-none m-0 p-0 space-y-1">{children}</ol>,
@@ -773,141 +774,158 @@ export function ChatForm() {
 
   return (
     <TooltipProvider>
-      <div className="min-h-screen flex flex-col sm:flex-row relative">
-
-        {/* Header with buttons - Always visible */}
-        <div className="fixed top-2 left-2 z-50 flex justify-between items-center gap-36 p-2">
-          {/* Sidebar Toggle */}
-          <button
-            onClick={() => setSidebarCollapsed(prev => !prev)}
-            className="p-3 rounded-3xl hover:bg-[#3A3A3A] transition-colors"
-          >
-            <Menu className="h-4 w-4 text-gray-300" />
-          </button>
-
-          {/* New Chat Button - Always visible */}
-          <button
-            onClick={createNewChat}
-            className="p-3 rounded-3xl  hover:bg-[#3A3A3A] transition-colors"
-          >
-            <svg 
-              stroke="currentColor" 
-              fill="none" 
-              strokeWidth="2" 
-              viewBox="0 0 24 24" 
-              strokeLinecap="round" 
-              strokeLinejoin="round" 
-              className="h-5 w-5 text-gray-300" 
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-          </button>
-        </div>
+      <div className="min-h-screen flex flex-col font-poppins sm:flex-row relative">
 
         {/* Sidebar Container */}
         <div
-          className={`fixed left-0 top-0 z-40 h-full bg-[#121213] overflow-y-auto border-r border-[#333333] transition-all duration-300 ease-in-out ${
-            sidebarCollapsed ? 'w-0 opacity-0' : 'w-[85vw] sm:w-[256px] opacity-100'
+          className={`fixed left-0 top-0 z-40 h-full bg-[#101010] overflow-y-auto border-r border-transparent transition-all duration-300 ease-in-out no-scrollbar ${
+            sidebarCollapsed ? 'w-20' : 'w-[85vw] sm:w-[256px]'
           }`}
-          style={{
-            scrollbarWidth: 'thin',
-            scrollbarColor: '#333333 transparent',
-            msOverflowStyle: 'none'
-          }}
         >
-          {/* Chat list - adjusted to start below header */}
-          <div className="flex flex-col h-full pt-[150px]">
+          <div className="flex flex-col h-full p-4">
+            {/* Sidebar Header */}
+            <div className="flex justify-between items-center mb-8">
+              <button
+                onClick={() => setSidebarCollapsed(prev => !prev)}
+                className="p-2 hover:bg-[#3A3A3A] rounded-full transition-colors"
+              >
+                <Menu className="h-5 w-5 text-gray-300" />
+              </button>
+              <button className={`p-2 hover:bg-[#3A3A3A] rounded-full transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+                <SearchIcon className="h-5 w-5 text-gray-300" />
+              </button>
+            </div>
+
+            {/* New Chat and Saved Papers */}
+            <div className="space-y-2 mb-8">
+              <button onClick={createNewChat} className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
+                <FilePenLine className="h-5 w-5 mr-1 flex-shrink-0" />
+                <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>New chat</span>
+              </button>
+              <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
+                <DiamondPlus className="h-5 w-5 mr-1 flex-shrink-0" />
+                <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Saved Papers</span>
+              </button>
+            </div>
+            
             {/* Conversations List */}
-            {conversations.length > 0 && (
-              <div className="p-4 space-y-4">
-                <h2 className="text-[#84CC16]/90 text-xs font-medium px-1">Recent Chats</h2>
-                {error && (
-                  <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
-                    {error}
-                  </div>
-                )}
-                <div className="space-y-1 w-full">
-                  {conversations.map((conv) => {
-                    const customTitle = conv.title || "New Chat";
-                    return (
-                      <div
-                        key={conv.id}
-                        className={cn(
-                          "flex items-center justify-between p-2 rounded-xl cursor-pointer group",
-                          currentConversationId === conv.id
-                            ? "bg-[#282928]"
-                            : "hover:bg-[#1B1B1B]"
-                        )}
-                        onClick={() => {
-                          setCurrentConversationId(conv.id);
-                          loadMessages(conv.id);
-                        }}
-                      >
-                        <span className="text-gray-300 text-sm truncate text-left">{customTitle}</span>
-                        <div className="relative">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
-                            }}
-                            className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                          >
-                            <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
-                          </button>
-                          {activeDropdownId === conv.id && (
-                            <div
-                              className="absolute right-0 mt-1 w-36 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-lg z-50"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <div className="py-1">
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => console.log("Pin chat:", conv.id)}
-                                >
-                                  <DiamondPlus className="h-4 w-4" />
-                                  <span>Pin</span>
-                                </button>
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => console.log("Rename chat:", conv.id)}
-                                >
-                                  <Clipboard className="h-4 w-4" />
-                                  <span>Rename</span>
-                                </button>
-                                <button
-                                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                  onClick={() => {
-                                    deleteConversation(conv.id);
-                                    setActiveDropdownId(null);
-                                  }}
-                                >
-                                  <Trash2Icon className="h-4 w-4" />
-                                  <span>Delete</span>
-                                </button>
-                              </div>
-                            </div>
+            <div className={`flex-grow overflow-y-auto space-y-4 transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`}>
+              {conversations.length > 0 && (
+                <>
+                  <h2 className="text-[#84CC16]/90 text-[14px] font-poppins font-medium px-2.5">Recent</h2>
+                  {error && (
+                    <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                      {error}
+                    </div>
+                  )}
+                  <div className="space-y-1 w-full">
+                    {conversations.map((conv) => {
+                      const customTitle = conv.title || "New Chat";
+                      return (
+                        <div
+                          key={conv.id}
+                          className={cn(
+                            "flex items-center justify-between px-2.5 py-1.5 rounded-3xl cursor-pointer group",
+                            currentConversationId === conv.id
+                              ? "bg-[#B7FF77]/50 "
+                              : "hover:bg-[#1B1B1B]"
                           )}
+                          onClick={() => {
+                            setCurrentConversationId(conv.id);
+                            loadMessages(conv.id);
+                          }}
+                        >
+                          <span className={cn("text-sm truncate text-left",
+                            currentConversationId === conv.id ? "text-[#E4FFCD]/90" : "text-gray-300"
+                          )}>{customTitle}</span>
+                          <div className="relative">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveDropdownId(activeDropdownId === conv.id ? null : conv.id);
+                              }}
+                              className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                            >
+                              <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
+                            </button>
+                            {activeDropdownId === conv.id && (
+                              <div
+                                className="absolute right-0 mt-1 w-36 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-lg z-50"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="py-1">
+                                  <button
+                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    onClick={() => console.log("Pin chat:", conv.id)}
+                                  >
+                                    <DiamondPlus className="h-4 w-4" />
+                                    <span>Pin</span>
+                                  </button>
+                                  <button
+                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    onClick={() => console.log("Rename chat:", conv.id)}
+                                  >
+                                    <Clipboard className="h-4 w-4" />
+                                    <span>Rename</span>
+                                  </button>
+                                  <button
+                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    onClick={() => {
+                                      deleteConversation(conv.id);
+                                      setActiveDropdownId(null);
+                                    }}
+                                  >
+                                    <Trash2Icon className="h-4 w-4" />
+                                    <span>Delete</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Settings Button */}
+            <div className="mt-auto">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
+                    <Settings className="h-5 w-5 flex-shrink-0" />
+                    <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Settings</span>
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-60 bg-[#282928] border-[#3A3A3A] text-white p-2" side="top" align="end" alignOffset={-150}>
+                  <div className="flex flex-col gap-1">
+                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <User className="h-5 w-5" />
+                      <span>Personalization</span>
+                    </button>
+                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <Bot className="h-5 w-5" />
+                      <span>AI assistant behavior</span>
+                    </button>
+                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <ShieldCheck className="h-5 w-5" />
+                      <span>Data and privacy</span>
+                    </button>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
           </div>
         </div>
 
-        {/* Removed the absolute positioned avatar - it will be in the top bar now */}
-
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col bg-[#121213] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'ml-0' : 'ml-0 sm:ml-[256px]'}`
-          }
+          className={`flex-1 flex flex-col bg-[#141313] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'sm:ml-20' : 'sm:ml-[256px]'}`}
         >
           {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#121213] text-white">
+            <div className="flex flex-col h-full bg-[#141313] text-white">
               <header className="flex items-center justify-end p-4">
                 <div className="flex items-center gap-2">
                 </div>
@@ -919,7 +937,7 @@ export function ChatForm() {
                 <div className="w-full max-w-3xl relative">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-neutral-700"
+                    className="relative flex flex-col bg-[#141313] rounded-2xl shadow-lg border border-neutral-700"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -934,7 +952,7 @@ export function ChatForm() {
                           <button
                             type="button"
                             onClick={() => setUploadedFile(null)}
-                            className="ml-1 hover:bg-gray-500/60 rounded p-0.5"
+                            className="ml-1 hover:bg-neutral-600 rounded p-0.5"
                           >
                             <Square className="h-3.5 w-3.5" />
                           </button>
@@ -945,8 +963,9 @@ export function ChatForm() {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Cicadus"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
+                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-sm font-poppins"
                       rows={1}
+                      style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
@@ -991,7 +1010,7 @@ export function ChatForm() {
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="p-1.5 border border-lime-500 hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
+                          className="p-1.5  hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
                         >
                           <ArrowUp className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500'} disabled:text-gray-600`} />
                         </button>
@@ -1010,7 +1029,7 @@ export function ChatForm() {
               className={cn(
                 "h-full flex flex-col relative",
                 isDragging &&
-                "after:absolute after:inset-0 after:bg-[#121213] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
+                "after:absolute after:inset-0 after:bg-[#141313] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
               )}
               onDragEnter={handleDragEnter}
               onDragLeave={handleDragLeave}
@@ -1025,13 +1044,13 @@ export function ChatForm() {
                 </div>
               )}
               {/* Top Bar with Avatar */}
-              <div className="h-16 border-b border-[#1B1B1A] flex items-center justify-between px-4 sticky top-0 bg-[#121213] z-10">
-                <div className="text-gray-300 text-sm font-medium">
+              <div className="h-16 border-b border-transparent flex items-center justify-between px-4 sticky top-0 bg-[#141313] z-10">
+                <div className="text-[#fff] text-[16px] font-poppins font-normal">
                   {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
                 </div>
                 <button
                   onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#121213]"
+                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#141313]"
                 >
                   <Avatar className="h-8 w-8">
                     {user?.user_metadata?.avatar_url ? (
@@ -1066,29 +1085,11 @@ export function ChatForm() {
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative"
+                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative no-scrollbar"
                 style={{
-                  scrollbarWidth: 'thin',
-                  scrollbarColor: '#333333 transparent',
-                  msOverflowStyle: 'none',
                   overscrollBehavior: 'contain'
                 }}
               >
-                <style jsx>{`
-                  div::-webkit-scrollbar {
-                    width: 5px;
-                  }
-                  div::-webkit-scrollbar-track {
-                    background: transparent;
-                  }
-                  div::-webkit-scrollbar-thumb {
-                    background-color: #333333;
-                    border-radius: 20px;
-                  }
-                  div::-webkit-scrollbar-thumb:hover {
-                    background-color: #444444;
-                  }
-                `}</style>
                 <MessageList
                   messages={messages}
                   markdownComponents={markdownComponents}
@@ -1114,11 +1115,11 @@ export function ChatForm() {
                   </div>
                 )}
               </div>
-              <div className={`fixed bottom-0 ${sidebarCollapsed ? 'left-0' : 'left-[256px]'} right-0 bg-[#121213] py-6 transition-all duration-300 ease-in-out`}>
-                <div className="max-w-[800px] mx-auto px-4">
+              <div className={`fixed bottom-0 ${sidebarCollapsed ? 'sm:left-20' : 'sm:left-[256px]'} left-0 right-0 bg-[#141313] py-6 transition-all duration-300 ease-in-out`}>
+                <div className="max-w-[800px] mx-auto px-8">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#121213] rounded-2xl shadow-lg border border-[#333333]"
+                    className="relative flex flex-col bg-[#141313] rounded-3xl py-1 shadow-lg border border-[#333333]"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -1144,8 +1145,9 @@ export function ChatForm() {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Cicadus"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-base"
+                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-6 py-2 pb-14 focus:outline-none text-white text-normal font-poppins"
                       rows={1}
+                      style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
@@ -1165,9 +1167,9 @@ export function ChatForm() {
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="p-1 border border-[#282928] hover:text-lime-500 rounded-md transition-colors"
+                          className="p-2 border border-transparent hover:text-lime-500 rounded-md transition-colors"
                         >
-                          <PaperclipIcon className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500/50'} disabled:text-gray-600`} />
+                          <PaperclipIcon className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
                         </button>
                         {/* Debug log */}
                         {console.log("🔍 Citation data:", { citationId, citationTreeData })}
@@ -1193,9 +1195,9 @@ export function ChatForm() {
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="p-1.5 border border-lime-500 hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
+                          className="p-2  hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
                         >
-                          <ArrowUp className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500'} disabled:text-gray-600`} />
+                          <ArrowUp className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-neutral-500'} disabled:text-gray-600`} />
                         </button>
                       </div>
                     </div>

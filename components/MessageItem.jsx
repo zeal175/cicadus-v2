@@ -140,7 +140,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
   return (
     <>
       <div className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
-        isOpen ? 'border-[#84CC16]' : 'border-[#333]'
+        isOpen ? 'border-[#B7FF77]' : 'border-[#333]'
       }`}>
         <div className="flex items-center justify-between p-3 hover:bg-[#282928] transition-colors">
           <button
@@ -161,7 +161,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
               <button
                 onClick={citationTreeData ? handleShowTree : handleBuildTree}
                 disabled={isLoadingTree}
-                className={`px-3 py-1 text-sm bg-[#84CC16] text-black rounded hover:bg-[#9BE62A] transition-colors flex items-center gap-2 ${
+                className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-colors flex items-center gap-2 ${
                   isLoadingTree ? 'opacity-75 cursor-not-allowed' : ''
                 }`}
               >
@@ -229,7 +229,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
               <div className="pt-4 mt-4 border-t border-[#333]">
                 <button
                   onClick={() => setShowAnalysis(!showAnalysis)}
-                  className="flex items-center gap-2 text-[#84CC16] hover:text-[#9BE62A] transition-colors"
+                  className="flex items-center gap-2 text-[#B7FF77] hover:text-[#9BE62A] transition-colors"
                 >
                   <span className="text-sm font-medium">
                     {showAnalysis ? 'Hide' : 'Show'} Cicadus's Analysis
@@ -320,7 +320,7 @@ const MessageItem = memo(({
         
       return (
         <div className="flex justify-start w-full py-2">
-          <div className="bg-[#121213] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px]">
+          <div className="bg-[#0D0D0D] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px]">
             <div className="flex flex-col space-y-2">
               <div className="flex items-center space-x-2">
                 <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full" />
@@ -356,13 +356,13 @@ const MessageItem = memo(({
             <div className="space-y-4">
               {/* Gemini's introduction */}
               {data.prelude && (
-                <div className="text-gray-300 mb-6 leading-relaxed">
+                <div className="text-gray-300 font-poppins mb-6 leading-relaxed">
                   {data.prelude}
                 </div>
               )}
 
               {/* Papers list */}
-              <div className="border-l-2 border-[#2A2A2A] pl-4 py-2">
+              <div className="border-l-2 font-poppins border-[#B7FF77]/30 pl-4 py-2">
                 {Array.isArray(data.papers) && data.papers.map((paper, index) => (
                   <PaperAccordion 
                     key={`${paper.title}-${index}`}
@@ -382,7 +382,7 @@ const MessageItem = memo(({
 
               {/* Gemini's conclusion */}
               {data.conclusion && (
-                <div className="text-white mt-6 leading-relaxed">
+                <div className="text-white mt-6 font-poppins leading-relaxed">
                   {data.conclusion}
                 </div>
               )}
@@ -429,8 +429,8 @@ const MessageItem = memo(({
         >
             <div className={`${
                 message.role === "user" 
-                    ? "inline-block bg-gradient-to-r from-[#2D2D2D] to-[#3D3D3D] text-white rounded-2xl rounded-tr-sm px-4 py-2 max-w-[80%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh]"
-                    : `bg-[#121213] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
+                    ? "inline-block bg-[#282928] text-white rounded-3xl rounded-tr-sm px-4 py-4 max-w-[60%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh] mt-16"
+                    : `bg-[#141313] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
                        ${message.role === "assistant" ? `transition-all duration-500 ease-in-out 
                        ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''}`
             }`}>

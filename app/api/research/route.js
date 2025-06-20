@@ -109,45 +109,32 @@ export async function POST(request) {
       })
     );
 
-    const finalPrompt = `You're Cicadus, an advanced research assistant. The user asked:
+    const finalPrompt = `You are Cicadus, an advanced research assistant. The user asked: "${message}".
 
-    "${message}"
-    
-    Here are relevant research papers. For each one, return a human-friendly summary with:
-    
-    - **Title**
-    - **Authors**
-    - **Year**
-    - **Link**
-    - **Abstract (simplified in 1–2 sentences)**
-    
-    Papers:
-    ${papers.map((paper, index) => {
-      const title = paper.title || "Untitled";
-      const authors = Array.isArray(paper.authors) ? paper.authors.join(", ") : "Unknown Authors";
-      const year = paper.year || "Unknown Year";
-      const link = paper.link || paper.doi || "N/A";
-      const abstract = (paper.abstract || "No abstract available").slice(0, 600);
-    
-      return `Paper ${index + 1}:
-    Title: ${title}
-    Authors: ${authors}
-    Year: ${year}
-    Link: ${link}
-    Abstract: ${abstract}`;
-    }).join("\n\n")}
-    
-    Now summarize each abstract in simpler terms. Present your response clearly, and suggest a helpful follow-up — for example:
-    
-    > “Would you like me to generate a citation tree for one of these papers?”`;
+Based on their query, you have found the following relevant research papers.
+
+Your task is to generate a JSON response with two fields: "prelude" and "conclusion".
+
+1.  **prelude**: A 1-2 sentence introduction to the papers. It should directly address the user's query: "${message}".
+2.  **conclusion**: A 1-2 sentence conclusion that summarizes the findings and suggests a clear next step, like asking to explain a concept or generate a citation tree for a specific paper.
+
+Do not include the paper summaries in your response. Only provide the JSON object.
+
+Example response:
+{
+  "prelude": "I found several papers on using reinforcement learning for chatbot development that should help you.",
+  "conclusion": "These papers cover the fundamentals of the topic. Would you like me to elaborate on any of them, or perhaps create a citation tree for one?"
+}`;
     
     const result = await generateWithRetry(model, finalPrompt);
-    const summary = await result.response.text();
+    const text = await result.response.text();
+    const cleanedText = text.replace(/```json/g, "").replace(/```/g, "").trim();
+    const generatedResponse = JSON.parse(cleanedText);
 
     console.timeEnd("🔄 /api/research");
 
     return NextResponse.json({
-      content: summary,
+      ...generatedResponse,
       id: crypto.randomUUID(),
       papers,
       topic,
