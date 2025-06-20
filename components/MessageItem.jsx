@@ -9,6 +9,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Search as SearchIcon } from 'lucide-react';
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
+import { CircularProgress } from "@/components/ui/circular-progress";
+import "@/styles/animations.css";
 
 const PaperAccordion = ({ paper, userQuery }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -319,15 +321,11 @@ const MessageItem = memo(({
         : "Thinking...";
         
       return (
-        <div className="flex justify-start w-full py-2">
-          <div className="bg-[#0D0D0D] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px]">
-            <div className="flex flex-col space-y-2">
-              <div className="flex items-center space-x-2">
-                <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full" />
-                <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-200" />
-                <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-400" />
-              </div>
-              <div className="text-[#7AB627]/80 text-xs pl-1">{loadingMessage}</div>
+        <div className="flex justify-start w-full py-2 animate-fadeIn">
+          <div className="bg-[#141313] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
+            <div className="flex items-center space-x-3">
+               <CircularProgress size="sm" className="text-[#B7FF77]" />
+               <div className="text-white text-sm">{loadingMessage}</div>
             </div>
           </div>
         </div>

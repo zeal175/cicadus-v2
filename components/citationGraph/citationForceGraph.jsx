@@ -55,11 +55,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       .attr("class", "node-group")
       .attr("transform", `translate(${width / 2}, ${height / 2})`)
       .style("opacity", 0)
-      .call(d3.drag()
-        .on("start", dragstarted)
-        .on("drag", dragged)
-        .on("end", dragended));
-
+      
     // Fade in as they move to position
     node.transition()
       .duration(1200)
@@ -103,6 +99,10 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
             onNodeClick(d, x, y)
           }
         })
+        .call(d3.drag()
+            .on("start", dragstarted)
+            .on("drag", dragged)
+            .on("end", dragended));
 
       // Hidden relationship text
       if (!isParent) {
@@ -155,11 +155,12 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     }
 
     function dragstarted(event, d) {
-      if (!event.active) simulation.alphaTarget(0.3).restart()
+      if (!event.active) simulation.alphaTarget(0.1).restart()
       d.fx = d.x
       d.fy = d.y
       // Highlight dragged node and its links
-      d3.select(this).raise().select(".main-circle").attr("stroke", "#ffffff");
+      d3.select(event.sourceEvent.target.parentNode).raise()
+      d3.select(event.sourceEvent.target).attr("stroke", "#ffffff");
       link
         .filter(l => l.source.id === d.id || l.target.id === d.id)
         .transition().duration(200)
@@ -168,8 +169,9 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     }
 
     function dragged(event, d) {
-      d.fx = event.x;
-      d.fy = event.y;
+      d.fx = d.x = event.x;
+      d.fy = d.y = event.y;
+      ticked();
     }
 
     function dragended(event, d) {
@@ -179,7 +181,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       // d.fy = null;
 
       // Restore node and link styles
-      d3.select(this).select(".main-circle").attr("stroke", d.id === data.id ? "#a3e635" : "#6b7280");
+      d3.select(event.sourceEvent.target).attr("stroke", d.id === data.id ? "#a3e635" : "#6b7280");
       link
         .filter(l => l.source.id === d.id || l.target.id === d.id)
         .transition().duration(200)

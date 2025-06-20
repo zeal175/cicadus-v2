@@ -5,7 +5,16 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
-import { Menu, ArrowDown, Settings, FilePenLine, User, Bot, ShieldCheck } from "lucide-react";
+import {
+  Menu,
+  ArrowDown,
+  Settings,
+  FilePenLine,
+  User,
+  Bot,
+  ShieldCheck,
+  Share,
+} from "lucide-react";
 import "../styles/animations.css";
 import MessageList from "@/components/MessageList";
 import {
@@ -64,6 +73,7 @@ export function ChatForm() {
   const [activeDropdownId, setActiveDropdownId] = useState(null);
   const [isResearch, setIsResearch] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
+  const [isResponding, setIsResponding] = useState(false);
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -246,7 +256,7 @@ export function ChatForm() {
     }
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
 
@@ -278,6 +288,16 @@ export function ChatForm() {
       };
     };
 
+    const processChatResponse = (data) => {
+      return {
+        id: data.id || Date.now().toString(),
+        role: "assistant",
+        content: data.content?.trim() || "No response received.",
+        conversation_id: conversationId,
+        contentType: "chat"
+      };
+    };
+
     // 1) Immediately switch layout out of "new chat"
     setConversationWasNew(false);
 
@@ -289,165 +309,130 @@ export function ChatForm() {
       conversation_id: currentConversationId,
     };
 
-    // Define placeholderId in the outer scope so it's accessible later
+    // Add user message and a placeholder for the assistant's response
     const placeholderId = "assistant-placeholder-" + Date.now();
+    const placeholderMessage = {
+      id: placeholderId,
+      role: "assistant",
+      content: "",
+      conversation_id: conversationId,
+      isPlaceholder: true,
+      isThinking: true,
+    };
+    setMessages((prev) => [...prev, userMessage, placeholderMessage]);
+    setIsGenerating(true);
 
-    // 2) First add only the user message to state
-    setMessages((prev) => [...prev, userMessage]);
-
-    // Small delay to ensure user message is rendered and scrolled to
-    setTimeout(() => {
-      // Find and scroll to the user message element
-      const userMessageElement = document.querySelector(`[data-role="user"][data-message-id="${userMessage.id}"]`);
-      if (userMessageElement) {
-        userMessageElement.scrollIntoView({
-          behavior: "smooth",
-          block: "start"
-        });
-      }
-
-      // Then add the placeholder message
-      const placeholderMessage = {
-        id: placeholderId, // Use the ID from outer scope
-        role: "assistant",
-        content: "",
-        conversation_id: conversationId,
-        isPlaceholder: true,
-        isThinking: true,
-      };
-      setMessages((prev) => [...prev, placeholderMessage]);
-      setIsGenerating(true);
-    }, 100);
-
+    // Clear input and set loading state immediately
     setInput("");
     setIsLoading(true);
     setUploadedFile(null);
     setFileContent(null);
+    
+    // Use an async IIFE to handle the request logic
+    (async () => {
+      try {
+        // Scroll to the bottom to make room for the response
+        setTimeout(() => {
+          scrollToBottom();
+        }, 100);
 
-    try {
-      // Check if we need to update the conversation's title
-      const conversation = conversations.find((conv) => conv.id === conversationId);
-      if (
-        conversationWasNew || // or check any condition you prefer
-        (conversation && conversation.messages && conversation.messages.length === 1)
-      ) {
-        const titleRes = await fetch("/api/generateTitle", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: userMessage.content }),
-        });
-        if (titleRes.ok) {
-          const titleData = await titleRes.json();
-          if (titleData.title) {
-            await chatService.updateConversationTitle(conversationId, titleData.title);
-            setConversations((prev) =>
-              prev.map((conv) =>
-                conv.id === conversationId ? { ...conv, title: titleData.title } : conv
-              )
-            );
+        // Check if we need to update the conversation's title
+        const conversation = conversations.find((conv) => conv.id === conversationId);
+        if (
+          conversationWasNew ||
+          (conversation && conversation.messages && conversation.messages.length === 1)
+        ) {
+          const titleRes = await fetch("/api/generateTitle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content: userMessage.content }),
+          });
+          if (titleRes.ok) {
+            const titleData = await titleRes.json();
+            if (titleData.title) {
+              await chatService.updateConversationTitle(conversationId, titleData.title);
+              setConversations((prev) =>
+                prev.map((conv) =>
+                  conv.id === conversationId ? { ...conv, title: titleData.title } : conv
+                )
+              );
+            }
           }
         }
-      }
 
-      // Create conversation if none
-      if (!conversationId) {
-        const newConversation = await chatService.createConversation();
-        conversationId = newConversation.id;
-        setCurrentConversationId(conversationId);
-        setConversations((prev) => [newConversation, ...prev]);
-      }
+        // Create conversation if none
+        if (!conversationId) {
+          const newConversation = await chatService.createConversation();
+          conversationId = newConversation.id;
+          setCurrentConversationId(newConversation.id);
+          setConversations((prev) => [newConversation, ...prev]);
+        }
 
-      // If user uploaded a file, you've already added fileMessage to state above
-      // Save user message to DB
-      await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
+        // Save user message to DB
+        await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
 
-      // Decide if it's a research or chat request
-      const endpoint = "/api/router";
+        // Decide if it's a research or chat request
+        const endpoint = "/api/router";
 
-      const payload = {
-        messages: [...messages, userMessage],
-        fileContent,
-        fileName: uploadedFile?.name,
-      };
-
-      // Make the request
-      setIsResearch(false); // Reset research state
-
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "API request failed");
-      }
-
-      const data = await response.json();
-      console.log("📦 Response from /api/router:", data);
-      let assistantMessage;
-
-      if (data.intent === "research" && data.papers) {
-        // Process as research response
-        assistantMessage = processResearchResponse(data);
-      } else {
-        // Process as regular chat response (this includes clarifications for research)
-        assistantMessage = {
-          id: data.id || Date.now().toString(),
-          role: "assistant",
-          content: data.content?.trim() || "No response received.",
-          conversation_id: conversationId,
-          contentType: "chat" // Mark as chat type for rendering
+        const payload = {
+          messages: [...messages, userMessage],
+          fileContent,
+          fileName: uploadedFile?.name,
         };
-      }
 
-      // Handle citationTree intent or if tree is present in research result
-      if (data.intent === "citationTree" && data.tree) {
-        console.log("📊 Setting citation data:", {
-          id: data.tree.id,
-          treeData: data.tree
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         });
-        setCitationId(data.tree.id);  // Make sure we're getting the ID from the tree
-        setCitationTreeData(data.tree);
-        setIsSplitLayout(true);
-      } else if (data.intent === "research" && data.citationTree) {
-        console.log("📊 Setting research citation data:", {
-          id: data.citationTree.id,
-          treeData: data.citationTree
-        });
-        setCitationId(data.citationTree.id);
-        setCitationTreeData(data.citationTree);
-        setIsSplitLayout(true);
-      }
 
-      // 3) Replace placeholder with the assistant message in place
-      setMessages((prev) =>
-        prev.map(msg =>
+        if (!response.ok) {
+          const errorData = await response.json();
+          throw new Error(errorData.error || "API request failed");
+        }
+
+        const data = await response.json();
+        let assistantMessage;
+
+        if (data.intent === "research" && data.papers) {
+          setIsResearch(true);
+          assistantMessage = processResearchResponse(data);
+        } else {
+          setIsResearch(false);
+          assistantMessage = processChatResponse(data);
+        }
+
+        // Handle citationTree intent or if tree is present in research result
+        if (data.intent === "citationTree" && data.tree) {
+          setCitationId(data.tree.id);
+          setCitationTreeData(data.tree);
+          setIsSplitLayout(true);
+        } else if (data.intent === "research" && data.citationTree) {
+          setCitationId(data.citationTree.id);
+          setCitationTreeData(data.citationTree);
+          setIsSplitLayout(true);
+        }
+
+        // Replace the placeholder with the final assistant message
+        setMessages((prev) => prev.map(msg => 
           msg.id === placeholderId ? assistantMessage : msg
-        )
-      );
+        ));
+        setCurrentMessageId(assistantMessage.id);
 
-      // Set the current message ID for typing animation
-      setCurrentMessageId(assistantMessage.id);
 
-      // Save assistant message to DB
-      await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
+        // Save assistant message to DB
+        await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
 
-    } catch (error) {
-      console.error("Error in handleSubmit:", error);
-      setError("An error occurred. Please try again.");
-      // Remove user message & placeholder if error
-      setMessages((prev) => prev.filter((msg) =>
-        msg.id !== userMessage?.id && msg.id !== placeholderId
-      ));
-    } finally {
-      setIsLoading(false);
-      // Keep isGenerating true until the typing animation completes
-      // The typing animation component will call onComplete when done
-      // which will set isGenerating to false
-      // This is handled in the useEffect that watches currentMessageId
-    }
+      } catch (error) {
+        console.error("Error in handleSubmit:", error);
+        setError("An error occurred. Please try again.");
+        // Remove user message and placeholder if error
+        setMessages((prev) => prev.filter((msg) => msg.id !== userMessage.id && msg.id !== placeholderId));
+      } finally {
+        setIsLoading(false);
+        setIsGenerating(false);
+      }
+    })();
   };
 
   const handleShowCitationTree = async (id) => {
@@ -762,6 +747,22 @@ export function ChatForm() {
     }
   };
 
+  const displayName = useMemo(() => {
+    if (!user) return "Scholar";
+
+    if (user.user_metadata?.full_name) {
+      return user.user_metadata.full_name.split(' ')[0];
+    }
+    
+    if (user.email) {
+      const namePart = user.email.split('@')[0];
+      const firstName = namePart.split(/[._-]/)[0];
+      return firstName.charAt(0).toUpperCase() + firstName.slice(1);
+    }
+
+    return "Scholar";
+  }, [user]);
+
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#1E1E1E]">
@@ -926,13 +927,45 @@ export function ChatForm() {
         >
           {conversationWasNew ? (
             <div className="flex flex-col h-full bg-[#141313] text-white">
-              <header className="flex items-center justify-end p-4">
+              <header className="flex items-center justify-end p-4 relative">
                 <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+                    className="rounded-full overflow-hidden"
+                  >
+                    <Avatar className="h-8 w-8">
+                      {user?.user_metadata?.avatar_url ? (
+                        <img
+                          src={user.user_metadata.avatar_url}
+                          alt="User Avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+                      )}
+                    </Avatar>
+                  </button>
+                  {activeDropdownId === 'user-menu' && (
+                    <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+                        {user.email}
+                      </div>
+                      <div className="py-2">
+                        <button
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
+                          onClick={handleSignOut}
+                        >
+                          <LogOutIcon className="w-4 h-4" />
+                          Sign out
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-              <h1 className="text-3xl text-transparent bg-clip-text bg-gradient-to-r from-[#D6FF77] via-[#77FFB3] to-[#77FFF0] font-medium mb-8 tracking-wide">
-              Welcome Scholar
+                <h1 className="text-4xl text-transparent bg-clip-text font-poppins font-semibold bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA]  mb-8 tracking-wide">
+                  Hi, {displayName}
                 </h1>
                 <div className="w-full max-w-3xl relative">
                   <form
@@ -963,7 +996,7 @@ export function ChatForm() {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Cicadus"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-sm font-poppins"
+                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-normal font-poppins"
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
@@ -1045,47 +1078,61 @@ export function ChatForm() {
               )}
               {/* Top Bar with Avatar */}
               <div className="h-16 border-b border-transparent flex items-center justify-between px-4 sticky top-0 bg-[#141313] z-10">
-                <div className="text-[#fff] text-[16px] font-poppins font-normal">
-                  {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
-                </div>
-                <button
-                  onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-                  className="rounded-full overflow-hidden ring-1 ring-gray-600 ring-offset-1 ring-offset-[#141313]"
-                >
-                  <Avatar className="h-8 w-8">
-                    {user?.user_metadata?.avatar_url ? (
-                      <img
-                        src={user.user_metadata.avatar_url}
-                        alt="User Avatar"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
-                    )}
-                  </Avatar>
-                </button>
-                {activeDropdownId === 'user-menu' && (
-                  <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-                    <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
-                      {user.email}
-                    </div>
-                    <div className="py-2">
-                      <button
-                        className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
-                        onClick={handleSignOut}
-                      >
-                        <LogOutIcon className="w-4 h-4" />
-                        Sign out
-                      </button>
-                    </div>
+                <div className="flex items-center gap-4">
+                  <div className="text-[#fff] text-[16px] font-poppins font-normal">
+                    {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
                   </div>
-                )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button className="flex items-center gap-2 px-3 py-1.5 bg-[#141313] text-sm font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
+                    <Share className="h-4 w-4" />
+                    <span>Share</span>
+                  </button>
+                  <button
+                    onClick={() => deleteConversation(currentConversationId)}
+                    className="p-2 bg-[#141313] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
+                  >
+                    <Trash2Icon className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+                    className="rounded-full overflow-hidden"
+                  >
+                    <Avatar className="h-8 w-8">
+                      {user?.user_metadata?.avatar_url ? (
+                        <img
+                          src={user.user_metadata.avatar_url}
+                          alt="User Avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+                      )}
+                    </Avatar>
+                  </button>
+                  {activeDropdownId === 'user-menu' && (
+                    <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+                        {user.email}
+                      </div>
+                      <div className="py-2">
+                        <button
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
+                          onClick={handleSignOut}
+                        >
+                          <LogOutIcon className="w-4 h-4" />
+                          Sign out
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative no-scrollbar"
+                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative custom-scrollbar"
                 style={{
                   overscrollBehavior: 'contain'
                 }}
