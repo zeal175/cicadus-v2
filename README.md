@@ -218,3 +218,218 @@ Response:
 ## License
 
 MIT License
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 18+ 
+- npm or yarn
+- Supabase account
+
+### Environment Variables
+
+Create a `.env.local` file in the root directory with the following variables:
+
+```bash
+# Supabase Configuration
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+
+# Site Configuration
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+
+# Additional API Keys (if needed)
+GOOGLE_API_KEY=your_google_api_key
+OPENAI_API_KEY=your_openai_api_key
+```
+
+### Local Development
+
+1. **Clone the repository:**
+   ```bash
+   git clone <repository-url>
+   cd cicadus-v2
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   npm install --legacy-peer-deps
+   ```
+
+3. **Set up environment variables:**
+   - Copy `.env.example` to `.env.local`
+   - Fill in your Supabase credentials and other required variables
+
+4. **Run database migrations:**
+   ```bash
+   # Apply Supabase migrations if needed
+   npx supabase db push
+   ```
+
+5. **Start the development server:**
+   ```bash
+   npm run dev
+   ```
+
+6. **Open your browser:**
+   Navigate to [http://localhost:3000](http://localhost:3000)
+
+## Deployment to Vercel
+
+### 1. Prepare for Deployment
+
+Ensure your application is ready for production:
+
+```bash
+# Test production build locally
+npm run build
+npm run start
+```
+
+### 2. Deploy to Vercel
+
+#### Option A: Vercel CLI (Recommended)
+
+1. **Install Vercel CLI:**
+   ```bash
+   npm i -g vercel
+   ```
+
+2. **Login to Vercel:**
+   ```bash
+   vercel login
+   ```
+
+3. **Deploy:**
+   ```bash
+   vercel --prod
+   ```
+
+#### Option B: GitHub Integration
+
+1. **Push code to GitHub:**
+   ```bash
+   git add .
+   git commit -m "Ready for deployment"
+   git push origin main
+   ```
+
+2. **Connect to Vercel:**
+   - Go to [vercel.com](https://vercel.com)
+   - Click "New Project"
+   - Import your GitHub repository
+   - Configure environment variables
+   - Deploy
+
+### 3. Configure Environment Variables in Vercel
+
+In your Vercel dashboard, add these environment variables:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+NEXT_PUBLIC_SITE_URL=https://your-app.vercel.app
+```
+
+**Important:** 
+- Replace `your-app.vercel.app` with your actual Vercel domain
+- Ensure `NEXT_PUBLIC_SITE_URL` uses `https://` for production
+
+### 4. Configure Supabase for Production
+
+1. **Update Supabase Auth Settings:**
+   - Go to your Supabase dashboard
+   - Navigate to Authentication → Settings
+   - Add your Vercel domain to "Site URL"
+   - Add your Vercel domain to "Redirect URLs"
+
+2. **Example URLs to add:**
+   ```
+   Site URL: https://your-app.vercel.app
+   Redirect URLs: 
+   - https://your-app.vercel.app/auth/callback
+   - https://your-app.vercel.app
+   ```
+
+### 5. Verify Deployment
+
+After deployment:
+
+1. **Check the application loads properly**
+2. **Test authentication (login/logout)**
+3. **Verify API routes work correctly**
+4. **Test the citation graph functionality**
+5. **Check the console for any errors**
+
+## Troubleshooting Deployment Issues
+
+### Common Issues and Solutions
+
+1. **Authentication not working:**
+   - Verify `NEXT_PUBLIC_SITE_URL` is set correctly
+   - Check Supabase redirect URLs
+   - Ensure all environment variables are set in Vercel
+
+2. **API routes returning localhost URLs:**
+   - Ensure the router API is using the dynamic URL helper
+   - Check that `NEXT_PUBLIC_SITE_URL` is set in production
+
+3. **Build failures:**
+   - Check that all dependencies are properly installed
+   - Verify TypeScript/ESLint errors are resolved
+   - Ensure environment variables are available during build
+
+4. **Database connection issues:**
+   - Verify Supabase credentials are correct
+   - Check network connectivity to Supabase
+   - Ensure database migrations are applied
+
+### Debugging in Production
+
+Enable detailed logging by checking Vercel Function logs:
+
+1. Go to your Vercel dashboard
+2. Click on your project
+3. Navigate to "Functions" tab
+4. Click on specific function to see logs
+
+## Technology Stack
+
+- **Frontend**: Next.js 14, React, Tailwind CSS
+- **Backend**: Next.js API Routes
+- **Database**: Supabase (PostgreSQL)
+- **Authentication**: Supabase Auth
+- **Deployment**: Vercel
+- **UI Components**: Radix UI, Shadcn/ui
+
+## Project Structure
+
+```
+cicadus-v2/
+├── app/                    # Next.js app directory
+│   ├── api/               # API routes
+│   ├── auth/              # Authentication pages
+│   └── ...                # Other pages
+├── components/            # React components
+├── contexts/              # React contexts
+├── lib/                   # Utility libraries
+├── styles/                # CSS styles
+└── public/                # Static assets
+```
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make your changes
+4. Test thoroughly
+5. Submit a pull request
+
+## License
+
+[Add your license information here]
+
+---
+
+For additional help with deployment or development, please check the documentation or create an issue.

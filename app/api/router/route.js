@@ -6,6 +6,19 @@ import { supabase } from "@/lib/supabase";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 
+// Helper function to get the base URL for internal API calls
+function getBaseUrl(request) {
+  // In production (Vercel), use the host from headers
+  const host = request.headers.get('host');
+  const protocol = request.headers.get('x-forwarded-proto') || 'https';
+  
+  if (host && !host.includes('localhost')) {
+    return `${protocol}://${host}`;
+  }
+  
+  // Fallback to environment variable or localhost for development
+  return process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+}
 
 export async function POST(request) {
   try {
@@ -26,8 +39,11 @@ export async function POST(request) {
 
     console.log("📨 Incoming user message:", message);
 
+    // Get the base URL for internal API calls
+    const baseUrl = getBaseUrl(request);
+
     // 🎯 Intent Classification
-    const classifierRes = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/api/query-classifier`, {
+    const classifierRes = await fetch(`${baseUrl}/api/query-classifier`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message })
@@ -52,7 +68,7 @@ export async function POST(request) {
         });
       }
 
-      const researchReq = new Request("http://localhost/api/research", {
+      const researchReq = new Request(`${baseUrl}/api/research`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -74,7 +90,7 @@ export async function POST(request) {
     if (intent === "citationTree") {
       console.log("🌳 Building citation tree...");
     
-      const url = new URL("http://localhost/api/citations/tree");
+      const url = new URL(`${baseUrl}/api/citations/tree`);
     
       // 🧠 Fetch relevant papers using just the topic
       const searchTopic = topic || message; // Fallback to message if no topic
@@ -184,7 +200,7 @@ export async function POST(request) {
     
     // 💬 Chat Mode
     console.log("💬 Routing to chat mode...");
-    const chatReq = new Request("http://localhost/api/chat", {
+    const chatReq = new Request(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)

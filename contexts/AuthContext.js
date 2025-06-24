@@ -111,11 +111,23 @@ export function AuthProvider({ children }) {
     signIn: (data) => supabase.auth.signInWithPassword(data),
     signOut: () => supabase.auth.signOut(),
     signInWithGoogle: () => {
-      const redirectTo = `${window.location.origin}/auth/callback`;
+      // Get the proper base URL for the current environment
+      const getBaseUrl = () => {
+        if (typeof window !== 'undefined') {
+          // Client-side: use window.location.origin
+          return window.location.origin;
+        }
+        
+        // Server-side fallback (shouldn't happen in this context, but just in case)
+        return process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+      };
+
+      const redirectTo = `${getBaseUrl()}/auth/callback`;
     
       console.log('🔁 Starting Google OAuth with:', {
         redirectTo,
         flow: 'pkce',
+        baseUrl: getBaseUrl(),
       });
     
       return supabase.auth.signInWithOAuth({

@@ -21,6 +21,12 @@ const nextConfig = {
     parallelServerBuildTraces: true,
     parallelServerCompiles: true,
   },
+  // Add environment variables for runtime access
+  env: {
+    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+  },
+  // Ensure proper URL handling in production
+  trailingSlash: false,
   webpack: (config, { isServer }) => {
     // Ensure pdfjs-dist works with webpack
     config.resolve.alias.canvas = false;
