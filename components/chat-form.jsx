@@ -662,7 +662,7 @@ export function ChatForm() {
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-[#141313] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
+        <code className="bg-[#151515] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
           {children}
         </code>
       ) : (
@@ -691,7 +691,7 @@ export function ChatForm() {
       </div>
     ),
 
-    thead: ({ children }) => <thead className="bg-[#141313]">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-[#151515]">{children}</thead>,
 
     tbody: ({ children }) => <tbody>{children}</tbody>,
 
@@ -711,14 +711,14 @@ export function ChatForm() {
 
 
   const userMarkdownComponents = {
-    p: ({ children }) => <p className="m-0 p-0 text-[16px] tracking-wide">{children}</p>,
+    p: ({ children }) => <p className="m-0 p-0 text-[16px] lg:text-[14px] tracking-wide">{children}</p>,
     // More compact styling for user messages
-    ul: ({ children }) => <ul className="list-none m-0 p-0 space-y-1">{children}</ul>,
-    ol: ({ children }) => <ol className="list-none m-0 p-0 space-y-1">{children}</ol>,
-    li: ({ children }) => <li className="m-0 p-0 text-[14px] leading-tight">{children}</li>,
-    code: ({ children }) => <code className="bg-[#222] text-white px-1 py-0.5 rounded text-xs">{children}</code>,
-    pre: ({ children }) => <pre className="bg-[#222] p-2 rounded text-xs my-1 overflow-x-auto">{children}</pre>,
-    a: ({ href, children }) => <a href={href} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">{children}</a>,
+    ul: ({ children }) => <ul className="list-none m-0 p-0 space-y-1 lg:space-y-0.5">{children}</ul>,
+    ol: ({ children }) => <ol className="list-none m-0 p-0 space-y-1 lg:space-y-0.5">{children}</ol>,
+    li: ({ children }) => <li className="m-0 p-0 text-[14px] lg:text-[12px] leading-tight">{children}</li>,
+    code: ({ children }) => <code className="bg-[#222] text-white px-1 py-0.5 rounded text-xs lg:text-[11px]">{children}</code>,
+    pre: ({ children }) => <pre className="bg-[#222] p-2 lg:p-1.5 rounded text-xs lg:text-[11px] my-1 overflow-x-auto">{children}</pre>,
+    a: ({ href, children }) => <a href={href} className="text-blue-400 hover:underline text-[14px] lg:text-[12px]" target="_blank" rel="noopener noreferrer">{children}</a>,
   };
 
   const getFileTypeStyles = (fileName) => {
@@ -784,34 +784,49 @@ export function ChatForm() {
         {/* Sidebar Container */}
         <div
           className={`fixed left-0 top-0 z-40 h-full bg-[#101010] overflow-y-auto border-r border-transparent transition-all duration-300 ease-in-out no-scrollbar ${
-            sidebarCollapsed ? 'w-20' : 'w-[85vw] sm:w-[256px]'
+            sidebarCollapsed 
+              ? 'w-20' 
+              : 'w-[85vw] sm:w-[320px] md:w-[256px]'
+          } ${
+            // On mobile, hide sidebar when collapsed, show overlay when expanded
+            sidebarCollapsed 
+              ? '-translate-x-full md:translate-x-0' 
+              : 'translate-x-0'
           }`}
         >
-          <div className="flex flex-col h-full p-4">
+          {/* Mobile overlay backdrop */}
+          {!sidebarCollapsed && (
+            <div 
+              className="fixed inset-0 bg-black/50 z-30 md:hidden"
+              onClick={() => setSidebarCollapsed(true)}
+            />
+          )}
+          
+          <div className="flex flex-col h-full p-3 lg:p-3 p-4 relative z-40 bg-[#101010]">
             {/* Sidebar Header */}
-            <div className="flex justify-between items-center mb-8">
+            <div className="flex justify-between items-center mb-6 lg:mb-6 mb-8">
               <button
                 onClick={() => setSidebarCollapsed(prev => !prev)}
                 className="p-2 hover:bg-[#3A3A3A] rounded-full transition-colors"
               >
-                <Menu className="h-5 w-5 text-gray-300" />
+                <Menu className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 text-gray-300" />
               </button>
               <button className={`p-2 hover:bg-[#3A3A3A] rounded-full transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-                <SearchIcon className="h-5 w-5 text-gray-300" />
+                <SearchIcon className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 text-gray-300" />
               </button>
             </div>
 
             {/* New Chat and Saved Papers */}
-            <div className="space-y-2 mb-8">
+            <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
               <button onClick={createNewChat} className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
-                <FilePenLine className="h-5 w-5 mr-1 flex-shrink-0" />
+                <FilePenLine className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>New chat</span>
               </button>
               <button 
                 onClick={() => router.push('/saved-papers')}
                 className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
               >
-                <DiamondPlus className="h-5 w-5 mr-1 flex-shrink-0" />
+                <DiamondPlus className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Saved Papers</span>
               </button>
               
@@ -819,29 +834,29 @@ export function ChatForm() {
                 onClick={() => setShowNotesPanel(!showNotesPanel)}
                 className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
               >
-                <FileText className="h-5 w-5 mr-1 flex-shrink-0" />
+                <FileText className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Research Notes</span>
               </button>
             </div>
             
             {/* Conversations List */}
-            <div className={`flex-grow overflow-y-auto space-y-4 transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`}>
+            <div className={`flex-grow flex flex-col transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`}>
               {conversations.length > 0 && (
                 <>
-                  <h2 className="text-[#84CC16]/90 text-[14px] font-poppins font-medium px-2.5">Recent</h2>
+                  <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 mb-4 flex-shrink-0">Recent</h2>
                   {error && (
-                    <div className="bg-red-500/10 border border-red-500 text-red-500 text-sm p-3 rounded mb-4 w-full">
+                    <div className="bg-red-500/10 border border-red-500 text-red-500 text-xs lg:text-xs text-sm p-2 lg:p-2 p-3 rounded mb-3 lg:mb-3 mb-4 w-full flex-shrink-0">
                       {error}
                     </div>
                   )}
-                  <div className="space-y-1 w-full">
+                  <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-none">
                     {conversations.map((conv) => {
                       const customTitle = conv.title || "New Chat";
                       return (
                         <div
                           key={conv.id}
                           className={cn(
-                            "flex items-center justify-between px-2.5 py-1.5 rounded-3xl cursor-pointer group",
+                            "flex items-center justify-between px-2.5 py-1.5 rounded-2xl lg:rounded-2xl rounded-3xl cursor-pointer group",
                             currentConversationId === conv.id
                               ? "bg-[#B7FF77]/50 "
                               : "hover:bg-[#1B1B1B]"
@@ -851,7 +866,7 @@ export function ChatForm() {
                             loadMessages(conv.id);
                           }}
                         >
-                          <span className={cn("text-sm truncate text-left",
+                          <span className={cn("text-xs lg:text-xs text-sm truncate text-left",
                             currentConversationId === conv.id ? "text-[#E4FFCD]/90" : "text-gray-300"
                           )}>{customTitle}</span>
                           <div className="relative">
@@ -862,36 +877,36 @@ export function ChatForm() {
                               }}
                               className="p-1 hover:bg-[#404040] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
                             >
-                              <MoreHorizontalIcon className="h-4 w-4 text-gray-400" />
+                              <MoreHorizontalIcon className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4 text-gray-400" />
                             </button>
                             {activeDropdownId === conv.id && (
                               <div
-                                className="absolute right-0 mt-1 w-36 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-lg z-50"
+                                className="absolute right-0 mt-1 w-32 lg:w-32 w-36 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-lg z-50"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="py-1">
                                   <button
-                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
                                     onClick={() => console.log("Pin chat:", conv.id)}
                                   >
-                                    <DiamondPlus className="h-4 w-4" />
+                                    <DiamondPlus className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
                                     <span>Pin</span>
                                   </button>
                                   <button
-                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
                                     onClick={() => console.log("Rename chat:", conv.id)}
                                   >
-                                    <Clipboard className="h-4 w-4" />
+                                    <Clipboard className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
                                     <span>Rename</span>
                                   </button>
                                   <button
-                                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                    className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
                                     onClick={() => {
                                       deleteConversation(conv.id);
                                       setActiveDropdownId(null);
                                     }}
                                   >
-                                    <Trash2Icon className="h-4 w-4" />
+                                    <Trash2Icon className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
                                     <span>Delete</span>
                                   </button>
                                 </div>
@@ -907,26 +922,26 @@ export function ChatForm() {
             </div>
 
             {/* Settings Button */}
-            <div className="mt-auto">
+            <div className="mt-auto pt-3 lg:pt-3 pt-4">
               <Popover>
                 <PopoverTrigger asChild>
                   <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
-                    <Settings className="h-5 w-5 flex-shrink-0" />
+                    <Settings className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 flex-shrink-0" />
                     <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Settings</span>
                   </button>
                 </PopoverTrigger>
-                <PopoverContent className="w-60 bg-[#282928] border-[#3A3A3A] text-white p-2" side="top" align="end" alignOffset={-150}>
+                <PopoverContent className="w-52 lg:w-52 w-60 bg-[#282928] border-[#3A3A3A] text-white p-2" side="top" align="end" alignOffset={-120}>
                   <div className="flex flex-col gap-1">
-                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <User className="h-5 w-5" />
+                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <User className="h-4 w-4" />
                       <span>Personalization</span>
                     </button>
-                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <Bot className="h-5 w-5" />
+                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <Bot className="h-4 w-4" />
                       <span>AI assistant behavior</span>
                     </button>
-                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <ShieldCheck className="h-5 w-5" />
+                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
+                      <ShieldCheck className="h-4 w-4" />
                       <span>Data and privacy</span>
                     </button>
                   </div>
@@ -938,10 +953,15 @@ export function ChatForm() {
 
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col bg-[#141313] transition-all duration-300 ease-in-out ${sidebarCollapsed ? 'sm:ml-20' : 'sm:ml-[256px]'}`}
+          className={`flex-1 flex flex-col bg-[#151515] transition-all duration-300 ease-in-out ${
+            // On mobile, always full width. On md+, adjust based on sidebar state
+            'ml-0 md:ml-20 md:transition-all md:duration-300 md:ease-in-out'
+          } ${
+            !sidebarCollapsed ? 'md:ml-[256px]' : ''
+          }`}
         >
           {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#141313] text-white">
+            <div className="flex flex-col h-full bg-[#151515] text-white">
               <header className="flex items-center justify-end p-4 relative">
                 <div className="flex items-center gap-2">
                   <button
@@ -979,13 +999,13 @@ export function ChatForm() {
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-4xl text-transparent bg-clip-text font-poppins font-semibold bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA]  mb-8 tracking-wide">
+                <h1 className="text-4xl lg:text-3xl text-4xl text-transparent bg-clip-text font-poppins font-semibold bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA] mb-8 lg:mb-6 mb-8 tracking-wide">
                   Hi, {displayName}
                 </h1>
-                <div className="w-full max-w-3xl relative">
+                <div className="w-full max-w-3xl lg:max-w-2xl max-w-3xl relative">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#141313] rounded-2xl shadow-lg border border-neutral-700"
+                    className="relative flex flex-col bg-[#151515] rounded-2xl shadow-lg border border-neutral-700"
                   >
                     {uploadedFile && (
                       <div className="px-4 pt-3">
@@ -1011,7 +1031,7 @@ export function ChatForm() {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Cicadus"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-4 py-4 pb-14 focus:outline-none text-white text-normal font-poppins"
+                      className="min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-4 lg:px-3 py-4 lg:py-3 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins"
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
@@ -1077,7 +1097,7 @@ export function ChatForm() {
               className={cn(
                 "h-full flex flex-col relative",
                 isDragging &&
-                "after:absolute after:inset-0 after:bg-[#141313] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
+                "after:absolute after:inset-0 after:bg-[#151515] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
               )}
               onDragEnter={handleDragEnter}
               onDragLeave={handleDragLeave}
@@ -1092,22 +1112,29 @@ export function ChatForm() {
                 </div>
               )}
               {/* Top Bar with Avatar */}
-              <div className="h-16 border-b border-transparent flex items-center justify-between px-4 sticky top-0 bg-[#141313] z-10">
-                <div className="flex items-center gap-4">
-                  <div className="text-[#fff] text-[16px] font-poppins font-normal">
+              <div className="h-16 lg:h-14 border-b border-transparent flex items-center justify-between px-4 lg:px-3 sticky top-0 bg-[#151515] z-10">
+                <div className="flex items-center gap-4 lg:gap-3">
+                  {/* Mobile hamburger menu button */}
+                  <button
+                    onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                    className="p-2 hover:bg-[#3A3A3A] rounded-md md:hidden"
+                  >
+                    <Menu className="h-5 w-5 text-gray-300" />
+                  </button>
+                  <div className="text-[#fff] text-[16px] lg:text-[14px] font-poppins font-normal">
                     {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <button className="flex items-center gap-2 px-3 py-1.5 bg-[#141313] text-sm font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
-                    <Share className="h-4 w-4" />
+                <div className="flex items-center gap-3 lg:gap-2">
+                  <button className="flex items-center gap-2 px-3 lg:px-2 py-1.5 lg:py-1 bg-[#151515] text-sm lg:text-xs font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
+                    <Share className="h-4 w-4 lg:h-3 lg:w-3" />
                     <span>Share</span>
                   </button>
                   <button
                     onClick={() => deleteConversation(currentConversationId)}
-                    className="p-2 bg-[#141313] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
+                    className="p-2 lg:p-1.5 bg-[#151515] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
                   >
-                    <Trash2Icon className="h-4 w-4" />
+                    <Trash2Icon className="h-4 w-4 lg:h-3 lg:w-3" />
                   </button>
                   <button
                     onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
@@ -1177,28 +1204,33 @@ export function ChatForm() {
                   </div>
                 )}
               </div>
-              <div className={`fixed bottom-0 ${sidebarCollapsed ? 'sm:left-20' : 'sm:left-[256px]'} left-0 right-0 bg-[#141313] py-6 transition-all duration-300 ease-in-out`}>
-                <div className="max-w-[800px] mx-auto px-8">
+              <div className={`fixed bottom-0 left-0 right-0 bg-[#151515] py-6 lg:py-4 transition-all duration-300 ease-in-out ${
+                // On mobile, full width. On md+, adjust based on sidebar state
+                'md:left-20'
+              } ${
+                !sidebarCollapsed ? 'md:left-[256px]' : ''
+              }`}>
+                <div className="max-w-[800px] lg:max-w-[700px] mx-auto px-8 lg:px-6">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#141313] rounded-3xl py-1 shadow-lg border border-[#333333]"
+                    className="relative flex flex-col bg-[#151515] rounded-3xl lg:rounded-2xl py-1 shadow-lg border border-[#333333]"
                   >
                     {uploadedFile && (
-                      <div className="px-4 pt-3">
+                      <div className="px-4 lg:px-3 pt-3 lg:pt-2">
                         <div
                           className={cn(
-                            "inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm",
+                            "inline-flex items-center gap-2 px-2.5 lg:px-2 py-1.5 lg:py-1 rounded-lg text-sm lg:text-xs",
                             getFileTypeStyles(uploadedFile.name)
                           )}
                         >
-                          <PaperclipIcon className="h-3.5 w-3.5" />
+                          <PaperclipIcon className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
                           <span>{uploadedFile.name}</span>
                           <button
                             type="button"
                             onClick={() => setUploadedFile(null)}
                             className="ml-1 hover:bg-[#3A3A3A] rounded p-0.5 transition-colors"
                           >
-                            <Square className="h-3.5 w-3.5" />
+                            <Square className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
                           </button>
                         </div>
                       </div>
@@ -1207,7 +1239,7 @@ export function ChatForm() {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Cicadus"
-                      className="min-h-[24px] max-h-[200px] w-full resize-none bg-transparent px-6 py-2 pb-14 focus:outline-none text-white text-normal font-poppins"
+                      className="min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 py-2 lg:py-1.5 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins"
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
@@ -1217,7 +1249,7 @@ export function ChatForm() {
                         }
                       }}
                     />
-                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
+                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 lg:px-2 py-2 lg:py-1.5 bg-transparent">
                       <div className="flex items-center gap-1">
                         <input
                           type="file"
@@ -1229,9 +1261,9 @@ export function ChatForm() {
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="p-2 border border-transparent hover:text-lime-500 rounded-md transition-colors"
+                          className="p-2 lg:p-1.5 border border-transparent hover:text-lime-500 rounded-md transition-colors"
                         >
-                          <PaperclipIcon className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
+                          <PaperclipIcon className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
                         </button>
                         {/* Debug log */}
                         {console.log("🔍 Citation data:", { citationId, citationTreeData })}
@@ -1242,8 +1274,8 @@ export function ChatForm() {
                             onClick={() => handleShowCitationTree(citationId || citationTreeData.id)}
                             className="flex items-center gap-1 p-1 hover:text-lime-500 rounded-md transition-colors"
                           >
-                            <SearchIcon className="h-5 w-5 text-green-500" />
-                            <span className="text-sm text-green-500">Show Tree</span>
+                            <SearchIcon className="h-5 w-5 lg:h-4 lg:w-4 text-green-500" />
+                            <span className="text-sm lg:text-xs text-green-500">Show Tree</span>
                           </button>
                         )}
                       </div>
@@ -1252,19 +1284,19 @@ export function ChatForm() {
                           type="button"
                           className="p-1 hover:bg-gray-800 rounded-md"
                         >
-                          <MoreHorizontalIcon className="h-5 w-5 text-gray-400" />
+                          <MoreHorizontalIcon className="h-5 w-5 lg:h-4 lg:w-4 text-gray-400" />
                         </button>
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="p-2  hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
+                          className="p-2 lg:p-1.5 hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
                         >
-                          <ArrowUp className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-neutral-500'} disabled:text-gray-600`} />
+                          <ArrowUp className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-500'} disabled:text-gray-600`} />
                         </button>
                       </div>
                     </div>
                   </form>
-                  <div className="text-center mt-2 text-xs text-gray-300">
+                  <div className="text-center mt-2 lg:mt-1.5 text-xs lg:text-[11px] text-gray-300">
                     Cicadus can make mistakes. Check important info.
                   </div>
                 </div>

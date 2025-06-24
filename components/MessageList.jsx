@@ -18,6 +18,35 @@ const MessageList = ({
   const messagesEndRef = useRef(null);
   const containerRef = useRef(null);
   const [prevMessageCount, setPrevMessageCount] = useState(0);
+  const [newMessageIds, setNewMessageIds] = useState(new Set());
+  const [hasInitialized, setHasInitialized] = useState(false);
+
+  // Initialize with current messages on first load (don't animate these)
+  useEffect(() => {
+    if (!hasInitialized && messages.length > 0) {
+      setPrevMessageCount(messages.length);
+      setHasInitialized(true);
+      console.log('Initialized with', messages.length, 'existing messages - no animation for these');
+    }
+  }, [messages.length, hasInitialized]);
+
+  // Track new messages (only after initialization)
+  useEffect(() => {
+    if (!hasInitialized) return; // Don't track until after initialization
+    
+    if (messages.length > prevMessageCount) {
+      // New messages have been added after initialization
+      const newIds = new Set();
+      for (let i = prevMessageCount; i < messages.length; i++) {
+        if (messages[i] && messages[i].role === 'assistant') {
+          console.log('Marking as new response:', messages[i].id, messages[i].content?.slice(0, 50));
+          newIds.add(messages[i].id);
+        }
+      }
+      setNewMessageIds(prev => new Set([...prev, ...newIds]));
+    }
+    setPrevMessageCount(messages.length);
+  }, [messages.length, prevMessageCount, hasInitialized]);
 
   // Scroll handling
   useEffect(() => {
@@ -90,20 +119,25 @@ const MessageList = ({
   return (
     <div className="w-full pt-4 h-full" ref={containerRef}>
       <div className="max-w-[800px] mx-auto space-y-2 px-4">
-        {messages.map((message) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            markdownComponents={markdownComponents}
-            userMarkdownComponents={userMarkdownComponents}
-            isCurrentTyping={currentTypingMessageId === message.id}
-            onCopy={onCopy}
-            onFeedback={onFeedback}
-            copiedMessageId={copiedMessageId}
-            isGenerating={isGenerating && currentTypingMessageId === message.id}
-            queryType={queryType}
-          />
-        ))}
+        {messages.map((message) => {
+          const isNew = newMessageIds.has(message.id);
+          console.log('Rendering message:', message.id, 'isNewResponse:', isNew, 'role:', message.role);
+          return (
+            <MessageItem
+              key={message.id}
+              message={message}
+              markdownComponents={markdownComponents}
+              userMarkdownComponents={userMarkdownComponents}
+              isCurrentTyping={currentTypingMessageId === message.id}
+              onCopy={onCopy}
+              onFeedback={onFeedback}
+              copiedMessageId={copiedMessageId}
+              isGenerating={isGenerating && currentTypingMessageId === message.id}
+              queryType={queryType}
+              isNewResponse={isNew}
+            />
+          );
+        })}
         <div ref={messagesEndRef} id="messages-end" className="h-24" />
       </div>
     </div>

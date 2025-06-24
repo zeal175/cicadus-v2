@@ -8,16 +8,26 @@ import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 
 // Helper function to get the base URL for internal API calls
 function getBaseUrl(request) {
-  // In production (Vercel), use the host from headers
+  const protocol = request.headers.get('x-forwarded-proto') || 'http';
   const host = request.headers.get('host');
-  const protocol = request.headers.get('x-forwarded-proto') || 'https';
   
+  // Use host header if available and not localhost
   if (host && !host.includes('localhost')) {
     return `${protocol}://${host}`;
   }
   
-  // Fallback to environment variable or localhost for development
-  return process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+  // Try environment variable first
+  if (process.env.NEXT_PUBLIC_SITE_URL) {
+    return process.env.NEXT_PUBLIC_SITE_URL;
+  }
+  
+  // Development fallback only
+  if (process.env.NODE_ENV === 'development') {
+    return 'http://localhost:3000';
+  }
+  
+  // In production, this should never happen if NEXT_PUBLIC_SITE_URL is set
+  throw new Error('NEXT_PUBLIC_SITE_URL must be set in production environment');
 }
 
 export async function POST(request) {

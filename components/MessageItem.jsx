@@ -1,16 +1,108 @@
 "use client";
 
-import React, { memo, useRef, useEffect } from "react";
+import React, { memo, useRef, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Clipboard, Check, ThumbsUp, ThumbsDown } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TypingAnimation } from "@/components/typing-animation";
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
 import { Search as SearchIcon } from 'lucide-react';
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { CircularProgress } from "@/components/ui/circular-progress";
 import "@/styles/animations.css";
+
+// Component for animated content rendering
+const AnimatedContent = ({ children, isVisible, delay = 0 }) => {
+  const [shouldAnimate, setShouldAnimate] = useState(false);
+  
+  useEffect(() => {
+    if (isVisible) {
+      const timer = setTimeout(() => {
+        setShouldAnimate(true);
+      }, delay);
+      return () => clearTimeout(timer);
+    }
+  }, [isVisible, delay]);
+
+  return (
+    <div className={`animate-fade-in-left-stagger ${shouldAnimate ? 'animate-delay-' + Math.min(delay, 1200) : ''}`}>
+      {children}
+    </div>
+  );
+};
+
+// Component to split content into animated lines
+const AnimatedMarkdown = ({ content, markdownComponents, isVisible, isNewResponse = false }) => {
+  const [animatedLines, setAnimatedLines] = useState([]);
+  const timeoutRefs = useRef([]);
+  const hasAnimated = useRef(false);
+  
+  useEffect(() => {
+    console.log('AnimatedMarkdown:', { content: content?.slice(0, 50), isVisible, isNewResponse, hasAnimated: hasAnimated.current });
+    
+    // Clear any existing timeouts
+    timeoutRefs.current.forEach(timeout => clearTimeout(timeout));
+    timeoutRefs.current = [];
+    
+    if (!content) return;
+    
+    // Split content into individual lines
+    const lines = content.split('\n');
+    
+    // If this is NOT a new response OR we've already animated, show all content immediately
+    if (!isNewResponse || hasAnimated.current) {
+      setAnimatedLines(lines.map((line, index) => ({ content: line, index })));
+      return;
+    }
+    
+    // If this IS a new response and we haven't animated yet, do the line-by-line animation
+    if (isNewResponse && isVisible && !hasAnimated.current) {
+      console.log('Starting line-by-line animation for', lines.length, 'lines');
+      hasAnimated.current = true;
+      setAnimatedLines([]); // Clear existing lines
+      
+      // Add lines progressively with delays
+      lines.forEach((line, index) => {
+        const timeout = setTimeout(() => {
+          console.log('Adding line', index, ':', line.slice(0, 30));
+          setAnimatedLines(prev => [...prev, { content: line, index }]);
+        }, index * 200 + 100);
+        
+        timeoutRefs.current.push(timeout);
+      });
+    }
+    
+    // Cleanup function
+    return () => {
+      timeoutRefs.current.forEach(timeout => clearTimeout(timeout));
+      timeoutRefs.current = [];
+    };
+    
+  }, [content, isVisible, isNewResponse]);
+
+  // Reset animation flag when content changes
+  useEffect(() => {
+    hasAnimated.current = false;
+    setAnimatedLines([]);
+  }, [content]);
+
+  return (
+    <div className="prose prose-invert text-white font-poppins max-w-none">
+      {animatedLines.map((line, index) => (
+        <div key={`line-${line.index}`} className={isNewResponse ? "animate-reveal-left" : ""}>
+          {line.content.trim() === '' ? (
+            // Render empty lines as spacing
+            <div className="h-4"></div>
+          ) : (
+            <ReactMarkdown components={markdownComponents}>
+              {line.content}
+            </ReactMarkdown>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+};
 
 const PaperAccordion = ({ paper, userQuery }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -298,7 +390,8 @@ const MessageItem = memo(({
     onFeedback, 
     copiedMessageId,
     isGenerating,
-    queryType
+    queryType,
+    isNewResponse = false
 }) => {
     const [isVisible, setIsVisible] = useState(false);
 
@@ -322,7 +415,7 @@ const MessageItem = memo(({
         
       return (
         <div className="flex justify-start w-full py-2 animate-fadeIn">
-          <div className="bg-[#141313] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
+          <div className="bg-[#151515] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
             <div className="flex items-center space-x-3">
                <CircularProgress size="sm" className="text-[#B7FF77]" />
                <div className="text-white text-sm">{loadingMessage}</div>
@@ -400,11 +493,12 @@ const MessageItem = memo(({
       } else {
         // Regular chat message with markdown
         return (
-          <div className="prose prose-invert text-white font-poppins max-w-none">
-            <ReactMarkdown components={markdownComponents}>
-              {message.content}
-            </ReactMarkdown>
-          </div>
+          <AnimatedMarkdown 
+            content={message.content}
+            markdownComponents={markdownComponents}
+            isVisible={isVisible}
+            isNewResponse={isNewResponse}
+          />
         );
       }
     };
@@ -428,7 +522,7 @@ const MessageItem = memo(({
             <div className={`${
                 message.role === "user" 
                     ? "inline-block bg-[#282928] text-white rounded-3xl rounded-tr-sm px-4 py-4 max-w-[60%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh] mt-16"
-                    : `bg-[#141313] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
+                    : `bg-[#151515] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
                        ${message.role === "assistant" ? `transition-all duration-500 ease-in-out 
                        ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''}`
             }`}>

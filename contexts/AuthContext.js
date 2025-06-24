@@ -118,8 +118,18 @@ export function AuthProvider({ children }) {
           return window.location.origin;
         }
         
-        // Server-side fallback (shouldn't happen in this context, but just in case)
-        return process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+        // Server-side: try to get from environment variable
+        if (process.env.NEXT_PUBLIC_SITE_URL) {
+          return process.env.NEXT_PUBLIC_SITE_URL;
+        }
+        
+        // Last resort fallback for development only
+        if (process.env.NODE_ENV === 'development') {
+          return 'http://localhost:3000';
+        }
+        
+        // In production, this should never happen if NEXT_PUBLIC_SITE_URL is set
+        throw new Error('NEXT_PUBLIC_SITE_URL must be set in production environment');
       };
 
       const redirectTo = `${getBaseUrl()}/auth/callback`;

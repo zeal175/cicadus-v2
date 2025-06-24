@@ -156,14 +156,14 @@ export default function NoteTakingPanel({
     return (
       <div className={cn("h-full flex flex-col bg-[#1a1a1a] text-white relative", className)}>
         {/* Header with library access */}
-        <div className="absolute top-4 left-4 z-10">
+        <div className="absolute top-4 lg:top-3 left-4 lg:left-3 z-10">
           <Button
             onClick={() => setView('library')}
             size="sm"
             variant="ghost"
-            className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
+            className="p-2 lg:p-1.5 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
           >
-            <FileText className="w-4 h-4" />
+            <FileText className="w-4 h-4 lg:w-3 lg:h-3" />
           </Button>
         </div>
         
@@ -202,35 +202,35 @@ export default function NoteTakingPanel({
   return (
     <div className={cn("h-full flex flex-col bg-[#1a1a1a] text-white", className)}>
       {/* Header */}
-      <div className="p-4 border-b border-gray-800">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-3">
+      <div className="p-4 lg:p-3 border-b border-gray-800">
+        <div className="flex items-center justify-between mb-4 lg:mb-3">
+          <div className="flex items-center gap-3 lg:gap-2">
             <Button
               onClick={() => setView('editor')}
               size="sm"
               variant="ghost"
-              className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
+              className="p-2 lg:p-1.5 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 lg:w-3 lg:h-3" />
             </Button>
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-lg lg:text-base font-semibold">
               {showAllNotes ? 'All Notes' : 'My Notes'}
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 lg:gap-1.5">
             <Button
               onClick={() => setView('editor')}
               size="sm"
-              className="bg-[#7AB627] hover:bg-[#6BA622] text-white"
+              className="bg-[#B7FF77]/70 hover:bg-[#B7FF77]/80 text-white text-sm lg:text-xs px-3 lg:px-2 py-1.5 lg:py-1"
             >
-              <Plus className="w-4 h-4 mr-2" />
+              <Plus className="w-4 h-4 lg:w-3 lg:h-3 mr-2 lg:mr-1" />
               New Note
             </Button>
             <Button
               onClick={onClose}
               size="sm"
               variant="ghost"
-              className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
+              className="p-2 lg:p-1.5 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
             >
               ×
             </Button>
@@ -239,12 +239,12 @@ export default function NoteTakingPanel({
 
         {/* Search */}
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <Search className="absolute left-3 lg:left-2 top-1/2 transform -translate-y-1/2 w-4 h-4 lg:w-3 lg:h-3 text-gray-400" />
           <Input
             placeholder="Search notes..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="pl-10 bg-[#2a2a2a] border-gray-700 text-white"
+            className="pl-10 lg:pl-8 bg-[#2a2a2a] border-gray-700 text-white text-sm lg:text-xs py-2 lg:py-1.5"
           />
         </div>
       </div>
@@ -252,44 +252,44 @@ export default function NoteTakingPanel({
       {/* Notes List */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center p-8 h-full">
+          <div className="flex items-center justify-center p-8 lg:p-6 h-full">
             <div className="flex flex-col items-center">
-              <CircularProgress className="w-6 h-6 mb-2" />
-              <span className="text-sm text-gray-400">Loading notes...</span>
+              <CircularProgress className="w-6 h-6 lg:w-5 lg:h-5 mb-2 lg:mb-1" />
+              <span className="text-sm lg:text-xs text-gray-400">Loading notes...</span>
             </div>
           </div>
         ) : filteredNotes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center">
-            <FileText className="w-12 h-12 text-gray-500 mb-4" />
-            <h3 className="text-lg font-medium text-gray-300 mb-2">
+          <div className="flex flex-col items-center justify-center p-8 lg:p-6 text-center">
+            <FileText className="w-12 h-12 lg:w-10 lg:h-10 text-gray-500 mb-4 lg:mb-3" />
+            <h3 className="text-lg lg:text-base font-medium text-gray-300 mb-2 lg:mb-1">
               {searchTerm ? 'No notes found' : 'No notes yet'}
             </h3>
-            <p className="text-gray-500 mb-4">
+            <p className="text-gray-500 mb-4 lg:mb-3 text-sm lg:text-xs">
               {searchTerm ? 'Try adjusting your search terms' : 'Start taking notes to organize your research'}
             </p>
             <Button
               onClick={() => setView('editor')}
               variant="outline"
-              className="border-gray-600 text-gray-300 hover:bg-gray-800"
+              className="border-gray-600 text-gray-300 hover:bg-gray-800 text-sm lg:text-xs px-3 lg:px-2 py-2 lg:py-1.5"
             >
               Create your first note
             </Button>
           </div>
         ) : (
-          <div className="p-3 space-y-2">
+          <div className="p-3 lg:p-2 space-y-2 lg:space-y-1.5">
             {filteredNotes.map((note, index) => (
               <Card 
                 key={note.id} 
                 className={cn(
-                  "bg-[#2a2a2a] border border-gray-700/60 border-l-4 hover:border-l-8 hover:bg-[#333333] transition-all duration-100 ease-in-out shadow-md",
-                  "hover:translate-x-1",
+                  "bg-[#2a2a2a] border border-gray-700/60 border-l-4 hover:border-l-8 lg:hover:border-l-6 hover:bg-[#333333] transition-all duration-100 ease-in-out shadow-md",
+                  "hover:translate-x-1 lg:hover:translate-x-0.5",
                   noteBorderColors[note.color] || noteBorderColors.default
                 )}
               >
-                <CardContent className="p-2">
-                  <div className="flex justify-between items-start mb-1">
+                <CardContent className="p-2 lg:p-1.5">
+                  <div className="flex justify-between items-start mb-1 lg:mb-0.5">
                     <h3 
-                      className="font-semibold text-sm text-white/90 cursor-pointer hover:text-white"
+                      className="font-medium text-sm lg:text-xs text-white/90 cursor-pointer hover:text-white"
                       onClick={() => handleEditNote(note)}
                     >
                       {note.title || "Untitled Note"}
@@ -297,45 +297,45 @@ export default function NoteTakingPanel({
                     <Button 
                       variant="ghost" 
                       size="icon" 
-                      className="w-7 h-7 text-gray-400 hover:text-red-500 hover:bg-red-500/10"
+                      className="w-7 h-7 lg:w-6 lg:h-6 text-gray-400 hover:text-red-500 hover:bg-red-500/10"
                       onClick={(e) => {
                         e.stopPropagation()
                         handleDeleteNote(note.id)
                       }}
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-4 h-4 lg:w-3 lg:h-3" />
                     </Button>
                   </div>
 
                   {/* Note Type Badges */}
-                  <div className="flex flex-wrap gap-1 mb-2">
+                  <div className="flex flex-wrap gap-1 lg:gap-0.5 mb-2 lg:mb-1.5">
                     {note.is_research_note && (
                       <Badge 
                         variant="secondary" 
-                        className="bg-blue-500/20 text-blue-300 border-blue-500/30 text-xs px-2 py-0.5"
+                        className="bg-blue-500/20 text-blue-300 border-blue-500/30 text-xs lg:text-[11px] px-2 lg:px-1.5 py-0.5 lg:py-0"
                       >
-                        <BookOpen className="w-3 h-3 mr-1" />
+                        <BookOpen className="w-3 h-3 lg:w-2.5 lg:h-2.5 mr-1 lg:mr-0.5" />
                         Paper Note
                       </Badge>
                     )}
                     {note.saved_paper_id && (
                       <Badge 
                         variant="secondary" 
-                        className="bg-green-500/20 text-green-300 border-green-500/30 text-xs px-2 py-0.5"
+                        className="bg-green-500/20 text-green-300 border-green-500/30 text-xs lg:text-[11px] px-2 lg:px-1.5 py-0.5 lg:py-0"
                       >
-                        <Save className="w-3 h-3 mr-1" />
+                        <Save className="w-3 h-3 lg:w-2.5 lg:h-2.5 mr-1 lg:mr-0.5" />
                         Saved Paper
                       </Badge>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-gray-500">
-                    <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3 h-3" />
+                  <div className="flex items-center justify-between text-xs lg:text-[11px] text-gray-500">
+                    <div className="flex items-center gap-1.5 lg:gap-1">
+                      <Calendar className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
                       <span>{new Date(note.created_at).toLocaleDateString()}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3 h-3" />
+                    <div className="flex items-center gap-1.5 lg:gap-1">
+                      <Clock className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
                       <span>{new Date(note.created_at).toLocaleTimeString()}</span>
                     </div>
                   </div>
