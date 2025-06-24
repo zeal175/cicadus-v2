@@ -1,34 +1,35 @@
-import { cn } from "@/lib/utils"
-import { TooltipProvider } from "@/components/ui/tooltip"
-import { Inter } from "next/font/google"
-import { Sidebar } from "@/components/sidebar"
-import { AuthProvider } from "@/contexts/AuthContext"
-import './globals.css'
+import { Poppins } from "next/font/google";
+import "./globals.css";
+import { ThemeProvider } from "@/components/theme-provider";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { AuthProvider } from "@/contexts/AuthContext";
+import { SidebarProvider } from "@/contexts/SidebarContext";
 
-const inter = Inter({ subsets: ["latin"] })
+const poppins = Poppins({ 
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
+});
 
 export const metadata = {
-  title: "Cicadus | Semantic Research Engine",
-  description: "Visualizes citation trees...",
-  icons: {
-    icon: "/cicadus-logo-dark.png",
-    shortcut: "/cicadus-logo-dark.png",
-    apple: "/cicadus-logo-dark.png",
-  },
-}
+  title: "Cicadus",
+  description: "Your research assistant",
+};
 
-export default function Layout({ children }) {
+export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body className={cn("flex min-h-svh antialiased bg-[#1E1E1E]", inter.className)}>
-        <AuthProvider>
-          <main className="flex-1">
-            <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
-          </main>
-        </AuthProvider>
+      <body className={cn("bg-background text-foreground", poppins.className)}>
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <AuthProvider>
+            <SidebarProvider>
+              <TooltipProvider>{children}</TooltipProvider>
+            </SidebarProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
-  )
+  );
 }
 
 

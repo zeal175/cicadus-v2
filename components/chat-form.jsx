@@ -14,6 +14,7 @@ import {
   Bot,
   ShieldCheck,
   Share,
+  X,
 } from "lucide-react";
 import "../styles/animations.css";
 import MessageList from "@/components/MessageList";
@@ -33,6 +34,7 @@ import {
   Layout,
   Mic,
   Plus,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -44,6 +46,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";
 import SplitLayout from "@/components/layouts/SplitLayout";
+import NoteTakingPanel from "@/components/notes/NoteTakingPanel";
 
 
 export function ChatForm() {
@@ -74,6 +77,7 @@ export function ChatForm() {
   const [isResearch, setIsResearch] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
+  const [showNotesPanel, setShowNotesPanel] = useState(false);
 
   const { user, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
@@ -803,9 +807,20 @@ export function ChatForm() {
                 <FilePenLine className="h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>New chat</span>
               </button>
-              <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
+              <button 
+                onClick={() => router.push('/saved-papers')}
+                className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
+              >
                 <DiamondPlus className="h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Saved Papers</span>
+              </button>
+              
+              <button 
+                onClick={() => setShowNotesPanel(!showNotesPanel)}
+                className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
+              >
+                <FileText className="h-5 w-5 mr-1 flex-shrink-0" />
+                <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Research Notes</span>
               </button>
             </div>
             
@@ -1271,6 +1286,33 @@ export function ChatForm() {
           citationId={selectedCitationId}
           citationData={selectedCitationData}
         />
+        
+        {/* Notes Panel */}
+        {showNotesPanel && (
+          <div className="fixed right-0 top-0 h-full w-96 bg-[#1a1a1a] border-l border-gray-800 z-40 shadow-xl">
+            <div className="h-full flex flex-col">
+              <div className="p-4 border-b border-gray-800 flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white">Research Notes</h2>
+                <button
+                  onClick={() => setShowNotesPanel(false)}
+                  className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex-1">
+                <NoteTakingPanel
+                  conversationId={currentConversationId}
+                  showAllNotes={true}
+                  onNoteCreated={(note) => {
+                    // Optional: Handle note creation, maybe show a toast
+                    console.log('Note created:', note);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </TooltipProvider>
   );

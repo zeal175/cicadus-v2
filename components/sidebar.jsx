@@ -1,56 +1,67 @@
 "use client"
 
+import {
+  ChevronLeft,
+  ChevronRight,
+  MessageSquare,
+  Bookmark,
+  FileText,
+  Settings,
+  Search,
+} from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import Link from "next/link"
+import { useSidebar } from "@/contexts/SidebarContext"
 
 export function Sidebar({ className }) {
+  const { state, toggle } = useSidebar()
+
   return (
-    <div className={cn("pb-12 w-64 bg-[#2d2d2d] h-screen flex flex-col", className)}>
-      <div className="flex-1 space-y-4 py-4">
-        <div className="px-3 py-2">
-          <h2 className="mb-2 px-4 text-lg font-semibold tracking-tight text-white">
-            Chats
-          </h2>
-          <div className="space-y-1">
-            <Button
-              variant="ghost"
-              className="w-full justify-start text-white hover:bg-[#404040] "
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="mr-2 h-4 w-4 text-sm"
-              >
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-              New Chat
-            </Button>
-          </div>
-        </div>
-        <div className="px-3 py-2 flex-1">
-          <h2 className="mb-2 px-4 text-lg font-semibold tracking-tight text-white">
-            Recent
-          </h2>
-          <ScrollArea className="h-[calc(100vh-200px)] scrollbar-none ">
-            <div className="space-y-1 pr-2">
-              {/* You can map through recent chats here */}
-              <Button
-                variant="ghost"
-                className="w-full justify-start font-normal text-white text-sm hover:bg-[#404040] "
-              >
-                Previous Chat 1
-              </Button>
-              {/* Add more buttons as needed */}
-            </div>
-          </ScrollArea>
-        </div>
+    <div
+      className={cn(
+        "relative h-screen bg-[#111111] text-white transition-all duration-300 ease-in-out flex flex-col border-r border-gray-800",
+        state === "expanded" ? "w-72" : "w-20",
+        className
+      )}
+    >
+      <div className="p-4 flex items-center justify-between">
+        <h1 className={cn("text-lg font-bold", state === 'collapsed' && 'hidden')}>
+          Cicadus
+        </h1>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="hover:bg-gray-800"
+          onClick={toggle}
+        >
+          {state === "expanded" ? <ChevronLeft /> : <ChevronRight />}
+        </Button>
+      </div>
+      <nav className="flex-1 px-4 space-y-2">
+        <SidebarLink href="/new-chat" icon={<MessageSquare />} text="New Chat" isExpanded={state === 'expanded'} />
+        <SidebarLink href="/saved-papers" icon={<Bookmark />} text="Saved Papers" isExpanded={state === 'expanded'} />
+        <SidebarLink href="/notes" icon={<FileText />} text="Notes" isExpanded={state === 'expanded'} />
+      </nav>
+      <div className="p-4">
+        <SidebarLink href="/settings" icon={<Settings />} text="Settings" isExpanded={state === 'expanded'} />
       </div>
     </div>
+  )
+}
+
+function SidebarLink({ href, icon, text, isExpanded }) {
+  return (
+    <Link href={href}>
+      <Button
+        variant="ghost"
+        className="w-full justify-start items-center gap-4 hover:bg-gray-800"
+      >
+        {icon}
+        <span className={cn(isExpanded ? "opacity-100" : "opacity-0", "transition-opacity duration-200")}>
+          {text}
+        </span>
+      </Button>
+    </Link>
   )
 } 

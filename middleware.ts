@@ -11,7 +11,10 @@ export async function middleware(req: NextRequest) {
 
   const isPublicRoute =
     ['/login', '/signup', '/auth/callback', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle'].includes(pathname) ||
-    pathname.startsWith('/auth/callback')
+    pathname.startsWith('/auth/callback') || 
+    pathname.startsWith('/api/notes') ||
+    pathname.startsWith('/api/annotations') ||
+    pathname.startsWith('/api/tags')
 
   console.log('🛣️ Path:', pathname)
   console.log('🧠 Session:', !!session)
