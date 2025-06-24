@@ -143,7 +143,6 @@ export default function SavedPapersPage() {
           backButton={{
             show: true,
             onClick: handleBackToList,
-            text: "Back to Saved Papers"
           }}
         />
       </div>

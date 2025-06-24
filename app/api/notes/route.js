@@ -155,30 +155,66 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Invalid note type' }, { status: 400 });
     }
 
-    const { data: note, error } = await supabase
-      .from('notes')
-      .insert({
-        user_id: user.id,
-        title: title.trim(),
-        content: content.trim(),
-        note_type,
-        paper_id,
-        saved_paper_id,
-        conversation_id,
-        tags,
-        color,
-        is_favorite,
-        is_research_note
-      })
-      .select(`
-        *,
-        saved_papers:saved_paper_id (id, name),
-        conversations:conversation_id (id, title)
-      `)
-      .single();
+    // Create note data without is_research_note initially
+    const noteData = {
+      user_id: user.id,
+      title: title.trim(),
+      content: content.trim(),
+      note_type,
+      paper_id,
+      saved_paper_id,
+      conversation_id,
+      tags,
+      color,
+      is_favorite
+    };
 
-    if (error) {
-      console.error('Error creating note:', error);
+    let createdNote = null;
+
+    // Try to include is_research_note, but handle if column doesn't exist
+    try {
+      const { data: note, error } = await supabase
+        .from('notes')
+        .insert({
+          ...noteData,
+          is_research_note
+        })
+        .select(`
+          *,
+          saved_papers:saved_paper_id (id, name),
+          conversations:conversation_id (id, title)
+        `)
+        .single();
+
+      if (error) {
+        // If error mentions is_research_note column, try without it
+        if (error.message.includes('is_research_note')) {
+          console.log('is_research_note column not found, creating note without it');
+          const { data: noteWithoutFlag, error: retryError } = await supabase
+            .from('notes')
+            .insert(noteData)
+            .select(`
+              *,
+              saved_papers:saved_paper_id (id, name),
+              conversations:conversation_id (id, title)
+            `)
+            .single();
+
+          if (retryError) {
+            console.error('Error creating note (retry):', retryError);
+            return NextResponse.json({ error: 'Failed to create note' }, { status: 500 });
+          }
+
+          createdNote = noteWithoutFlag;
+        } else {
+          console.error('Error creating note:', error);
+          return NextResponse.json({ error: 'Failed to create note' }, { status: 500 });
+        }
+      } else {
+        createdNote = note;
+      }
+    } catch (dbError) {
+      console.error('Database error creating note:', dbError);
       return NextResponse.json({ error: 'Failed to create note' }, { status: 500 });
     }
 
@@ -199,16 +235,15 @@ export async function POST(request) {
         );
 
       if (tagError) {
-        console.warn('Error creating tags:', tagError);
+        console.error('Error creating tags:', tagError);
+        // Don't fail the note creation if tags fail
       }
     }
 
-    return NextResponse.json({ 
-      note,
-      message: 'Note created successfully' 
-    }, { status: 201 });
+    return NextResponse.json(createdNote);
+
   } catch (error) {
-    console.error('Auth error:', error);
+    console.error('❌ Auth error in notes API:', error);
     return NextResponse.json({ error: error.message }, { status: 401 });
   }
 }
@@ -235,6 +270,7 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'Note ID is required' }, { status: 400 });
     }
 
+    // Create update data without is_research_note initially
     const updateData = {};
     if (title !== undefined) updateData.title = title.trim();
     if (content !== undefined) updateData.content = content.trim();
@@ -245,26 +281,61 @@ export async function PUT(request) {
     if (tags !== undefined) updateData.tags = tags;
     if (color !== undefined) updateData.color = color;
     if (is_favorite !== undefined) updateData.is_favorite = is_favorite;
-    if (is_research_note !== undefined) updateData.is_research_note = is_research_note;
 
-    const { data: note, error } = await supabase
-      .from('notes')
-      .update(updateData)
-      .eq('id', id)
-      .eq('user_id', user.id)
-      .select(`
-        *,
-        saved_papers:saved_paper_id (id, name),
-        conversations:conversation_id (id, title)
-      `)
-      .single();
+    let updatedNote = null;
 
-    if (error) {
-      console.error('Error updating note:', error);
+    // Try to include is_research_note, but handle if column doesn't exist
+    try {
+      const updateDataWithFlag = { ...updateData };
+      if (is_research_note !== undefined) updateDataWithFlag.is_research_note = is_research_note;
+
+      const { data: note, error } = await supabase
+        .from('notes')
+        .update(updateDataWithFlag)
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .select(`
+          *,
+          saved_papers:saved_paper_id (id, name),
+          conversations:conversation_id (id, title)
+        `)
+        .single();
+
+      if (error) {
+        // If error mentions is_research_note column, try without it
+        if (error.message.includes('is_research_note')) {
+          console.log('is_research_note column not found, updating note without it');
+          const { data: noteWithoutFlag, error: retryError } = await supabase
+            .from('notes')
+            .update(updateData)
+            .eq('id', id)
+            .eq('user_id', user.id)
+            .select(`
+              *,
+              saved_papers:saved_paper_id (id, name),
+              conversations:conversation_id (id, title)
+            `)
+            .single();
+
+          if (retryError) {
+            console.error('Error updating note (retry):', retryError);
+            return NextResponse.json({ error: 'Failed to update note' }, { status: 500 });
+          }
+
+          updatedNote = noteWithoutFlag;
+        } else {
+          console.error('Error updating note:', error);
+          return NextResponse.json({ error: 'Failed to update note' }, { status: 500 });
+        }
+      } else {
+        updatedNote = note;
+      }
+    } catch (dbError) {
+      console.error('Database error updating note:', dbError);
       return NextResponse.json({ error: 'Failed to update note' }, { status: 500 });
     }
 
-    if (!note) {
+    if (!updatedNote) {
       return NextResponse.json({ error: 'Note not found or unauthorized' }, { status: 404 });
     }
 
@@ -289,12 +360,9 @@ export async function PUT(request) {
       }
     }
 
-    return NextResponse.json({ 
-      note,
-      message: 'Note updated successfully' 
-    });
+    return NextResponse.json(updatedNote);
   } catch (error) {
-    console.error('Auth error:', error);
+    console.error('❌ Auth error in notes API:', error);
     return NextResponse.json({ error: error.message }, { status: 401 });
   }
 }

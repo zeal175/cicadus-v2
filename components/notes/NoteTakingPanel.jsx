@@ -16,7 +16,9 @@ import {
   ArrowLeft,
   Trash2,
   Clock,
-  Calendar
+  Calendar,
+  BookOpen,
+  Save
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -305,7 +307,27 @@ export default function NoteTakingPanel({
                     </Button>
                   </div>
 
-                 
+                  {/* Note Type Badges */}
+                  <div className="flex flex-wrap gap-1 mb-2">
+                    {note.is_research_note && (
+                      <Badge 
+                        variant="secondary" 
+                        className="bg-blue-500/20 text-blue-300 border-blue-500/30 text-xs px-2 py-0.5"
+                      >
+                        <BookOpen className="w-3 h-3 mr-1" />
+                        Paper Note
+                      </Badge>
+                    )}
+                    {note.saved_paper_id && (
+                      <Badge 
+                        variant="secondary" 
+                        className="bg-green-500/20 text-green-300 border-green-500/30 text-xs px-2 py-0.5"
+                      >
+                        <Save className="w-3 h-3 mr-1" />
+                        Saved Paper
+                      </Badge>
+                    )}
+                  </div>
 
                   <div className="flex items-center justify-between text-xs text-gray-500">
                     <div className="flex items-center gap-1.5">
