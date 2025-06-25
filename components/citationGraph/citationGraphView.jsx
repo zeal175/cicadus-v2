@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
 import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft } from "lucide-react"
@@ -17,20 +17,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import NoteTakingPanel from "../notes/NoteTakingPanel"
 import { cn } from "@/lib/utils"
 
-
-
 export default function CitationGraphView({ citationId, citationData, savedPaperId = null, zoomLevel = 100, onSelectNode, backButton = null }) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [selectedPaper, setSelectedPaper] = useState(null)
-  const [graphWidth, setGraphWidth] = useState(800)
-  const [graphHeight, setGraphHeight] = useState(600)
   const [refreshKey, setRefreshKey] = useState(0)
   const containerRef = useRef(null)
-  const [zoom, setZoom] = useState(1)
-  const [position, setPosition] = useState({ x: 0, y: 0 })
   
   // Save/Load functionality state
   const { user } = useAuth()
@@ -47,21 +41,18 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
   // Notes functionality state
   const [showNotesPanel, setShowNotesPanel] = useState(false)
 
+  // Memoize process node function to prevent recreation
   const processNode = useCallback((node, isParent = false, index = 0) => {
     if (!node || typeof node !== "object") return null
 
     const meta = node.metadata || {}
-    const actual = { ...meta, ...node } // node last = takes priority
+    const actual = { ...meta, ...node }
 
     // Handle potentially nested relationship object
     const relationshipData = actual.relationship?.relationship || actual.relationship;
 
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
     const title = actual.title || id || "Untitled Paper"
-
-    if (!actual.title) {
-      console.warn("⚠️ Missing title for node:", actual)
-    }
 
     return {
       id,
@@ -71,13 +62,13 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       citations: actual.citations ?? 0,
       year: actual.year || "",
       url: actual.url || "#",
-      // Assign null to parent, and handle default for children
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
       isParent,
       index,
     }
   }, []);
 
+  // Memoize data processing to prevent unnecessary recalculations
   const processData = useCallback((rawInput) => {
     try {
       const tree = rawInput?.tree || rawInput
@@ -88,7 +79,6 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
 
       const childNodes = children.map((c, i) => {
         const nodeWithRelationship = { ...c };
-        // Check for external relationship and assign it if it exists
         if (relationships[c.id]) {
           nodeWithRelationship.relationship = relationships[c.id];
         }
@@ -97,9 +87,8 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
 
       const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
 
-      // Create links for all child nodes, ensuring no orphaned nodes
       const links = uniqueNodes
-        .filter(node => node.id !== parentNode.id) // Exclude parent node
+        .filter(node => node.id !== parentNode.id)
         .map((child) => ({
           source: parentNode.id,
           target: child.id,
@@ -107,16 +96,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           description: child.relationship?.description || "No relationship specified",
         }))
 
-      // Debug: Ensure nodes and links are properly synchronized
-      console.log("🔗 Node-Link Sync Debug:", {
-        totalNodes: uniqueNodes.length,
-        totalLinks: links.length,
-        expectedLinks: uniqueNodes.length - 1, // All nodes except parent should have links
-        nodeIds: uniqueNodes.map(n => n.id),
-        linkTargets: links.map(l => l.target)
-      })
-
-      setData({
+      return {
         id: parentNode.id,
         title: parentNode.title,
         year: parentNode.year,
@@ -127,16 +107,32 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         nodes: uniqueNodes,
         links,
         children: childNodes,
-      })
-
-      setSelectedPaper(parentNode)
-      setLoading(false)
+      }
     } catch (err) {
       console.error("❌ Error processing citation data:", err)
-      setError(`Error processing citation data: ${err.message}`)
-      setLoading(false)
+      throw err
     }
   }, [processNode]);
+
+  // Memoize processed data to prevent unnecessary recalculations
+  const processedData = useMemo(() => {
+    if (!rawTreeData) return null
+    try {
+      return processData(rawTreeData)
+    } catch (err) {
+      setError(`Error processing citation data: ${err.message}`)
+      return null
+    }
+  }, [rawTreeData, processData])
+
+  // Update data when processed data changes
+  useEffect(() => {
+    if (processedData) {
+      setData(processedData)
+      setSelectedPaper(processedData.nodes[0]) // Select parent node
+      setLoading(false)
+    }
+  }, [processedData])
 
   const fetchData = useCallback(async (forceRefresh = false) => {
     if (!citationId) return
@@ -152,38 +148,13 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       const raw = await res.json()
       if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
       setRawTreeData(raw)
-      processData(raw)
     } catch (err) {
       setError(`Failed to load citation data: ${err.message}`)
       setLoading(false)
     }
-  }, [citationId, processData]);
+  }, [citationId]);
 
-  // Add an initial size setup effect
-  useEffect(() => {
-    if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      setGraphWidth(rect.width);
-      setGraphHeight(rect.height);
-    }
-  }, []);
-
-  // Update the resize observer
-  useEffect(() => {
-    if (!containerRef.current) return;
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        setGraphWidth(width);
-        setGraphHeight(height);
-      }
-    });
-    
-    resizeObserver.observe(containerRef.current);
-    return () => resizeObserver.disconnect();
-  }, []);
-
+  // Reset state when citation ID changes
   useEffect(() => {
     if (!citationId) return
     console.log("🔁 Citation ID changed:", citationId)
@@ -194,14 +165,15 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     setRefreshKey((prev) => prev + 1)
   }, [citationId])
 
+  // Process injected citation data
   useEffect(() => {
     if (citationData) {
       console.log("📥 Processing injected citationData...", citationData)
       setRawTreeData(citationData)
-      processData(citationData)
     }
-  }, [citationData, refreshKey, processData])
+  }, [citationData, refreshKey])
 
+  // Fetch data when needed
   useEffect(() => {
     if (!citationId || citationData) return
     fetchData()
@@ -213,13 +185,9 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       return
     }
     const nodeData = data?.nodes.find((n) => n.id === node.id);
-    if (nodeData) {
-      setSelectedPaper(nodeData);
-      if (onSelectNode) onSelectNode(nodeData);
-    } else {
-      setSelectedPaper(node);
-      if (onSelectNode) onSelectNode(node);
-    }
+    const selectedNode = nodeData || node
+    setSelectedPaper(selectedNode);
+    if (onSelectNode) onSelectNode(selectedNode);
   }, [data, onSelectNode])
 
   const handleRefresh = useCallback(async () => {
@@ -233,8 +201,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       const newData = await response.json();
 
       if (newData) {
-        setRawTreeData(newData); // Update cache
-        processData(newData); // Process and render new data
+        setRawTreeData(newData);
         setRefreshKey((prev) => prev + 1);
       } else {
         setError("No citation data available after refresh.");
@@ -245,23 +212,11 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     } finally {
       setLoading(false);
     }
-  }, [citationId, processData]);
+  }, [citationId]);
 
-  const closeSidebar = () => {
+  const closeSidebar = useCallback(() => {
     setSelectedPaper(null)
-  }
-
-  const handleZoom = useCallback((delta) => {
-    setZoom(prev => {
-      const newZoom = prev + delta;
-      return Math.min(Math.max(0.5, newZoom), 2); // Limit zoom between 0.5x and 2x
-    });
-  }, []);
-
-  const handleReset = useCallback(() => {
-    setZoom(1);
-    setPosition({ x: 0, y: 0 });
-  }, []);
+  }, [])
 
   // Save/Load functionality
   const loadSavedPapers = useCallback(async () => {
@@ -283,7 +238,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     }
   }, [user]);
 
-  const handleSavePaper = async () => {
+  const handleSavePaper = useCallback(async () => {
     if (!user) {
       setError('Authentication required to save papers');
       return;
@@ -322,14 +277,9 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       const result = await response.json();
       console.log('✅ Paper saved successfully:', result);
       
-      // Close dialog and reset form
       setSaveDialogOpen(false);
       setSaveForm({ name: '', description: '' });
-      
-      // Refresh saved papers list
       await loadSavedPapers();
-      
-      // Show success message (could be a toast in a real app)
       setError(null);
     } catch (err) {
       console.error('Error saving paper:', err);
@@ -337,27 +287,23 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     } finally {
       setSaving(false);
     }
-  };
+  }, [user, data, rawTreeData, saveForm, citationId, loadSavedPapers]);
 
-  const handleLoadPaper = async (savedPaper) => {
+  const handleLoadPaper = useCallback(async (savedPaper) => {
     try {
-      // Load the saved citation tree data
       if (savedPaper.citation_tree) {
         console.log('📥 Loading saved paper:', savedPaper.name);
         setRawTreeData(savedPaper.citation_tree);
-        processData(savedPaper.citation_tree);
         setLoadDialogOpen(false);
-        
-        // Update the refresh key to trigger a re-render
         setRefreshKey((prev) => prev + 1);
       }
     } catch (err) {
       console.error('Error loading saved paper:', err);
       setError('Failed to load saved paper');
     }
-  };
+  }, []);
 
-  const handleDeleteSavedPaper = async (paperId) => {
+  const handleDeleteSavedPaper = useCallback(async (paperId) => {
     if (!user) return;
 
     try {
@@ -369,13 +315,12 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         throw new Error('Failed to delete paper');
       }
 
-      // Refresh the saved papers list
       await loadSavedPapers();
     } catch (err) {
       console.error('Error deleting saved paper:', err);
       setError('Failed to delete saved paper');
     }
-  };
+  }, [user, loadSavedPapers]);
 
   // Load saved papers when component mounts or user changes
   useEffect(() => {
@@ -396,14 +341,14 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
 
   return (
     <div 
-      className={`relative w-full h-screen bg-[#1e1e1e] ${
-        showNotesPanel ? 'pl-96' : ''
-      } ${
-        selectedPaper ? 'pr-96' : ''
-      }`}
+      className={cn(
+        "relative w-full h-screen bg-[#1e1e1e] transition-all duration-300",
+        showNotesPanel && "pl-96",
+        selectedPaper && "pr-96"
+      )}
       ref={containerRef}
     >
-      {/* Back Button - Hidden when notes panel is open */}
+      {/* Back Button */}
       {backButton && backButton.show && !showNotesPanel && (
         <div className="absolute top-4 left-4 z-50">
           <Button
@@ -418,6 +363,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         </div>
       )}
       
+      {/* Title */}
       <div className={cn(
         "absolute top-4 z-20 transition-all duration-300",
         showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
@@ -426,26 +372,22 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           {data?.title || "Untitled"}
         </div>
       </div>
+
+      {/* Controls */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
         <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
-          <button 
-            onClick={() => handleZoom(-0.1)}
-            className="p-2 text-white hover:bg-[#404040] rounded-l-lg transition-colors"
+          <Button 
+            variant="ghost"
+            size="sm"
+            onClick={handleRefresh} 
+            className="p-2 text-white hover:bg-[#404040] rounded-lg transition-colors"
           >
-            <ZoomOut className="h-5 w-5" />
-          </button>
-          <span className="text-sm text-white px-2">{Math.round(zoom * 100)}%</span>
-          <button 
-            onClick={() => handleZoom(0.1)}
-            className="p-2 text-white hover:bg-[#404040] transition-colors"
-          >
-            <ZoomIn className="h-5 w-5" />
-          </button>
-          <button onClick={handleRefresh} className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors">
             <RefreshCw className="h-5 w-5" />
-          </button>
+          </Button>
         </div>
       </div>
+
+      {/* Main Content */}
       <div className="relative w-full h-full z-10">
         {loading ? (
           <div className="flex w-full h-full items-center justify-center">
@@ -468,8 +410,6 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           <CitationForceGraph
             key={`graph-view-${refreshKey}`}
             data={data}
-            width={graphWidth}
-            height={graphHeight}
             onNodeClick={handleNodeClick}
             zoomLevel={zoomLevel}
           />
@@ -477,11 +417,10 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
         )}
       </div>
+
+      {/* Bottom Dock */}
       <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
         <Dock>
-          <DockIcon onClick={() => handleZoom(-0.1)}><ZoomOut className="w-5 h-5 text-white/80" /></DockIcon>
-          <DockIcon onClick={() => handleZoom(0.1)}><ZoomIn className="w-5 h-5 text-white/80" /></DockIcon>
-          <DockIcon onClick={handleReset}><Home className="w-5 h-5 text-white/80" /></DockIcon>
           <DockIcon onClick={handleRefresh}><RefreshCw className="w-5 h-5 text-white/80" /></DockIcon>
           {user && data && (
             <DockIcon onClick={() => setSaveDialogOpen(true)}><Save className="w-5 h-5 text-white/80" /></DockIcon>
@@ -504,7 +443,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         </Dock>
       </div>
 
-      {/* Paper details popover */}
+      {/* Paper details sidebar */}
       {selectedPaper && (
         <PaperDetailsSidebar 
           paper={selectedPaper}

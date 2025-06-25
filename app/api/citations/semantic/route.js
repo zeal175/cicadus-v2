@@ -57,7 +57,9 @@ export async function GET(request) {
         Context: The parent paper mentions the child paper in this specific context: "${child.context}"
 
         Based ONLY on the provided context, what is the primary relationship? Respond in JSON with a single "relationship" object containing "type", "description", "sentiment", "confidence", and "relevantContext".
-        The "type" MUST be one of: background, methodology, comparison, builds_upon, critique. If the context is insufficient, respond with "unknown".`;
+        
+        CRITICAL: The "type" MUST be EXACTLY one of these values: background, methodology, comparison, builds_upon, critique, unknown
+        DO NOT use "citation" or any other values. If the context is insufficient, use "unknown".`;
         
         return analyzeCitationRelationship(prompt);
       } else {
@@ -73,10 +75,25 @@ export async function GET(request) {
 
     const relationships = await Promise.all(relationshipPromises);
     
+    // Define allowed relationship types
+    const allowedTypes = ['background', 'methodology', 'comparison', 'builds_upon', 'critique', 'unknown'];
+    
     console.log("\n🔍 Final Relationship Analysis Results:");
     relationships.forEach((rel, index) => {
         const child = children[index];
-        const type = rel?.relationship?.type || 'unknown';
+        let type = rel?.relationship?.type || 'unknown';
+        
+        // Validate and sanitize relationship type
+        if (!allowedTypes.includes(type.toLowerCase())) {
+            console.warn(`⚠️ For "${child.title}": AI returned invalid relationship type "${type}". Mapping to "unknown".`);
+            type = 'unknown';
+            // Update the relationship object
+            if (rel?.relationship) {
+                rel.relationship.type = 'unknown';
+                rel.relationship.description = `Original invalid type "${type}" mapped to unknown. ${rel.relationship.description || ''}`;
+            }
+        }
+        
         if (type === 'unknown') {
             const reason = child.context ? "AI analysis of the provided context was inconclusive." : "No specific citation context was found in the PDF.";
             console.log(`⚠️ For "${child.title}": Relationship is UNKNOWN. Reason: ${reason}`);

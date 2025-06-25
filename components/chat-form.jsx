@@ -843,9 +843,9 @@ export function ChatForm() {
             <div className={`flex-grow flex flex-col transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`}>
               {conversations.length > 0 && (
                 <>
-                  <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 mb-4 flex-shrink-0">Recent</h2>
+                  <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 xl:mb-4 flex-shrink-0">Recent</h2>
                   {error && (
-                    <div className="bg-red-500/10 border border-red-500 text-red-500 text-xs lg:text-xs text-sm p-2 lg:p-2 p-3 rounded mb-3 lg:mb-3 mb-4 w-full flex-shrink-0">
+                    <div className="bg-red-500/10 border border-red-500 text-red-500  lg:text-xs xl:text-sm p-2 lg:p-2 p-3 rounded mb-3 lg:mb-3 mb-4 w-full flex-shrink-0">
                       {error}
                     </div>
                   )}
@@ -866,7 +866,7 @@ export function ChatForm() {
                             loadMessages(conv.id);
                           }}
                         >
-                          <span className={cn("text-xs lg:text-xs text-sm truncate text-left",
+                          <span className={cn("text-xs lg:text-xs  truncate text-left",
                             currentConversationId === conv.id ? "text-[#E4FFCD]/90" : "text-gray-300"
                           )}>{customTitle}</span>
                           <div className="relative">

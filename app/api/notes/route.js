@@ -150,7 +150,7 @@ export async function POST(request) {
     }
 
     // Validate note_type
-    const validTypes = ['general', 'paper', 'citation', 'idea', 'todo'];
+    const validTypes = ['general', 'paper', 'idea', 'todo'];
     if (!validTypes.includes(note_type)) {
       return NextResponse.json({ error: 'Invalid note type' }, { status: 400 });
     }
