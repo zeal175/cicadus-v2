@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { chatService } from '@/lib/chatService' // adjust path as needed
 import { CircularProgress } from "@/components/ui/circular-progress";
+import { getOAuthRedirectUrl } from '@/lib/config';
 
 const AuthContext = createContext()
 
@@ -111,33 +112,11 @@ export function AuthProvider({ children }) {
     signIn: (data) => supabase.auth.signInWithPassword(data),
     signOut: () => supabase.auth.signOut(),
     signInWithGoogle: () => {
-      // Get the proper base URL for the current environment
-      const getBaseUrl = () => {
-        if (typeof window !== 'undefined') {
-          // Client-side: use window.location.origin
-          return window.location.origin;
-        }
-        
-        // Server-side: try to get from environment variable
-        if (process.env.NEXT_PUBLIC_SITE_URL) {
-          return process.env.NEXT_PUBLIC_SITE_URL;
-        }
-        
-        // Last resort fallback for development only
-        if (process.env.NODE_ENV === 'development') {
-          return 'http://localhost:3000';
-        }
-        
-        // In production, this should never happen if NEXT_PUBLIC_SITE_URL is set
-        throw new Error('NEXT_PUBLIC_SITE_URL must be set in production environment');
-      };
-
-      const redirectTo = `${getBaseUrl()}/auth/callback`;
+      const redirectTo = getOAuthRedirectUrl();
     
       console.log('🔁 Starting Google OAuth with:', {
         redirectTo,
         flow: 'pkce',
-        baseUrl: getBaseUrl(),
       });
     
       return supabase.auth.signInWithOAuth({

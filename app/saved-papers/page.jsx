@@ -170,7 +170,7 @@ export default function SavedPapersPage() {
                   <FileText className="w-4 h-4 text-white" />
                 </div>
                 <div>
-                  <h1 className="text-2xl font-bold text-white">Saved Papers</h1>
+                  <h1 className="text-2xl font-medium font-poppins text-white">Saved Papers</h1>
                   <p className="text-sm text-white/60">Manage your citation collections</p>
                 </div>
               </div>

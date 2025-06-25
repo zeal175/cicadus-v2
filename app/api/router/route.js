@@ -5,30 +5,9 @@ import { GET as handleCitationTree } from "@/app/api/citations/tree/route";
 import { supabase } from "@/lib/supabase";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { generateClarificationQuestion } from "@/lib/failsafeHandler";
+import { getApiBaseUrl } from "@/lib/config";
 
-// Helper function to get the base URL for internal API calls
-function getBaseUrl(request) {
-  const protocol = request.headers.get('x-forwarded-proto') || 'http';
-  const host = request.headers.get('host');
-  
-  // Use host header if available and not localhost
-  if (host && !host.includes('localhost')) {
-    return `${protocol}://${host}`;
-  }
-  
-  // Try environment variable first
-  if (process.env.NEXT_PUBLIC_SITE_URL) {
-    return process.env.NEXT_PUBLIC_SITE_URL;
-  }
-  
-  // Development fallback only
-  if (process.env.NODE_ENV === 'development') {
-    return 'http://localhost:3000';
-  }
-  
-  // In production, this should never happen if NEXT_PUBLIC_SITE_URL is set
-  throw new Error('NEXT_PUBLIC_SITE_URL must be set in production environment');
-}
+// Note: Using centralized getApiBaseUrl from config
 
 export async function POST(request) {
   try {
@@ -50,7 +29,7 @@ export async function POST(request) {
     console.log("📨 Incoming user message:", message);
 
     // Get the base URL for internal API calls
-    const baseUrl = getBaseUrl(request);
+    const baseUrl = getApiBaseUrl(request);
 
     // 🎯 Intent Classification
     const classifierRes = await fetch(`${baseUrl}/api/query-classifier`, {
