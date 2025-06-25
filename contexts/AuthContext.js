@@ -111,21 +111,41 @@ export function AuthProvider({ children }) {
     signUp: (data) => supabase.auth.signUp(data),
     signIn: (data) => supabase.auth.signInWithPassword(data),
     signOut: () => supabase.auth.signOut(),
-    signInWithGoogle: () => {
-      const redirectTo = getOAuthRedirectUrl();
-    
-      console.log('🔁 Starting Google OAuth with:', {
-        redirectTo,
-        flow: 'pkce',
-      });
-    
-      return supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
+    signInWithGoogle: async () => {
+      try {
+        const redirectTo = getOAuthRedirectUrl();
+      
+        console.log('🔁 Starting Google OAuth with:', {
           redirectTo,
           flow: 'pkce',
-        },
-      });
+          provider: 'google',
+          currentUrl: typeof window !== 'undefined' ? window.location.href : 'server-side',
+        });
+      
+        const result = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo,
+            queryParams: {
+              access_type: 'offline',
+              prompt: 'consent',
+            },
+          },
+        });
+        
+        console.log('🔗 OAuth result:', result);
+        
+        // Check if there's an error in the result
+        if (result.error) {
+          console.error('❌ OAuth initiation error:', result.error);
+          throw result.error;
+        }
+        
+        return result;
+      } catch (error) {
+        console.error('❌ OAuth error in signInWithGoogle:', error);
+        throw error;
+      }
     },    
     user,
     loading,

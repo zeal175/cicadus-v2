@@ -24,6 +24,17 @@ export default function LoginPage() {
     const timer = setTimeout(() => {
       setAnimationComplete(true)
     }, 300)
+    
+    // Check for error in URL parameters
+    const urlParams = new URLSearchParams(window.location.search)
+    const urlError = urlParams.get('error')
+    if (urlError) {
+      setError(decodeURIComponent(urlError))
+      // Clean up URL without triggering a page reload
+      const cleanUrl = window.location.pathname
+      window.history.replaceState({}, document.title, cleanUrl)
+    }
+    
     return () => clearTimeout(timer)
   }, [])
 
@@ -48,11 +59,24 @@ export default function LoginPage() {
     try {
       setLoading(true)
       setError(null)
-      await signInWithGoogle()
+      
+      console.log('🔄 Initiating Google OAuth...')
+      const { data, error } = await signInWithGoogle()
+      
+      if (error) {
+        console.error("OAuth error:", error)
+        setError(error.message || "Google login failed.")
+        setLoading(false)
+        return
+      }
+      
+      // If successful, the user will be redirected to Google
+      // The loading state will be maintained until redirect
+      console.log('✅ Google OAuth initiated successfully')
+      
     } catch (err) {
       console.error("OAuth error:", err)
-      setError("Google login failed.")
-    } finally {
+      setError(err.message || "Google login failed.")
       setLoading(false)
     }
   }
@@ -117,7 +141,7 @@ export default function LoginPage() {
                 {loading ? (
                   <>
                     <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                    <span>Signing in...</span>
+                    <span>Redirecting to Google...</span>
                   </>
                 ) : (
                   <>

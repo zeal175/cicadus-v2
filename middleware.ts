@@ -11,7 +11,7 @@ export async function middleware(req: NextRequest) {
     const pathname = req.nextUrl.pathname
 
     const isPublicRoute =
-      ['/login', '/signup', '/auth/callback', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle'].includes(pathname) ||
+      ['/login', '/signup', '/auth/callback', '/debug-oauth', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle'].includes(pathname) ||
       pathname.startsWith('/auth/callback') || 
       pathname.startsWith('/api/notes') ||
       pathname.startsWith('/api/annotations') ||

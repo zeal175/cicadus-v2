@@ -12,33 +12,76 @@ export default function AuthCallback() {
 
   useEffect(() => {
     const handleOAuth = async () => {
-      const supabase = createClientComponentClient();
+      try {
+        const supabase = createClientComponentClient();
 
-      const code = searchParams.get("code");
-      const state = searchParams.get("state");
+        const code = searchParams.get("code");
+        const state = searchParams.get("state");
+        const error = searchParams.get("error");
+        const errorDescription = searchParams.get("error_description");
 
-      // ✅ skip if URL doesn't contain both values
-      if (!code || !state) {
-        console.warn("⛔ Skipping exchange — no code/state in URL.");
-        return router.push("/"); // already logged in, just redirect
+        console.log('🔄 OAuth callback received:', {
+          hasCode: !!code,
+          hasState: !!state,
+          error,
+          errorDescription,
+          allParams: Object.fromEntries(searchParams.entries()),
+        });
+
+        // Handle OAuth errors
+        if (error) {
+          console.error("❌ OAuth error from provider:", error, errorDescription);
+          router.push(`/login?error=${encodeURIComponent(errorDescription || error)}`);
+          return;
+        }
+
+        // If we have a code, try to exchange it regardless of state
+        // Some OAuth flows might not include state parameter
+        if (code) {
+          console.log('🔄 Exchanging code for session...');
+          
+          // Use the exchangeCodeForSession without passing the code parameter
+          // as it should automatically detect it from the URL
+          const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession();
+
+          if (exchangeError) {
+            console.error("❌ OAuth exchange error:", exchangeError.message);
+            router.push(`/login?error=${encodeURIComponent(exchangeError.message)}`);
+            return;
+          }
+
+          console.log('✅ OAuth exchange successful:', data);
+          router.push("/");
+          return;
+        }
+
+        // If no code and no error, check if user is already authenticated
+        const { data: session } = await supabase.auth.getSession();
+        if (session?.session?.user) {
+          console.log('✅ User already authenticated, redirecting...');
+          router.push("/");
+          return;
+        }
+
+        // If we get here, something went wrong
+        console.warn("⛔ No code, no error, and no existing session. Redirecting to login.");
+        router.push("/login");
+
+      } catch (err) {
+        console.error("❌ Unexpected error in OAuth callback:", err);
+        router.push(`/login?error=${encodeURIComponent('Authentication failed. Please try again.')}`);
       }
-
-      const { error } = await supabase.auth.exchangeCodeForSession();
-
-      if (error) {
-        console.error("OAuth exchange error:", error.message);
-        return router.push("/login");
-      }
-
-      router.push("/");
     };
 
     handleOAuth();
   }, [router, searchParams]);
 
   return (
-    <div className="flex items-center justify-center min-h-screen p-8">
-      <CircularProgress size="default" />
+    <div className="flex items-center justify-center min-h-screen p-8 bg-[#191919]">
+      <div className="text-center">
+        <CircularProgress size="default" />
+        <p className="text-white/60 mt-4">Completing authentication...</p>
+      </div>
     </div>
   );
 }
