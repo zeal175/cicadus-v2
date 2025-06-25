@@ -21,7 +21,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     comparison: "#f59e0b",    // Amber - comparative analysis
     builds_upon: "#10b981",   // Emerald - builds upon/extends
     critique: "#ef4444",      // Red - criticism/disagreement
-    unknown: "#6b7280",       // Gray - unknown relationship
+    unknown: "#9ca3af",       // Lighter Gray - unknown relationship
   }), [])
 
   const getRelationshipColor = useCallback((relationshipType) => {
@@ -94,7 +94,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     
     nodeGroup.select(".main-circle")
       .style("stroke", borderColor)
-      .style("stroke-width", isParent ? "2px" : "3px")
+      .style("stroke-width", isParent ? "2px" : "4px")
     
     dragStartRef.current = null
   }, [data?.id, getRelationshipColor])
@@ -172,16 +172,22 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       const isParent = d.id === data.id
 
       // Main node circle with relationship-based border color
+      const relationshipType = d.relationship?.type || "unknown"
       const borderColor = isParent 
         ? "#a3e635" 
-        : getRelationshipColor(d.relationship?.type || "unknown")
+        : getRelationshipColor(relationshipType)
+      
+      // Debug logging to check relationship types
+      if (!isParent) {
+        console.log(`Node "${d.title}" has relationship type: "${relationshipType}" -> color: ${borderColor}`)
+      }
       
       const mainCircle = nodeElement.append("circle")
         .attr("class", "main-circle")
         .attr("r", isParent ? 22 : 17)
         .attr("fill", isParent ? "#a3e635" : "#18181b")
         .attr("stroke", borderColor)
-        .attr("stroke-width", isParent ? 2 : 3) // Slightly thicker border for child nodes to show relationship color better
+        .attr("stroke-width", isParent ? 2 : 4) // Thicker border for child nodes to show relationship color clearly
         .style("cursor", "pointer")
 
       // Relationship indicator for children

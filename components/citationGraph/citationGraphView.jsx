@@ -396,7 +396,16 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           </div>
         ) : error ? (
           <div className="flex w-full h-full items-center justify-center flex-col">
-            <div className="text-red-500 mb-4">{error}</div>
+            <div className="text-red-500 mb-4 text-center max-w-md">
+              {error}
+              {error.includes('quota') || error.includes('QUOTA') ? (
+                <div className="mt-2 text-yellow-400 text-sm">
+                  <p>⚠️ AI analysis quota exceeded for today.</p>
+                  <p>Basic relationship detection will be used as fallback.</p>
+                  <p>Full AI analysis will resume tomorrow.</p>
+                </div>
+              ) : null}
+            </div>
             <Button
               onClick={() => fetchData(true)}
               variant="outline"

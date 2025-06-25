@@ -197,7 +197,36 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     } else {
       // Second click: open the paper
       if (paper.url && paper.url !== "#") {
-        window.open(paper.url, "_blank")
+        // Extract arXiv ID and construct PDF URL
+        const extractArxivId = (paper) => {
+          // Check if paper.id is already an arXiv ID
+          if (paper.id && /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
+            return paper.id
+          }
+          
+          // Check for arXiv ID in URL
+          if (paper.url) {
+            const arxivMatch = paper.url.match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/)
+            if (arxivMatch) {
+              return arxivMatch[1]
+            }
+          }
+          
+          // Check if paper.id contains arXiv ID
+          if (paper.id) {
+            const idMatch = paper.id.match(/(\d{4}\.\d{4,5}(?:v\d+)?)/)
+            if (idMatch) {
+              return idMatch[1]
+            }
+          }
+          
+          return null
+        }
+        
+        const arxivId = extractArxivId(paper)
+        const pdfUrl = arxivId ? `https://arxiv.org/pdf/${arxivId}` : paper.url
+        
+        window.open(pdfUrl, "_blank")
       }
     }
   }

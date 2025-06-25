@@ -447,7 +447,7 @@ const MessageItem = memo(({
             <div className="space-y-4">
               {/* Gemini's introduction */}
               {data.prelude && (
-                <div className="text-gray-300 font-poppins mb-6 leading-relaxed">
+                <div className="text-white font-poppins mb-6 leading-relaxed">
                   {data.prelude}
                 </div>
               )}

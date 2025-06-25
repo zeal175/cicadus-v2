@@ -5,6 +5,7 @@ import {
   analyzeCitationRelationship,
   formatRelationshipsForTree,
 } from "@/lib/paper_search/geminiRelationshipAnalyzer";
+import { analyzeCitationRelationshipFallback } from "@/lib/paper_search/fallbackRelationshipAnalyzer";
 import { 
   normalizePaperId,
   getCitationTreeFromCache,
@@ -46,22 +47,39 @@ export async function GET(request) {
     }));
 
     // Analyze relationships for each child individually
-    const relationshipPromises = children.map(child => {
+    const relationshipPromises = children.map(async (child) => {
       // ONLY analyze if we have a specific context from the PDF body.
       if (child.context) {
-        const prompt = `Analyze the relationship where a parent paper cites a child paper.
-        
-        Parent Paper: { title: "${root.title}" }
-        Child Paper: { title: "${child.title}", abstract: "${child.abstract}" }
+        try {
+          const prompt = `Analyze the relationship where a parent paper cites a child paper.
+          
+          Parent Paper: { title: "${root.title}" }
+          Child Paper: { title: "${child.title}", abstract: "${child.abstract}" }
 
-        Context: The parent paper mentions the child paper in this specific context: "${child.context}"
+          Context: The parent paper mentions the child paper in this specific context: "${child.context}"
 
-        Based ONLY on the provided context, what is the primary relationship? Respond in JSON with a single "relationship" object containing "type", "description", "sentiment", "confidence", and "relevantContext".
-        
-        CRITICAL: The "type" MUST be EXACTLY one of these values: background, methodology, comparison, builds_upon, critique, unknown
-        DO NOT use "citation" or any other values. If the context is insufficient, use "unknown".`;
-        
-        return analyzeCitationRelationship(prompt);
+          Based ONLY on the provided context, what is the primary relationship? Respond in JSON with a single "relationship" object containing "type", "description", "sentiment", "confidence", and "relevantContext".
+          
+          CRITICAL: The "type" MUST be EXACTLY one of these values: background, methodology, comparison, builds_upon, critique, unknown
+          DO NOT use "citation" or any other values. If the context is insufficient, use "unknown".`;
+          
+          return await analyzeCitationRelationship(prompt);
+        } catch (error) {
+          console.error(`Failed to analyze relationship for "${child.title}":`, error.message);
+          
+          // If AI analysis fails due to quota, try fallback analysis
+          if (error.message.includes('QUOTA_EXCEEDED') || error.message.includes('quota')) {
+            console.log(`🔄 Using fallback analysis for "${child.title}"`);
+            return await analyzeCitationRelationshipFallback(child.context, child.title, child.abstract);
+          }
+          
+          return { 
+            relationship: { 
+              type: "unknown", 
+              description: "AI analysis failed. Please try again later." 
+            } 
+          };
+        }
       } else {
         // If no context, return a default "unknown" relationship without calling the AI.
         return Promise.resolve({ 
