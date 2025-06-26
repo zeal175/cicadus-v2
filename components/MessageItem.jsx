@@ -425,6 +425,80 @@ const MessageItem = memo(({
       );
     }
 
+    // Handle error states
+    if (message.error) {
+      return (
+        <div className="flex justify-start mb-6">
+          <div className="flex items-start space-x-3 max-w-4xl">
+            <div className="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 shadow-sm">
+              <div className="text-red-800">
+                <p className="text-sm font-medium mb-1">Something went wrong</p>
+                <p className="text-sm">{message.content}</p>
+                {message.fallbackAvailable && (
+                  <p className="text-xs mt-2 text-red-600">
+                    Try rephrasing your question or asking for general information about the topic.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Handle timeout states
+    if (message.timeout) {
+      return (
+        <div className="flex justify-start mb-6">
+          <div className="flex items-start space-x-3 max-w-4xl">
+            <div className="w-8 h-8 bg-yellow-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 shadow-sm">
+              <div className="text-yellow-800">
+                <p className="text-sm font-medium mb-1">Request Timed Out</p>
+                <p className="text-sm">{message.content}</p>
+                <p className="text-xs mt-2 text-yellow-600">
+                  The server is busy. Please try again in a moment or try a simpler query.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Handle fallback states  
+    if (message.fallback) {
+      return (
+        <div className="flex justify-start mb-6">
+          <div className="flex items-start space-x-3 max-w-4xl">
+            <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 shadow-sm">
+              <div className="text-blue-800">
+                <p className="text-sm font-medium mb-1">Simplified Response</p>
+                <p className="text-sm">{message.content}</p>
+                <p className="text-xs mt-2 text-blue-600">
+                  Some features were simplified due to system load.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const renderMessageContent = () => {
       // For user messages, always render as markdown
       if (message.role === "user") {

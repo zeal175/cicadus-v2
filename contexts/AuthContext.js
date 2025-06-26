@@ -85,17 +85,69 @@ export function AuthProvider({ children }) {
     init()
 
     // Real-time listener for login/logout
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: subscription } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (mounted) {
-        if (session?.user) {
-          sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
-          setUser(session.user)
-        } else {
-          sessionStorage.removeItem('cachedUser')
-          setUser(null)
+        console.log('🔄 Auth state change:', event, session?.user?.email);
+        
+        // Handle account switching: clear old data when signing out
+        if (event === 'SIGNED_OUT') {
+          console.log('🚪 User signed out, clearing all cached data');
+          sessionStorage.removeItem('cachedUser');
+          localStorage.removeItem('lastHandledUserId');
+          setUser(null);
+          setLoading(false);
+          lastActivityTimestamp = Date.now();
+          return;
         }
-        setLoading(false)
-        lastActivityTimestamp = Date.now()
+        
+        // Handle new sign in
+        if (session?.user) {
+          const currentUserId = session.user.id;
+          const currentEmail = session.user.email;
+          const lastHandledUserId = localStorage.getItem('lastHandledUserId');
+          
+          // Check if this is a different user (account switch)
+          if (lastHandledUserId && lastHandledUserId !== currentUserId) {
+            console.log('🔄 Account switch detected:', {
+              previousUser: lastHandledUserId,
+              newUser: currentUserId,
+              newEmail: currentEmail
+            });
+            
+            // Clear all cached data for clean slate
+            sessionStorage.removeItem('cachedUser');
+            localStorage.removeItem('lastHandledUserId');
+            
+            // Clear chat service cache
+            try {
+              chatService.clearCache();
+              console.log('🧹 Cleared chat service cache for account switch');
+            } catch (error) {
+              console.error('Error clearing chat cache:', error);
+            }
+          }
+          
+          sessionStorage.setItem('cachedUser', JSON.stringify(session.user));
+          setUser(session.user);
+          
+          // Handle new user setup
+          if (lastHandledUserId !== currentUserId) {
+            try {
+              console.log('🆕 Setting up new user:', currentEmail);
+              await chatService.handleNewUser();
+              localStorage.setItem('lastHandledUserId', currentUserId);
+              console.log('✅ New user setup completed');
+            } catch (error) {
+              console.error('❌ Error handling new user:', error);
+              // Don't fail the auth process for this
+            }
+          }
+        } else {
+          sessionStorage.removeItem('cachedUser');
+          setUser(null);
+        }
+        setLoading(false);
+        lastActivityTimestamp = Date.now();
       }
     })
 
@@ -110,9 +162,37 @@ export function AuthProvider({ children }) {
   const value = {
     signUp: (data) => supabase.auth.signUp(data),
     signIn: (data) => supabase.auth.signInWithPassword(data),
-    signOut: () => supabase.auth.signOut(),
+    signOut: async () => {
+      try {
+        console.log('🚪 Signing out user...');
+        
+        // Clear all local storage and session storage
+        sessionStorage.removeItem('cachedUser');
+        localStorage.removeItem('lastHandledUserId');
+        
+        // Clear chat service cache
+        chatService.clearCache();
+        
+        // Sign out from Supabase
+        const { error } = await supabase.auth.signOut();
+        
+        if (error) {
+          console.error('❌ Error during sign out:', error);
+          throw error;
+        }
+        
+        console.log('✅ Sign out completed');
+        return { error: null };
+      } catch (error) {
+        console.error('❌ Sign out failed:', error);
+        return { error };
+      }
+    },
     signInWithGoogle: async () => {
       try {
+        // Clear any cached auth data before starting OAuth to ensure clean state
+        sessionStorage.removeItem('cachedUser');
+        
         const redirectTo = getOAuthRedirectUrl();
       
         console.log('🔁 Starting Google OAuth with:', {
@@ -128,7 +208,8 @@ export function AuthProvider({ children }) {
             redirectTo,
             queryParams: {
               access_type: 'offline',
-              prompt: 'consent',
+              prompt: 'select_account consent', // Force account selection every time
+              include_granted_scopes: 'true',
             },
           },
         });

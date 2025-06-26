@@ -384,19 +384,44 @@ export function ChatForm() {
           fileName: uploadedFile?.name,
         };
 
+        const controller = new AbortController();
+        const timeout = setTimeout(() => {
+          controller.abort();
+        }, 120000); // 2 minutes timeout
+
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal: controller.signal, // Add abort signal for timeout
         });
 
         if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || "API request failed");
+          const errorData = await response.json().catch(() => ({}));
+          console.error("❌ API Error:", response.status, errorData);
+          
+          // Handle specific error types
+          if (response.status === 504) {
+            throw new Error("Request timed out. The server is taking too long to respond. Please try a simpler query or try again later.");
+          } else if (response.status >= 500) {
+            throw new Error("Server error. Please try again in a moment.");
+          } else {
+            throw new Error(errorData.message || `Request failed with status ${response.status}`);
+          }
         }
 
         const data = await response.json();
         let assistantMessage;
+
+        // Check if response indicates an error
+        if (data.error || data.fallback) {
+          console.warn("⚠️ API returned error or fallback:", data);
+          setError(data.content || "Something went wrong. Please try again.");
+          setIsGenerating(false);
+          setIsResponding(false);
+          clearTimeout(timeout);
+          return;
+        }
 
         if (data.intent === "research" && data.papers) {
           setIsResearch(true);
@@ -407,13 +432,13 @@ export function ChatForm() {
         }
 
         // Handle citationTree intent or if tree is present in research result
-        if (data.intent === "citationTree" && data.tree) {
-          setCitationId(data.tree.id);
-          setCitationTreeData(data.tree);
+        if (assistantMessage.intent === "citationTree" && assistantMessage.tree) {
+          setCitationId(assistantMessage.tree.id);
+          setCitationTreeData(assistantMessage.tree);
           setIsSplitLayout(true);
-        } else if (data.intent === "research" && data.citationTree) {
-          setCitationId(data.citationTree.id);
-          setCitationTreeData(data.citationTree);
+        } else if (assistantMessage.intent === "research" && assistantMessage.tree) {
+          setCitationId(assistantMessage.tree.id);
+          setCitationTreeData(assistantMessage.tree);
           setIsSplitLayout(true);
         }
 
@@ -435,6 +460,7 @@ export function ChatForm() {
       } finally {
         setIsLoading(false);
         setIsGenerating(false);
+        clearTimeout(timeout);
       }
     })();
   };

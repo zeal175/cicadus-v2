@@ -112,18 +112,51 @@ export async function GET(request) {
             }
         }
         
+        // Enhanced logging with user context
+        console.log(`\n📊 RELATIONSHIP ASSIGNMENT FOR USER:`);
+        console.log(`   Paper: "${child.title}"`);
+        console.log(`   Year: ${child.year || 'Unknown'}`);
+        console.log(`   Authors: ${child.authors ? child.authors.slice(0, 2).join(', ') + (child.authors.length > 2 ? '...' : '') : 'Unknown'}`);
+        console.log(`   📋 Context Available: ${child.context ? 'YES' : 'NO'}`);
+        if (child.context) {
+            console.log(`   📝 Context Preview: "${child.context.substring(0, 100)}${child.context.length > 100 ? '...' : ''}"`);
+        }
+        console.log(`   🏷️  ASSIGNED RELATIONSHIP: ${type.toUpperCase()}`);
+        console.log(`   📖 Description: ${rel?.relationship?.description || 'No description provided'}`);
+        console.log(`   🤖 Analysis Method: ${rel?.relationship?.method || 'AI'}`);
+        if (rel?.relationship?.confidence) {
+            console.log(`   🎯 Confidence: ${rel.relationship.confidence.toUpperCase()}`);
+        }
+        
         if (type === 'unknown') {
             const reason = child.context ? "AI analysis of the provided context was inconclusive." : "No specific citation context was found in the PDF.";
-            console.log(`⚠️ For "${child.title}": Relationship is UNKNOWN. Reason: ${reason}`);
+            console.log(`   ⚠️  REASON FOR UNKNOWN: ${reason}`);
         } else {
-            console.log(`✅ For "${child.title}": Found relationship type -> ${type.toUpperCase()}`);
+            console.log(`   ✅ RELATIONSHIP SUCCESSFULLY DETERMINED`);
         }
+        console.log(`   ────────────────────────────────────────`);
     });
 
     const enrichedChildren = children.map((child, index) => ({
       ...child,
       relationship: relationships[index]?.relationship || null
     }));
+
+    // Add summary statistics for user
+    const relationshipStats = {};
+    enrichedChildren.forEach(child => {
+      const type = child.relationship?.type || 'unknown';
+      relationshipStats[type] = (relationshipStats[type] || 0) + 1;
+    });
+    
+    console.log(`\n📊 FINAL RELATIONSHIP DISTRIBUTION FOR USER:`);
+    console.log(`   📈 Total Citations Analyzed: ${enrichedChildren.length}`);
+    console.log(`   🏷️  Relationship Breakdown:`);
+    Object.entries(relationshipStats).forEach(([type, count]) => {
+      const percentage = ((count / enrichedChildren.length) * 100).toFixed(1);
+      console.log(`      ${type.toUpperCase()}: ${count} citations (${percentage}%)`);
+    });
+    console.log(`   ═══════════════════════════════════════════════════════════`);
 
     const formattedTree = formatRelationshipsForTree(root, enrichedChildren);
 

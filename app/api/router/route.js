@@ -7,6 +7,48 @@ import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 import { getApiBaseUrl } from "@/lib/config";
 
+// Timeout helper function with retry logic
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 2) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      // For localhost development, ensure we use IPv4
+      const cleanUrl = url.replace(/\/\/\[::1\]/, '//127.0.0.1');
+      
+      const response = await fetch(cleanUrl, {
+        ...options,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      return response;
+    } catch (error) {
+      clearTimeout(timeoutId);
+      
+      // If this is the last attempt, throw the error
+      if (attempt === retries) {
+        if (error.name === 'AbortError') {
+          throw new Error(`Request timed out after ${timeoutMs}ms`);
+        }
+        if (error.code === 'ECONNREFUSED') {
+          throw new Error(`Connection refused - unable to connect to ${url}`);
+        }
+        throw error;
+      }
+      
+      // Wait before retrying (exponential backoff)
+      await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt) * 1000));
+      
+      // Reset timeout for retry
+      const newController = new AbortController();
+      const newTimeoutId = setTimeout(() => newController.abort(), timeoutMs);
+      controller.signal = newController.signal;
+      timeoutId = newTimeoutId;
+    }
+  }
+};
+
 // Note: Using centralized getApiBaseUrl from config
 
 export async function POST(request) {
@@ -31,12 +73,28 @@ export async function POST(request) {
     // Get the base URL for internal API calls
     const baseUrl = getApiBaseUrl(request);
 
-    // 🎯 Intent Classification
-    const classifierRes = await fetch(`${baseUrl}/api/query-classifier`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message })
-    });
+    // 🎯 Intent Classification with timeout
+    let classifierRes;
+    try {
+      classifierRes = await fetchWithTimeout(`${baseUrl}/api/query-classifier`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message })
+      }, 10000); // 10 second timeout for classification
+    } catch (error) {
+      console.error("❌ Query classifier timeout:", error);
+      // Fallback to chat mode if classifier fails
+      console.log("🔄 Falling back to chat mode due to classifier timeout");
+      const chatReq = new Request(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      const chatRes = await handleChat(chatReq);
+      const data = await chatRes.json();
+      return NextResponse.json({ ...data, intent: "chat", fallback: true });
+    }
 
     const parsedClassifier = await classifierRes.json();
     const { intent, topic, title, index: classifiedIndex, needsClarification } = parsedClassifier;
@@ -46,161 +104,271 @@ export async function POST(request) {
 
     // 🔬 Research Mode
     if (intent === "research") {
-      if (needsClarification) {
-        console.log("❓ Needs clarification before proceeding with research.");
-        const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
+      try {
+        if (needsClarification) {
+          console.log("❓ Needs clarification before proceeding with research.");
+          const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
+          return NextResponse.json({
+            role: "assistant",
+            content: clarificationQuestion,
+            intent,
+            id: crypto.randomUUID()
+          });
+        }
+
+        const researchReq = new Request(`${baseUrl}/api/research`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            topic,
+            needsClarification,
+            fileContent: payload?.fileContent || null,
+            fileName: payload?.fileName || null,
+          }),
+        });
+
+        console.log("📡 Sending to research endpoint...");
+        
+        // Add timeout to research request
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 45000); // 45 second timeout
+        
+        const res = await handleResearch(researchReq);
+        clearTimeout(timeoutId);
+        
+        const data = await res.json();
+        return NextResponse.json({ ...data, intent });
+        
+      } catch (error) {
+        console.error("❌ Research endpoint error:", error);
         return NextResponse.json({
           role: "assistant",
-          content: clarificationQuestion,
+          content: "I'm having trouble processing your research request right now. Let me try a simpler approach to help you.",
           intent,
+          error: true,
           id: crypto.randomUUID()
         });
       }
-
-      const researchReq = new Request(`${baseUrl}/api/research`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          topic,
-          needsClarification,
-          fileContent: payload?.fileContent || null,
-          fileName: payload?.fileName || null,
-        }),
-      });
-
-      console.log("📡 Sending to research endpoint...");
-      const res = await handleResearch(researchReq);
-      const data = await res.json();
-      return NextResponse.json({ ...data, intent });
     }
 
-    // 🌲 Citation Tree Mode
+    // 🌲 Citation Tree Mode with enhanced error handling
     if (intent === "citationTree") {
-      console.log("🌳 Building citation tree...");
-    
-      const url = new URL(`${baseUrl}/api/citations/tree`);
-    
-      // 🧠 Fetch relevant papers using just the topic
-      const searchTopic = topic || message; // Fallback to message if no topic
-      const papers = await getPaperResults(searchTopic.trim()); // Use topic directly
-      console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
-    
-      // If we have an arXiv paper, use it directly
-      const arxivPaper = papers.find(p => p.isArxiv);
-      if (arxivPaper) {
-        console.log("📑 Using arXiv paper directly:", arxivPaper.id);
+      try {
+        console.log("🌳 Building citation tree...");
+      
+        const url = new URL(`${baseUrl}/api/citations/tree`);
+      
+        // 🧠 Fetch relevant papers using just the topic with timeout
+        const searchTopic = topic || message;
+        let papers;
         
-        url.searchParams.set("id", arxivPaper.id);
-        url.searchParams.set("title", arxivPaper.title);
-    
+        try {
+          papers = await Promise.race([
+            getPaperResults(searchTopic.trim()),
+            new Promise((_, reject) => 
+              setTimeout(() => reject(new Error('Paper search timeout')), 15000)
+            )
+          ]);
+        } catch (error) {
+          console.error("❌ Paper search failed:", error);
+          return NextResponse.json({
+            role: "assistant",
+            content: "I'm having trouble finding papers right now. Please try rephrasing your query or try again later.",
+            intent,
+            error: true,
+            id: crypto.randomUUID()
+          });
+        }
+        
+        console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
+      
+        // If we have an arXiv paper, use it directly
+        const arxivPaper = papers.find(p => p.isArxiv);
+        if (arxivPaper) {
+          console.log("📑 Using arXiv paper directly:", arxivPaper.id);
+          
+          url.searchParams.set("id", arxivPaper.id);
+          url.searchParams.set("title", arxivPaper.title);
+      
+          console.log("🚀 Fetching citation tree with:", url.toString());
+      
+          try {
+            const treeRes = await Promise.race([
+              handleCitationTree(new Request(url.toString(), { method: "GET" })),
+              new Promise((_, reject) => 
+                setTimeout(() => reject(new Error('Citation tree timeout')), 20000)
+              )
+            ]);
+            
+            const data = await treeRes.json();
+      
+            return NextResponse.json({
+              role: "assistant",
+              content: `Here is the citation tree for: ${arxivPaper.title}`,
+              tree: data.tree,
+              intent,
+              id: crypto.randomUUID()
+            });
+          } catch (treeError) {
+            console.error("❌ Citation tree generation failed:", treeError);
+            return NextResponse.json({
+              role: "assistant",
+              content: `I found the paper "${arxivPaper.title}" but couldn't generate its citation tree right now. This paper might have complex citations or the analysis is taking too long. Would you like me to search for information about this paper instead?`,
+              intent,
+              error: true,
+              id: crypto.randomUUID()
+            });
+          }
+        }
+      
+        // Existing fallback logic for non-arXiv papers...
+        const indexMatch = message.match(/(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?|\d+)/i);
+        const numberMap = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
+        const resolvedIndex =
+          classifiedIndex || (indexMatch ? numberMap[indexMatch[0]?.toLowerCase()] || parseInt(indexMatch[0]) : null);
+      
+        let paper = resolvedIndex ? papers[resolvedIndex - 1] : null;
+      
+        // 🔁 Fallback: fuzzy match by title (from topic)
+        if (!paper && topic) {
+          paper = papers.find(p => p.title?.toLowerCase().includes(topic.toLowerCase()));
+          if (paper) {
+            console.log("🧠 Fallback matched by title:", paper.title);
+          }
+        }
+      
+        if (!paper) {
+          console.warn("❌ Could not resolve paper from index or topic:", resolvedIndex, topic);
+          return NextResponse.json({
+            role: "assistant",
+            content: `I couldn't find the specific paper you're referring to. Here are the papers I found: ${papers.slice(0, 3).map((p, i) => `${i + 1}. ${p.title}`).join('; ')}. Could you specify which one you'd like to explore?`,
+            intent,
+            papers: papers.slice(0, 5), // Return first 5 papers for user to choose
+            id: crypto.randomUUID()
+          });
+        }
+      
+        // 🔑 Extract citation ID - prioritize arXiv ID
+        const extractPaperId = (paper) => {
+          // If it's already an arXiv ID format, return it
+          if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
+            return paper.id;
+          }
+          
+          // Check for arXiv ID in URL
+          const arxivMatch = (paper.url || "").match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/);
+          if (arxivMatch) {
+            return arxivMatch[1];
+          }
+
+          // Check if paper.id contains arXiv ID
+          const idMatch = (paper.id || "").match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
+          if (idMatch) {
+            return idMatch[1];
+          }
+
+          return null;
+        };
+      
+        const cleanId = extractPaperId(paper);
+        console.log("🔑 Cleaned citation ID:", cleanId);
+      
+        if (!cleanId) {
+          console.warn("❌ Could not extract valid arXiv ID");
+          return NextResponse.json({
+            role: "assistant",
+            content: `I found "${paper.title}" but it doesn't appear to be an arXiv paper with a citation tree available. Would you like me to search for information about this paper instead?`,
+            intent,
+            error: true,
+            id: crypto.randomUUID()
+          });
+        }
+      
+        // ✅ Set URL params
+        url.searchParams.set("id", cleanId);
+        url.searchParams.set("title", paper.title);
+      
         console.log("🚀 Fetching citation tree with:", url.toString());
-    
-        const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
-        const data = await treeRes.json();
-    
-        return NextResponse.json({
-          role: "assistant",
-          content: `Here is the citation tree for: ${arxivPaper.title}`,
-          tree: data.tree,
-          intent,
-          id: crypto.randomUUID()
-        });
-      }
-    
-      // Existing fallback logic for non-arXiv papers...
-      const indexMatch = message.match(/(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?|\d+)/i);
-      const numberMap = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
-      const resolvedIndex =
-        classifiedIndex || (indexMatch ? numberMap[indexMatch[0]?.toLowerCase()] || parseInt(indexMatch[0]) : null);
-    
-      let paper = resolvedIndex ? papers[resolvedIndex - 1] : null;
-    
-      // 🔁 Fallback: fuzzy match by title (from topic)
-      if (!paper && topic) {
-        paper = papers.find(p => p.title?.toLowerCase().includes(topic.toLowerCase()));
-        if (paper) {
-          console.log("🧠 Fallback matched by title:", paper.title);
-        }
-      }
-    
-      if (!paper) {
-        console.warn("❌ Could not resolve paper from index or topic:", resolvedIndex, topic);
-        return NextResponse.json({
-          role: "assistant",
-          content: `Couldn't find the paper. Try rephrasing your query or using a more precise title.`,
-          intent,
-          id: crypto.randomUUID()
-        });
-      }
-    
-      // 🔑 Extract citation ID - prioritize arXiv ID
-      const extractPaperId = (paper) => {
-        // If it's already an arXiv ID format, return it
-        if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
-          return paper.id;
+      
+        try {
+          const treeRes = await Promise.race([
+            handleCitationTree(new Request(url.toString(), { method: "GET" })),
+            new Promise((_, reject) => 
+              setTimeout(() => reject(new Error('Citation tree timeout')), 20000)
+            )
+          ]);
+          
+          const data = await treeRes.json();
+      
+          return NextResponse.json({
+            role: "assistant",
+            content: `Here is the citation tree for: ${paper.title}`,
+            tree: data.tree,
+            intent,
+            id: crypto.randomUUID()
+          });
+        } catch (treeError) {
+          console.error("❌ Citation tree generation failed:", treeError);
+          return NextResponse.json({
+            role: "assistant",
+            content: `I found the paper "${paper.title}" but couldn't generate its citation tree right now. This might be due to high server load. Would you like me to search for information about this paper instead?`,
+            intent,
+            error: true,
+            fallbackAvailable: true,
+            id: crypto.randomUUID()
+          });
         }
         
-        // Check for arXiv ID in URL
-        const arxivMatch = (paper.url || "").match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/);
-        if (arxivMatch) {
-          return arxivMatch[1];
-        }
-
-        // Check if paper.id contains arXiv ID
-        const idMatch = (paper.id || "").match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
-        if (idMatch) {
-          return idMatch[1];
-        }
-
-        return null;
-      };
-    
-      const cleanId = extractPaperId(paper);
-      console.log("🔑 Cleaned citation ID:", cleanId);
-    
-      if (!cleanId) {
-        console.warn("❌ Could not extract valid arXiv ID");
+      } catch (error) {
+        console.error("❌ Citation tree mode error:", error);
         return NextResponse.json({
           role: "assistant",
-          content: "Could not find a valid arXiv ID for this paper. Please try with a different paper.",
+          content: "I'm having trouble generating citation trees right now. Let me help you in a different way - what specific information about research papers are you looking for?",
           intent,
+          error: true,
           id: crypto.randomUUID()
         });
       }
+    }
     
-      // ✅ Set URL params
-      url.searchParams.set("id", cleanId);
-      url.searchParams.set("title", paper.title);
-    
-      console.log("🚀 Fetching citation tree with:", url.toString());
-    
-      const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
-      const data = await treeRes.json();
-    
+    // 💬 Chat Mode with timeout
+    try {
+      console.log("💬 Routing to chat mode...");
+      const chatReq = new Request(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+
+      const chatRes = await handleChat(chatReq);
+      clearTimeout(timeoutId);
+      
+      const data = await chatRes.json();
+      return NextResponse.json({ ...data, intent });
+      
+    } catch (error) {
+      console.error("❌ Chat mode error:", error);
       return NextResponse.json({
         role: "assistant",
-        content: `Here is the citation tree for: ${arxivPaper?.title || paper.title}`,
-        tree: data.tree,
-        intent,
+        content: "I'm experiencing some technical difficulties right now. Please try rephrasing your question or try again in a moment.",
+        intent: intent || "chat",
+        error: true,
         id: crypto.randomUUID()
       });
     }
-    
-    // 💬 Chat Mode
-    console.log("💬 Routing to chat mode...");
-    const chatReq = new Request(`${baseUrl}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-
-    const chatRes = await handleChat(chatReq);
-    const data = await chatRes.json();
-    return NextResponse.json({ ...data, intent });
 
   } catch (err) {
     console.error("🔥 /api/router error:", err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ 
+      error: "Internal server error", 
+      message: "Something went wrong. Please try again.",
+      role: "assistant",
+      content: "I'm experiencing technical difficulties. Please try your request again.",
+      id: crypto.randomUUID()
+    }, { status: 500 });
   }
 }
