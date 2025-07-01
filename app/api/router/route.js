@@ -195,26 +195,84 @@ export async function POST(request) {
       
           try {
             const treeRes = await Promise.race([
-              handleCitationTree(new Request(url.toString(), { method: "GET" })),
+              fetch(url.toString(), {
+                method: "GET",
+                headers: { 
+                  "Cache-Control": "no-store",
+                  "Accept": "application/json"
+                },
+                credentials: 'include'  // Include credentials for auth
+              }),
               new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('Citation tree timeout')), 20000)
+                setTimeout(() => reject(new Error('Citation tree timeout')), 45000)
               )
             ]);
+
+            // Check if we got redirected to login
+            if (treeRes.redirected && treeRes.url.includes('/login')) {
+              return NextResponse.json({
+                role: "assistant",
+                content: "I apologize, but you need to be logged in to analyze citation trees. Would you like me to help you with something else?",
+                error: true,
+                errorType: "auth",
+                id: crypto.randomUUID()
+              });
+            }
+            
+            if (!treeRes.ok) {
+              const errorText = await treeRes.text();
+              console.error("❌ Citation tree API error:", {
+                status: treeRes.status,
+                statusText: treeRes.statusText,
+                body: errorText
+              });
+              throw new Error(`Citation tree API error: ${treeRes.status} ${treeRes.statusText}`);
+            }
+
+            // Check content type
+            const contentType = treeRes.headers.get("content-type");
+            if (!contentType || !contentType.includes("application/json")) {
+              const body = await treeRes.text();
+              console.error("❌ Invalid content type from citation tree API:", {
+                contentType,
+                body: body.substring(0, 200) + "..." // Log first 200 chars
+              });
+              throw new Error("Invalid response format from citation tree API");
+            }
             
             const data = await treeRes.json();
-      
+            
+            if (!data.tree) {
+              console.error("❌ Missing tree data in response:", data);
+              throw new Error("Invalid tree data in response");
+            }
+
             return NextResponse.json({
               role: "assistant",
               content: `Here is the citation tree for: ${arxivPaper.title}`,
               tree: data.tree,
+              relationshipStats: data.relationshipStats,
               intent,
               id: crypto.randomUUID()
             });
           } catch (treeError) {
             console.error("❌ Citation tree generation failed:", treeError);
+            
+            // Check if it's a timeout error
+            if (treeError.message.includes('timeout')) {
+              return NextResponse.json({
+                role: "assistant",
+                content: `I found the paper "${arxivPaper.title}" but the citation analysis is taking longer than expected. This might be due to the paper having many citations. Would you like me to try again with a simpler analysis?`,
+                intent,
+                error: true,
+                errorType: "timeout",
+                id: crypto.randomUUID()
+              });
+            }
+            
             return NextResponse.json({
               role: "assistant",
-              content: `I found the paper "${arxivPaper.title}" but couldn't generate its citation tree right now. This paper might have complex citations or the analysis is taking too long. Would you like me to search for information about this paper instead?`,
+              content: `I found the paper "${arxivPaper.title}" but encountered an error while analyzing its citations. ${treeError.message.includes('API error') ? 'The citation analysis service is currently having issues.' : 'Would you like me to search for information about this paper instead?'}`,
               intent,
               error: true,
               id: crypto.randomUUID()

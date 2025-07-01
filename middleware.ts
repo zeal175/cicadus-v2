@@ -15,7 +15,9 @@ export async function middleware(req: NextRequest) {
       pathname.startsWith('/auth/callback') || 
       pathname.startsWith('/api/notes') ||
       pathname.startsWith('/api/annotations') ||
-      pathname.startsWith('/api/tags')
+      pathname.startsWith('/api/tags') ||
+      pathname.startsWith('/api/citations') ||
+      pathname.startsWith('/api/citationTree')
 
     // Enhanced logging for production debugging
     console.log('🛣️ Middleware - Path:', pathname)
