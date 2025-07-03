@@ -1,10 +1,11 @@
 // /app/api/citations/semantic/route.js
 import { NextResponse } from "next/server";
 import { buildCitationTree } from "@/lib/paper_search/citationGraph";
-import { 
+import {
   normalizePaperId,
-  getCitationTreeFromCache,
-  saveCitationTreeToCache
+  getPaperMetadataFromCache,
+  savePaperMetadataToCache,
+  saveCitationTreeToCache,
 } from "@/lib/paper_search/paperMetadataCache";
 
 export async function GET(request) {
@@ -22,7 +23,7 @@ export async function GET(request) {
     
     // Check cache first (unless force refresh is requested)
     if (!forceRefresh) {
-      const cachedTree = await getCitationTreeFromCache(cleanId);
+      const cachedTree = await getPaperMetadataFromCache(cleanId);
       if (cachedTree) {
         console.log("🔄 Using cached citation tree for:", cleanId);
         return NextResponse.json(cachedTree);
@@ -46,5 +47,16 @@ export async function GET(request) {
   } catch (err) {
     console.error("Semantic citation analysis failed:", err);
     return NextResponse.json({ error: err.message || "Internal error" }, { status: 500 });
+  }
+}
+
+export async function POST(req) {
+  try {
+    const { paperId } = await req.json();
+    const cleanId = normalizePaperId(paperId);
+
+    // ... rest of the code ...
+  } catch (error) {
+    // ... error handling ...
   }
 }

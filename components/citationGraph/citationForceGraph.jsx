@@ -21,11 +21,15 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     comparison: "#f59e0b",    // Amber - comparative analysis
     builds_upon: "#10b981",   // Emerald - builds upon/extends
     critique: "#ef4444",      // Red - criticism/disagreement
-    unknown: "#9ca3af",       // Lighter Gray - unknown relationship
+    application: "#84cc16",   // Lime - practical applications
+    unknown: "#9ca3af",       // Gray - unknown relationship
   }), [])
 
   const getRelationshipColor = useCallback((relationshipType) => {
-    return relationshipColors[relationshipType] || relationshipColors.unknown
+    if (!relationshipType || typeof relationshipType !== 'string') {
+      return relationshipColors.unknown;
+    }
+    return relationshipColors[relationshipType.toLowerCase()] || relationshipColors.unknown;
   }, [relationshipColors])
 
   // Optimized resize handler with debouncing

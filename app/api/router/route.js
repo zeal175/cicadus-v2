@@ -6,6 +6,12 @@ import { supabase } from "@/lib/supabase";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 import { getApiBaseUrl } from "@/lib/config";
+import { 
+  saveCitationTreeToCache,
+  getPaperMetadataFromCache,
+  savePaperMetadataToCache,
+} from '@/lib/paper_search/paperMetadataCache';
+import crypto from 'crypto'
 
 // Timeout helper function with retry logic
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 2) => {

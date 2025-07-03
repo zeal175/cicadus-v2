@@ -23,6 +23,22 @@ export default function TreeNodeHorizontal({
 
   const isHighlighted = showOptimalPath && node.isOptimalPath
 
+  const getRelationshipColor = (type) => {
+    if (!type || typeof type !== 'string') return "bg-gray-800/60 text-gray-300 border-gray-700";
+    
+    const colors = {
+      background: "bg-blue-900/60 text-blue-300 border-blue-800",
+      methodology: "bg-purple-900/60 text-purple-300 border-purple-800",
+      comparison: "bg-amber-900/60 text-amber-300 border-amber-800",
+      builds_upon: "bg-emerald-900/60 text-emerald-300 border-emerald-800",
+      critique: "bg-red-900/60 text-red-300 border-red-800",
+      application: "bg-green-900/60 text-green-300 border-green-800",
+      unknown: "bg-gray-800/60 text-gray-300 border-gray-700"
+    };
+
+    return colors[type.toLowerCase()] || colors.unknown;
+  };
+
   return (
     <div className="my-2 w-full" style={{ marginLeft: level * 24 }}>
       <div
@@ -100,6 +116,9 @@ export default function TreeNodeHorizontal({
                     <TooltipContent className="max-w-xs text-sm" side="top">
                       <p className="font-bold mb-1 capitalize">{node.relationship.type || "Unknown"}</p>
                       <p className="text-gray-300">{node.relationship.description}</p>
+                      {node.relationship.confidence && (
+                        <p className="text-xs text-gray-400 mt-1">Confidence: {node.relationship.confidence}</p>
+                      )}
                     </TooltipContent>
                   </Tooltip>
                 )}
