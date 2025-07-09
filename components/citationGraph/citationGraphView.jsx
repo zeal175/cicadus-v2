@@ -54,6 +54,17 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
     const title = actual.title || id || "Untitled Paper"
 
+    console.log(`🔍 DEBUG: Processing node (isParent: ${isParent}):`, {
+      id: id,
+      title: title,
+      authors: actual.authors,
+      abstract: actual.abstract ? actual.abstract.substring(0, 50) + "..." : "No abstract",
+      year: actual.year,
+      url: actual.url,
+      hasMetadata: !!meta,
+      originalNode: Object.keys(node)
+    });
+
     return {
       id,
       title,
@@ -73,6 +84,16 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     try {
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
+      
+      console.log("🔍 DEBUG: Processing raw input data:", {
+        hasTree: !!tree,
+        treeKeys: tree ? Object.keys(tree) : [],
+        treeTitle: tree?.title,
+        treeAuthors: tree?.authors,
+        treeAbstract: tree?.abstract ? tree.abstract.substring(0, 50) + "..." : "No abstract",
+        hasChildren: !!tree?.children,
+        childrenCount: tree?.children?.length || 0
+      });
       
       const parentNode = processNode(tree, true)
       const children = Array.isArray(tree.children) ? tree.children : []

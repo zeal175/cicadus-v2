@@ -207,10 +207,10 @@ export async function POST(request) {
                   "Cache-Control": "no-store",
                   "Accept": "application/json"
                 },
-                credentials: 'include'  // Include credentials for auth
+                credentials: 'include'
               }),
               new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('Citation tree timeout')), 45000)
+                setTimeout(() => reject(new Error('Citation tree timeout')), 180000)
               )
             ]);
 
@@ -232,6 +232,7 @@ export async function POST(request) {
                 statusText: treeRes.statusText,
                 body: errorText
               });
+              
               throw new Error(`Citation tree API error: ${treeRes.status} ${treeRes.statusText}`);
             }
 
@@ -241,7 +242,7 @@ export async function POST(request) {
               const body = await treeRes.text();
               console.error("❌ Invalid content type from citation tree API:", {
                 contentType,
-                body: body.substring(0, 200) + "..." // Log first 200 chars
+                body: body.substring(0, 200) + "..."
               });
               throw new Error("Invalid response format from citation tree API");
             }
@@ -359,7 +360,7 @@ export async function POST(request) {
           const treeRes = await Promise.race([
             handleCitationTree(new Request(url.toString(), { method: "GET" })),
             new Promise((_, reject) => 
-              setTimeout(() => reject(new Error('Citation tree timeout')), 20000)
+              setTimeout(() => reject(new Error('Citation tree timeout')), 180000)
             )
           ]);
           

@@ -182,8 +182,35 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
 
   if (!paper) return null
 
+  // Debug logging to see what paper data we're receiving
+  console.log("🔍 DEBUG: PaperDetailsSidebar received paper data:", {
+    id: paper.id,
+    title: paper.title,
+    authors: paper.authors,
+    authorsType: typeof paper.authors,
+    authorsIsArray: Array.isArray(paper.authors),
+    abstract: paper.abstract ? paper.abstract.substring(0, 50) + "..." : "No abstract",
+    year: paper.year,
+    url: paper.url,
+    isParent: paper.isParent,
+    relationship: paper.relationship
+  });
+
+  // Handle authors format - support both array and string
+  const formatAuthors = (authors) => {
+    if (Array.isArray(authors)) {
+      return authors.filter(Boolean); // Filter out any null/undefined values
+    } else if (typeof authors === 'string') {
+      return authors.split(', ').filter(Boolean);
+    }
+    return [];
+  };
+
+  const authorsArray = formatAuthors(paper.authors);
+  const authorsString = authorsArray.join(', ');
+
   const citationFormats = ['MLA', 'APA', 'Chicago', 'BibTeX']
-  const currentCitation = formatCitation(paper, selectedFormat)
+  const currentCitation = formatCitation({ ...paper, authors: authorsArray }, selectedFormat)
   
   // Function to strip HTML tags for copying
   const stripHtmlTags = (html) => {
@@ -309,7 +336,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
         <div className="p-6 space-y-4">
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
-            <p className="text-sm text-gray-300">{paper.authors.join(", ")} ({paper.year})</p>
+            <p className="text-sm text-gray-300">{authorsString} ({paper.year})</p>
           </div>
           
           <div>

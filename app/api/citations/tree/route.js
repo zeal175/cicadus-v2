@@ -1,12 +1,8 @@
 import { NextResponse } from 'next/server'
 import { buildCitationTree } from '@/lib/paper_search/citationGraph'
-import { extractCitationsFromPdf } from '@/lib/paper_search/pdfCitationExtractor'
-import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer'
+import { getCitationTreeFromCache } from '@/lib/paper_search/paperMetadataCache'
 
 export async function GET(request) {
-  const startTime = Date.now();
-  const MAX_EXECUTION_TIME = 45000; // 45 seconds max
-  
   try {
     // Parse URL parameters
     const { searchParams } = new URL(request.url);
@@ -31,6 +27,18 @@ export async function GET(request) {
     const searchQuery = title || paperId;
     console.log(`🔍 Processing request for: ${searchQuery}`);
 
+    // Check if tree is already cached in database
+    const cachedTree = await getCitationTreeFromCache(searchQuery);
+    if (cachedTree) {
+      console.log("✅ Found cached citation tree, returning immediately");
+      return NextResponse.json({ tree: cachedTree }, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'public, max-age=3600'
+        }
+      });
+    }
+
     // Build citation tree
     console.log("🌳 Building citation tree...");
     const tree = await buildCitationTree(searchQuery, depth);
@@ -47,16 +55,17 @@ export async function GET(request) {
       });
     }
 
-    // Return the tree
-    return NextResponse.json(tree, {
+    // Return the tree wrapped in tree property
+    return NextResponse.json({ tree }, {
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=3600' // Cache for 1 hour
+        'Cache-Control': 'public, max-age=3600'
       }
     });
 
   } catch (error) {
     console.error("💥 Error processing request:", error);
+    
     return NextResponse.json({ 
       error: error.message || "Internal server error" 
     }, { 

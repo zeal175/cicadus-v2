@@ -387,7 +387,7 @@ export function ChatForm() {
         const controller = new AbortController();
         const timeout = setTimeout(() => {
           controller.abort();
-        }, 120000); // 2 minutes timeout
+        }, 180000); // 3 minutes timeout
 
         const response = await fetch(endpoint, {
           method: "POST",
