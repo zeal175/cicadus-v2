@@ -332,6 +332,8 @@ export function ChatForm() {
     setUploadedFile(null);
     setFileContent(null);
     
+    let timeout; // Move timeout declaration here
+    
     // Use an async IIFE to handle the request logic
     (async () => {
       try {
@@ -385,7 +387,7 @@ export function ChatForm() {
         };
 
         const controller = new AbortController();
-        const timeout = setTimeout(() => {
+        timeout = setTimeout(() => { // Assign to the outer timeout variable
           controller.abort();
         }, 180000); // 3 minutes timeout
 

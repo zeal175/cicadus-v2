@@ -138,6 +138,7 @@ export async function POST(request) {
         const authors = normalizeAuthors(paper.authors);
         const doi = paper.doi || id;
 
+        // Basic payload with existing columns
         const payload = {
           id,
           doi,
@@ -150,14 +151,36 @@ export async function POST(request) {
           citations: paper.citations || null,
           reference_data: paper.references || null,
           link: paper.doi?.startsWith("http") ? paper.doi : `https://doi.org/${paper.doi || id}`,
-          topic: context.topic,
-          field: finalField,
-          domain: finalDomain,
-          intent: paper.intent || null
+          topic: context.topic
         };
 
-        const { error } = await supabase.from("research_papers").upsert(payload, { onConflict: "id" });
-        if (error) console.error("❌ Upsert error:", error);
+        // Try to upsert with basic payload first
+        const { error: basicError } = await supabase.from("research_papers").upsert(payload, { onConflict: "id" });
+        
+        if (basicError) {
+          console.error("❌ Basic upsert error:", basicError);
+        } else {
+          // If basic upsert succeeds, try to update with new fields
+          try {
+            const { error: updateError } = await supabase
+              .from("research_papers")
+              .update({
+                field: finalField,
+                domain: finalDomain,
+                intent: paper.intent || null
+              })
+              .eq("id", id);
+
+            if (updateError && !updateError.message?.includes("column") && !updateError.code?.includes("PGRST204")) {
+              console.error("❌ Update error:", updateError);
+            }
+          } catch (err) {
+            // Ignore column not found errors
+            if (!err.message?.includes("column") && !err.code?.includes("PGRST204")) {
+              console.error("❌ Update attempt error:", err);
+            }
+          }
+        }
       })
     );
 

@@ -85,7 +85,10 @@ export async function POST(request) {
       classifierRes = await fetchWithTimeout(`${baseUrl}/api/query-classifier`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message })
+        body: JSON.stringify({ 
+          message,
+          clarificationContext: payload.clarificationContext 
+        })
       }, 10000); // 10 second timeout for classification
     } catch (error) {
       console.error("❌ Query classifier timeout:", error);
@@ -103,7 +106,15 @@ export async function POST(request) {
     }
 
     const parsedClassifier = await classifierRes.json();
-    const { intent, topic, title, index: classifiedIndex, needsClarification } = parsedClassifier;
+    const { 
+      intent, 
+      topic, 
+      title, 
+      index: classifiedIndex, 
+      needsClarification,
+      isFollowUp,
+      originalContext 
+    } = parsedClassifier;
 
     console.log("🧠 Intent detected:", intent);
     console.log("🔍 Classifier result:", parsedClassifier);
@@ -111,14 +122,19 @@ export async function POST(request) {
     // 🔬 Research Mode
     if (intent === "research") {
       try {
-        if (needsClarification) {
+        if (needsClarification && !isFollowUp) {
           console.log("❓ Needs clarification before proceeding with research.");
           const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
           return NextResponse.json({
             role: "assistant",
             content: clarificationQuestion,
             intent,
-            id: crypto.randomUUID()
+            id: crypto.randomUUID(),
+            clarificationContext: {
+              topic: topic,
+              originalQuery: message,
+              ...parsedClassifier
+            }
           });
         }
 
@@ -126,8 +142,8 @@ export async function POST(request) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            message,
-            topic,
+            message: isFollowUp ? `${originalContext.originalQuery} ${message}` : message,
+            topic: isFollowUp ? topic : undefined,
             needsClarification,
             fileContent: payload?.fileContent || null,
             fileName: payload?.fileName || null,
