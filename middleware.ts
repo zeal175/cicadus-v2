@@ -7,7 +7,18 @@ export async function middleware(req: NextRequest) {
   const supabase = createMiddlewareClient({ req, res })
 
   try {
-    const { data: { session } } = await supabase.auth.getSession()
+    // Get session with error handling
+    const sessionResult = await supabase.auth.getSession()
+    if (sessionResult.error) {
+      console.error('🔴 Session error:', sessionResult.error)
+      // Clear any invalid session data
+      await supabase.auth.signOut()
+      const redirectUrl = req.nextUrl.clone()
+      redirectUrl.pathname = '/login'
+      return NextResponse.redirect(redirectUrl)
+    }
+
+    const { data: { session } } = sessionResult
     const pathname = req.nextUrl.pathname
 
     const isPublicRoute =
@@ -19,32 +30,66 @@ export async function middleware(req: NextRequest) {
       pathname.startsWith('/api/citations') ||
       pathname.startsWith('/api/citationTree')
 
-    // Enhanced logging for production debugging
-    console.log('🛣️ Middleware - Path:', pathname)
-    console.log('🧠 Middleware - Session exists:', !!session)
-    console.log('🪪 Middleware - Public route?', isPublicRoute)
-    console.log('🌐 Middleware - Host:', req.headers.get('host'))
-    console.log('🔗 Middleware - Protocol:', req.headers.get('x-forwarded-proto') || 'http')
+    // Production-specific logging
+    if (process.env.NODE_ENV === 'production') {
+      console.log({
+        path: pathname,
+        hasSession: !!session,
+        isPublic: isPublicRoute,
+        host: req.headers.get('host'),
+        protocol: req.headers.get('x-forwarded-proto'),
+        userAgent: req.headers.get('user-agent'),
+        timestamp: new Date().toISOString()
+      })
+    }
+
+    // Handle session refresh for long-running sessions
+    if (session?.expires_at) {
+      const sessionExpiry = new Date(session.expires_at * 1000)
+      const now = new Date()
+      const timeUntilExpiry = sessionExpiry.getTime() - now.getTime()
+      
+      // If session expires in less than 1 hour, try to refresh it
+      if (timeUntilExpiry < 60 * 60 * 1000) {
+        try {
+          const { data: { session: newSession }, error: refreshError } = await supabase.auth.refreshSession()
+          if (refreshError) throw refreshError
+          console.log('✅ Session refreshed successfully')
+        } catch (refreshError) {
+          console.error('❌ Session refresh failed:', refreshError)
+        }
+      }
+    }
 
     if (!session && !isPublicRoute) {
       const redirectUrl = req.nextUrl.clone()
       redirectUrl.pathname = '/login'
-      console.log('🔒 Middleware - Redirecting to login:', redirectUrl.toString())
+      console.log('🔒 Redirecting to login:', {
+        from: pathname,
+        userAgent: req.headers.get('user-agent'),
+        timestamp: new Date().toISOString()
+      })
       return NextResponse.redirect(redirectUrl)
     }
 
     if (session && ['/login', '/signup'].includes(pathname) && !pathname.startsWith('/auth/callback')) {
       const redirectUrl = req.nextUrl.clone()
       redirectUrl.pathname = '/'
-      console.log('✅ Middleware - Already authenticated, redirecting to home:', redirectUrl.toString())
       return NextResponse.redirect(redirectUrl)
     }
 
     return res
   } catch (error) {
-    console.error('❌ Middleware error:', error)
-    // On error, allow the request to continue to avoid breaking the app
-    return res
+    console.error('❌ Critical middleware error:', error)
+    // On critical error, clear session and redirect to login
+    try {
+      await supabase.auth.signOut()
+    } catch (signOutError) {
+      console.error('Failed to sign out after error:', signOutError)
+    }
+    const redirectUrl = req.nextUrl.clone()
+    redirectUrl.pathname = '/login'
+    return NextResponse.redirect(redirectUrl)
   }
 }
 
