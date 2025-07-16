@@ -32,29 +32,55 @@ export function AuthProvider({ children }) {
     // Initial check for active session
     const init = async () => {
       try {
-        const { data: { session }} = await supabase.auth.getSession()
+        console.log('🔄 Initializing auth session');
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+        
+        if (sessionError) {
+          console.error('❌ Error getting session:', sessionError);
+          throw sessionError;
+        }
         
         if (mounted) {
           if (session?.user) {
+            console.log('✅ Active session found for:', session.user.email);
             // Cache the user in sessionStorage
-            sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
+            try {
+              sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
+              console.log('📦 User cached in sessionStorage');
+            } catch (storageError) {
+              console.error('❌ Error caching user:', storageError);
+              // Continue even if storage fails
+            }
+            
             setUser(session.user)
             
             // Only call handleNewUser if this is a new session
             const lastHandledUserId = localStorage.getItem('lastHandledUserId')
             if (lastHandledUserId !== session.user.id) {
-              await chatService.handleNewUser()
-              localStorage.setItem('lastHandledUserId', session.user.id)
+              console.log('🆕 New user detected, initializing...');
+              try {
+                await chatService.handleNewUser()
+                localStorage.setItem('lastHandledUserId', session.user.id)
+                console.log('✅ New user initialization complete');
+              } catch (newUserError) {
+                console.error('❌ Error handling new user:', newUserError);
+                // Continue even if new user setup fails
+              }
             }
           } else {
+            console.log('ℹ️ No active session found');
             sessionStorage.removeItem('cachedUser')
             setUser(null)
           }
           setLoading(false)
         }
       } catch (error) {
-        console.error('Error initializing auth:', error)
-        if (mounted) setLoading(false)
+        console.error('❌ Critical error initializing auth:', error);
+        console.error('Stack trace:', error.stack);
+        if (mounted) {
+          setLoading(false)
+          setUser(null)
+        }
       }
     }
 
