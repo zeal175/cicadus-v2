@@ -8,7 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { cachePapers } from "@/lib/utils/paperLookup";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-lite" });
+const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
 
 async function generateWithRetry(model, prompt, retries = 3, delay = 2000) {
   for (let attempt = 1; attempt <= retries; attempt++) {
@@ -43,6 +43,11 @@ export async function POST(request) {
 
   try {
     const requestBody = await request.json();
+    console.log("[DEBUG] Research route - Initial request body:", {
+      message: requestBody.message,
+      needsClarification: requestBody.needsClarification
+    });
+
     const count = Math.min(requestBody.count || 5, 5);
     const { 
       message, 
@@ -51,7 +56,8 @@ export async function POST(request) {
       field: userField,
       domain: userDomain,
       intent: userIntent,
-      classifyIntent
+      classifyIntent,
+      needsClarification: routerNeedsClarification
     } = requestBody;
 
     if (!message || typeof message !== "string") {
@@ -65,30 +71,82 @@ export async function POST(request) {
 
     // Extract research context
     const context = await extractResearchContext(prompt);
+    console.log("[DEBUG] Research route - Context extraction:", {
+      context,
+      userField,
+      userDomain,
+      routerNeedsClarification
+    });
     
-    // Handle ambiguity or low confidence
-    if (context.needsClarification && !userField && !userDomain) {
-      let clarificationMessage = "";
+    // Only check for field clarification if router hasn't already decided
+    if (!userField && routerNeedsClarification !== false) {
+      console.log("[DEBUG] Research route - No user field provided, checking for fields");
+      // Detect potential fields from the query
+      const detectedFields = new Set();
       
+      // Add explicitly mentioned fields
+      if (context.field) detectedFields.add(context.field);
       if (context.ambiguousFields?.length > 0) {
-        clarificationMessage = `Your query spans multiple fields: ${context.ambiguousFields.join(", ")}. Please specify which field you're interested in.`;
-      } else if (context.confidence === "low") {
-        clarificationMessage = `I'm not confident about the field/domain classification. Could you please specify:\n1. Your field of study (e.g., ${context.field || "computer science, biology"})\n2. Specific domain (e.g., ${context.domain || "AI, genetics"})`;
+        context.ambiguousFields.forEach(field => detectedFields.add(field));
       }
       
+      // Add fields based on keyword analysis
+      const keywords = prompt.toLowerCase().split(/\s+/);
+      const fieldMappings = {
+        'robotics': ['Robotics Engineering', 'Automation'],
+        'surgery': ['Medical Science', 'Healthcare'],
+        'medical': ['Medical Science', 'Healthcare'],
+        'healthcare': ['Medical Science', 'Healthcare'],
+        'engineering': ['Engineering', 'Robotics Engineering'],
+        'health': ['Medical Science', 'Healthcare'],
+        'clinical': ['Medical Science', 'Healthcare'],
+        'patient': ['Medical Science', 'Healthcare'],
+        'robot': ['Robotics Engineering', 'Automation']
+      };
+      
+      keywords.forEach(word => {
+        if (fieldMappings[word]) {
+          fieldMappings[word].forEach(field => detectedFields.add(field));
+        }
+      });
+
+      const suggestedFields = Array.from(detectedFields);
+      console.log("[DEBUG] Research route - Detected fields:", suggestedFields);
+      
+      let clarificationMessage = "";
+      if (suggestedFields.length > 1) {
+        clarificationMessage = `I notice your query spans multiple fields: ${suggestedFields.join(", ")}. To provide the most relevant results, which perspective interests you most?\n\n`;
+        clarificationMessage += `You can:\n`;
+        suggestedFields.forEach(field => {
+          clarificationMessage += `- Focus on ${field}\n`;
+        });
+        clarificationMessage += `- Or specify a different field if none of these match your interest`;
+      } else if (suggestedFields.length === 1) {
+        clarificationMessage = `Would you like to focus on ${suggestedFields[0]}, or are you interested in a different field?`;
+      } else {
+        clarificationMessage = "To provide more accurate results, please specify your field of interest (e.g., Medical Science, Robotics Engineering, etc.).";
+      }
+
+      console.log("[DEBUG] Research route - Sending clarification response");
       return NextResponse.json({
+        role: "assistant",
+        content: clarificationMessage,
         needsClarification: true,
-        message: clarificationMessage,
-        context,
+        context: {
+          ...context,
+          detectedFields: suggestedFields
+        },
+        suggestedFields,
         id: crypto.randomUUID(),
         intent: "research_clarification"
       });
     }
 
-    // Use user-provided values or extracted context
-    const finalField = userField || context.field;
+    console.log("[DEBUG] Research route - Proceeding with paper search");
+    // If no user field but router says no clarification needed, use context field
+    const finalField = userField || context.field || "Computer Science";
     const finalDomain = userDomain || context.domain;
-    const searchTopic = `${context.topic} ${finalField} ${finalDomain}`.trim();
+    const searchTopic = `${context.topic} in ${finalField}${finalDomain ? ` specifically ${finalDomain}` : ''}`.trim();
 
     let papers = [];
     const arxivPapers = await searchArxiv(searchTopic, count);

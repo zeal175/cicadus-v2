@@ -53,10 +53,29 @@ export async function middleware(req: NextRequest) {
       if (timeUntilExpiry < 60 * 60 * 1000) {
         try {
           const { data: { session: newSession }, error: refreshError } = await supabase.auth.refreshSession()
-          if (refreshError) throw refreshError
+          if (refreshError) {
+            // If refresh token is invalid, clear the session and redirect to login
+            if (refreshError.message?.includes('refresh_token_not_found') || 
+                refreshError.message?.includes('Invalid Refresh Token') ||
+                refreshError.status === 400) {
+              console.log('🚪 Invalid refresh token detected, clearing session')
+              await supabase.auth.signOut()
+              const redirectUrl = req.nextUrl.clone()
+              redirectUrl.pathname = '/login'
+              return NextResponse.redirect(redirectUrl)
+            }
+            throw refreshError
+          }
           console.log('✅ Session refreshed successfully')
-        } catch (refreshError) {
+        } catch (refreshError: any) {
           console.error('❌ Session refresh failed:', refreshError)
+          // Don't continue retrying if it's a client error
+          if (refreshError?.status >= 400 && refreshError?.status < 500) {
+            await supabase.auth.signOut()
+            const redirectUrl = req.nextUrl.clone()
+            redirectUrl.pathname = '/login'
+            return NextResponse.redirect(redirectUrl)
+          }
         }
       }
     }

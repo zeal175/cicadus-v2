@@ -3,73 +3,124 @@
 import { useState, useEffect } from "react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import CitationGraphView from "@/components/citationGraph/citationGraphView"
+import { normalizePaperId } from "@/lib/paper_search/paperMetadataCache"
 
 export default function CitationTreePopup({ open, onOpenChange, citationData, citationId }) {
   const [zoomLevel, setZoomLevel] = useState(100)
   const [refreshKey, setRefreshKey] = useState(0)
   const [fetchedTree, setFetchedTree] = useState(null)
+  const [error, setError] = useState(null)
+  const [loading, setLoading] = useState(false)
 
-  // 🌐 Try fetching tree if only citationId is available
+  // Fetch tree if only citationId is available
   useEffect(() => {
     const fetchTree = async () => {
+      if (!citationId) return;
+      
       try {
-        console.log("🧠 Auto-fetching citation tree for:", citationId)
+        setLoading(true);
+        setError(null);
+        console.log("🌳 Fetching citation tree for:", citationId);
 
-        const res = await fetch(`/api/citations/tree?id=${citationId}`)
-        const data = await res.json()
-
-        if (res.ok && data?.tree) {
-          setFetchedTree(data.tree)
-          console.log("✅ Loaded fallback tree inside popup:", data.tree.title)
-        } else {
-          console.warn("❌ Failed to load citation tree:", data.error)
+        // Clean and validate the ID
+        let cleanId;
+        try {
+          cleanId = normalizePaperId(citationId);
+        } catch (error) {
+          throw new Error("Invalid arXiv ID format");
         }
+
+        // Fetch the tree
+        const res = await fetch(`/api/citations/tree?id=${encodeURIComponent(cleanId)}`, {
+          headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache'
+          }
+        });
+
+        if (!res.ok) {
+          const errorData = await res.json();
+          throw new Error(errorData.error || "Failed to load citation tree");
+        }
+
+        const data = await res.json();
+        
+        if (!data.tree || !data.tree.id || !data.tree.title) {
+          throw new Error("Invalid tree data received");
+        }
+
+        setFetchedTree(data.tree);
+        setError(null);
+        console.log("✅ Citation tree loaded:", data.tree.title);
+
       } catch (err) {
-        console.error("💥 Citation tree fetch error:", err)
+        console.error("❌ Citation tree fetch error:", err);
+        setError(err.message);
+        setFetchedTree(null);
+      } finally {
+        setLoading(false);
       }
-    }
+    };
 
     if (open && citationId && !citationData) {
-      fetchTree()
+      fetchTree();
     }
-  }, [open, citationId, citationData])
+  }, [open, citationId, citationData]);
 
-  // 🔁 Reset on open
+  // Reset state when popup opens
   useEffect(() => {
     if (open) {
-      setZoomLevel(100)
-      setRefreshKey((prev) => prev + 1)
-      setFetchedTree(null)
+      setZoomLevel(100);
+      setRefreshKey(prev => prev + 1);
+      setError(null);
+      if (!citationData) {
+        setFetchedTree(null);
+      }
     }
-  }, [open])
+  }, [open, citationData]);
 
-  const dataToShow = citationData || fetchedTree
+  // Use citation data from props or fetched data
+  const dataToShow = citationData || fetchedTree;
+
+  if (!open) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[90vw] max-h-[90vh] p-0 gap-0">
-        <DialogTitle className="sr-only">
-          Citation Tree View
+      <DialogContent className="max-w-4xl w-full h-[80vh] p-0">
+        <DialogTitle className="p-4 border-b">
+          {loading ? (
+            "Loading citation tree..."
+          ) : error ? (
+            <span className="text-red-500">{error}</span>
+          ) : dataToShow?.title ? (
+            `Citation Tree: ${dataToShow.title}`
+          ) : (
+            "Citation Tree"
+          )}
         </DialogTitle>
-        
-        <div className="flex flex-col h-full bg-[#1e1e1e] text-white">
-          {/* Graph */}
-          <div className="flex-1 relative min-h-[80vh]">
-            {!dataToShow ? (
-              <div className="absolute inset-0 flex items-center justify-center text-gray-400">
-                Loading citation tree...
-              </div>
-            ) : (
-              <CitationGraphView
-                key={`graph-view-${refreshKey}`}
-                citationData={dataToShow}
-                citationId={citationId}
-                zoomLevel={zoomLevel}
-              />
-            )}
-          </div>
+        <div className="flex-1 overflow-hidden">
+          {loading ? (
+            <div className="flex items-center justify-center h-full">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-lime-500" />
+            </div>
+          ) : error ? (
+            <div className="flex items-center justify-center h-full text-red-500 p-4">
+              {error}
+            </div>
+          ) : dataToShow ? (
+            <CitationGraphView
+              citationData={dataToShow}
+              refreshKey={refreshKey}
+              zoomLevel={zoomLevel}
+              onZoomChange={setZoomLevel}
+            />
+          ) : (
+            <div className="flex items-center justify-center h-full text-gray-500">
+              No citation data available
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>
-  )
+  );
 }

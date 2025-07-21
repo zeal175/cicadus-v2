@@ -15,9 +15,82 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { useSidebar } from "@/contexts/SidebarContext"
+import { useEffect, useState, useCallback } from "react"
+import { useAuth } from "@/contexts/AuthContext"
+import { chatService } from "@/lib/chatService"
 
 export function Sidebar({ className }) {
   const { state, toggle } = useSidebar()
+  const { user } = useAuth()
+  const [conversations, setConversations] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+  const [loadingRetryCount, setLoadingRetryCount] = useState(0)
+
+  const loadConversations = useCallback(async () => {
+    if (!user) return;
+    
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await chatService.getConversations();
+      if (!data || !Array.isArray(data)) {
+        throw new Error("Invalid conversations data");
+      }
+      setConversations(data);
+      setLoadingRetryCount(0); // Reset retry count on success
+    } catch (error) {
+      console.error("Error loading conversations:", error);
+      setError("Failed to load conversations");
+      
+      // Retry loading up to 3 times with exponential backoff
+      if (loadingRetryCount < 3) {
+        const timeout = Math.pow(2, loadingRetryCount) * 1000;
+        setTimeout(() => {
+          setLoadingRetryCount(prev => prev + 1);
+          loadConversations();
+        }, timeout);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [user, loadingRetryCount]);
+
+  // Load conversations when user changes
+  useEffect(() => {
+    if (user) {
+      loadConversations();
+    } else {
+      setConversations([]);
+      setLoading(false);
+      setError(null);
+    }
+  }, [user, loadConversations]);
+
+  // Subscribe to real-time conversation updates
+  useEffect(() => {
+    if (!user) return;
+
+    const channel = chatService.subscribeToConversations(user.id, {
+      onConversationCreated: (conversation) => {
+        setConversations(prev => [conversation, ...prev]);
+      },
+      onConversationUpdated: (conversation) => {
+        setConversations(prev => 
+          prev.map(conv => conv.id === conversation.id ? conversation : conv)
+        );
+      },
+      onConversationDeleted: (conversationId) => {
+        setConversations(prev => 
+          prev.filter(conv => conv.id !== conversationId)
+        );
+      }
+    });
+
+    return () => {
+      channel.unsubscribe();
+    };
+  }, [user]);
 
   return (
     <div
@@ -60,33 +133,43 @@ export function Sidebar({ className }) {
       <div className="mt-4 flex-1 overflow-y-auto min-h-0">
         <div className={cn("px-4 py-2 text-sm font-medium text-[#4CAF50]", state === 'collapsed' && 'hidden')}>Recent</div>
         <div className="px-2 space-y-1">
-          <ChatLink text="Surgical Consent Research Pa..." isActive isExpanded={state === 'expanded'} />
-          <ChatLink text="Deep Learning for Medical Ima..." isExpanded={state === 'expanded'} />
-          <ChatLink text="Machine Learning Definition in..." isExpanded={state === 'expanded'} />
-          <ChatLink text="AI-Driven Text Summarization" isExpanded={state === 'expanded'} />
-          <ChatLink text="AI for Pollution Control" isExpanded={state === 'expanded'} />
-          <ChatLink text="Vector Embedding Papers" isExpanded={state === 'expanded'} />
-          <ChatLink text="AI-Driven Drug Discovery" isExpanded={state === 'expanded'} />
-          <ChatLink text="AGI Theory Papers" isExpanded={state === 'expanded'} />
-          <ChatLink text="Suppression Vocates Injunction" isExpanded={state === 'expanded'} />
-          <ChatLink text="AGI Foundations Research" isExpanded={state === 'expanded'} />
-          <ChatLink text="Assistance Inquiry" isExpanded={state === 'expanded'} />
-          <ChatLink text="Defining AGI" isExpanded={state === 'expanded'} />
-          <ChatLink text="Affective Computing Defined" isExpanded={state === 'expanded'} />
-          <ChatLink text="Deep Tech Insights" isExpanded={state === 'expanded'} />
-          <ChatLink text="Autonomous AI Agents Develo..." isExpanded={state === 'expanded'} />
-          <ChatLink text="Autonomous AI Agent Constru..." isExpanded={state === 'expanded'} />
-          <ChatLink text="Human Genome Studies" isExpanded={state === 'expanded'} />
-          <ChatLink text="Human Gene Stem Cells Rese..." isExpanded={state === 'expanded'} />
+          {loading ? (
+            <div className="flex items-center justify-center py-4">
+              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-lime-500"></div>
+            </div>
+          ) : error ? (
+            <div className="px-4 py-2 text-sm text-red-500">
+              {error}
+              <button 
+                onClick={loadConversations}
+                className="ml-2 text-lime-500 hover:text-lime-400"
+              >
+                Retry
+              </button>
+            </div>
+          ) : conversations.length === 0 ? (
+            <div className="px-4 py-2 text-sm text-gray-400">
+              No conversations yet
+            </div>
+          ) : (
+            conversations.map((conv) => (
+              <ChatLink
+                key={conv.id}
+                text={conv.title || "New Chat"}
+                href={`/chat/${conv.id}`}
+                isExpanded={state === 'expanded'}
+              />
+            ))
+          )}
         </div>
       </div>
 
       {/* Fixed Settings Section */}
-      <div className="mt-auto px-2 pb-4 pt-2 shrink-0 border-t border-gray-800">
+      <div className="mt-auto px-2 pb-4 shrink-0">
         <SidebarLink href="/settings" icon={<Settings />} text="Settings" isExpanded={state === 'expanded'} />
       </div>
     </div>
-  )
+  );
 }
 
 function SidebarLink({ href, icon, text, isExpanded }) {

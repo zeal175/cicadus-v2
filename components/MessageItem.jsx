@@ -118,6 +118,20 @@ const PaperAccordion = ({ paper, userQuery }) => {
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
 
+  // Ensure paper data is properly formatted with type checking
+  const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
+                   typeof paper.title === 'object' ? String(paper.title).trim() : 
+                   "Untitled";
+  const safeAuthors = typeof paper.author === 'string' ? paper.author : 
+                     Array.isArray(paper.author) ? paper.author.join(', ') :
+                     'Unknown Author';
+  const safeYear = paper.year ? String(paper.year) : "N/A";
+  const safeAbstract = typeof paper.abstract === 'string' ? paper.abstract.trim() : 
+                      typeof paper.abstract === 'object' ? String(paper.abstract).trim() :
+                      "No abstract available";
+  const safeLink = typeof paper.link === 'string' ? paper.link :
+                  typeof paper.url === 'string' ? paper.url : "#";
+
   useEffect(() => {
     if (contentRef.current) {
       setContentHeight(contentRef.current.scrollHeight);
@@ -136,10 +150,10 @@ const PaperAccordion = ({ paper, userQuery }) => {
           prompt: `Analyze this research paper in the context of the user's query:
           User Query: ${userQuery}
           
-          Paper Title: ${paper.title}
-          Authors: ${paper.author}
-          Year: ${paper.year}
-          Abstract: ${paper.abstract}
+          Paper Title: ${safeTitle}
+          Authors: ${safeAuthors}
+          Year: ${safeYear}
+          Abstract: ${safeAbstract}
           
           Provide a concise analysis of how this paper specifically relates to the user's ( address them as "you") query as concisely and short as possible within 30-40 words,
           its key strengths, and how it could be applied to their research needs.`
@@ -179,7 +193,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
           messages: [
             {
               role: "user",
-              content: `generate a citation tree for "${paper.title}"`
+              content: `generate a citation tree for "${safeTitle}"`
             }
           ]
         })
@@ -247,7 +261,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
               ) : (
                 <ChevronRight className="h-4 w-4 text-gray-400 transform -rotate-90 transition-transform duration-300" />
               )}
-              <span className="text-gray-200">{paper.title}</span>
+              <span className="text-gray-200">{safeTitle}</span>
             </div>
           </button>
           <div className="flex items-center gap-3">
@@ -293,23 +307,23 @@ const PaperAccordion = ({ paper, userQuery }) => {
             <div className="space-y-2 text-sm">
               <div>
                 <span className="text-gray-400">Authors: </span>
-                <span className="text-gray-200">{paper.author}</span>
+                <span className="text-gray-200">{safeAuthors}</span>
               </div>
               <div>
                 <span className="text-gray-400">Year: </span>
-                <span className="text-gray-200">{paper.year}</span>
+                <span className="text-gray-200">{safeYear}</span>
               </div>
-              {paper.abstract && (
+              {safeAbstract && (
                 <div>
                   <span className="text-gray-400">Abstract: </span>
-                  <p className="text-gray-300 mt-1">{paper.abstract}</p>
+                  <p className="text-gray-300 mt-1">{safeAbstract}</p>
                 </div>
               )}
-              {paper.link && paper.link !== 'N/A' && (
+              {safeLink && safeLink !== '#' && (
                 <div>
                   <span className="text-gray-400">Link: </span>
-                  <a href={paper.link} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">
-                    {paper.link}
+                  <a href={safeLink} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">
+                    {safeLink}
                   </a>
                 </div>
               )}

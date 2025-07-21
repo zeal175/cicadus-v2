@@ -17,15 +17,18 @@ export function AuthProvider({ children }) {
     let mounted = true
     let lastActivityTimestamp = Date.now()
     let sessionCheckInterval = null
+    let authStateChangeTimeout = null
 
     // Check if we have a cached user in sessionStorage to avoid flicker
     const cachedUser = sessionStorage.getItem('cachedUser')
     if (cachedUser) {
       try {
-        setUser(JSON.parse(cachedUser))
+        const parsedUser = JSON.parse(cachedUser)
+        setUser(parsedUser)
         setLoading(false)
       } catch (e) {
         console.error('Error parsing cached user:', e)
+        sessionStorage.removeItem('cachedUser')
       }
     }
 
@@ -40,86 +43,117 @@ export function AuthProvider({ children }) {
           throw sessionError;
         }
         
-        if (mounted) {
-          if (session?.user) {
-            console.log('✅ Active session found for:', session.user.email);
-            // Cache the user in sessionStorage
-            try {
-              sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
-              console.log('📦 User cached in sessionStorage');
-            } catch (storageError) {
-              console.error('❌ Error caching user:', storageError);
-              // Continue even if storage fails
-            }
-            
-            setUser(session.user)
-            
-            // Only call handleNewUser if this is a new session
-            const lastHandledUserId = localStorage.getItem('lastHandledUserId')
-            if (lastHandledUserId !== session.user.id) {
-              console.log('🆕 New user detected, initializing...');
-              try {
-                await chatService.handleNewUser()
-                localStorage.setItem('lastHandledUserId', session.user.id)
-                console.log('✅ New user initialization complete');
-              } catch (newUserError) {
-                console.error('❌ Error handling new user:', newUserError);
-                // Continue even if new user setup fails
-              }
-            }
-          } else {
-            console.log('ℹ️ No active session found');
-            sessionStorage.removeItem('cachedUser')
-            setUser(null)
+        if (!mounted) return;
+        
+        if (session?.user) {
+          console.log('✅ Active session found for:', session.user.email);
+          
+          // Cache the user in sessionStorage
+          try {
+            sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
+            console.log('📦 User cached in sessionStorage');
+          } catch (storageError) {
+            console.error('❌ Error caching user:', storageError);
           }
-          setLoading(false)
-        }
-      } catch (error) {
-        console.error('❌ Critical error initializing auth:', error);
-        console.error('Stack trace:', error.stack);
-        if (mounted) {
-          setLoading(false)
+          
+          setUser(session.user)
+          
+          // Only call handleNewUser if this is a new session
+          const lastHandledUserId = localStorage.getItem('lastHandledUserId')
+          if (lastHandledUserId !== session.user.id) {
+            console.log('🆕 New user detected, initializing...');
+            try {
+              await chatService.handleNewUser()
+              localStorage.setItem('lastHandledUserId', session.user.id)
+              console.log('✅ New user initialization complete');
+            } catch (newUserError) {
+              console.error('❌ Error handling new user:', newUserError);
+            }
+          }
+        } else {
+          console.log('ℹ️ No active session found');
+          sessionStorage.removeItem('cachedUser')
           setUser(null)
         }
+        
+        if (mounted) setLoading(false)
+      } catch (error) {
+        console.error('❌ Critical error initializing auth:', error);
+        
+        if (!mounted) return;
+        
+        // If it's an auth error related to invalid tokens, clear everything
+        if (error.message?.includes('refresh_token_not_found') || 
+            error.message?.includes('Invalid Refresh Token') ||
+            error.status === 400) {
+          console.log('🧹 Clearing invalid auth state')
+          try {
+            sessionStorage.removeItem('cachedUser')
+            localStorage.removeItem('lastHandledUserId')
+            chatService.clearCache()
+            await supabase.auth.signOut()
+          } catch (clearError) {
+            console.error('Error clearing auth state:', clearError)
+          }
+        }
+        
+        setLoading(false)
+        setUser(null)
       }
     }
 
     // Function to check if we need to refresh the session
     const checkSessionActivity = () => {
       const currentTime = Date.now()
-      // Only refresh if more than 5 minutes have passed since last activity
       if (currentTime - lastActivityTimestamp > 5 * 60 * 1000) {
         init()
         lastActivityTimestamp = currentTime
       }
     }
 
-    // Set up visibility change listener to optimize tab switching
+    // Set up visibility change listener
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        // Update timestamp and check session when tab becomes visible
         lastActivityTimestamp = Date.now()
         checkSessionActivity()
       }
     }
 
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    
-    // Set up interval to periodically check session (every 15 minutes)
     sessionCheckInterval = setInterval(checkSessionActivity, 15 * 60 * 1000)
 
     init()
 
-    // Real-time listener for login/logout
+    // Real-time listener for auth state changes
     const { data: subscription } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (mounted) {
+      if (!mounted) return;
+      
+      // Clear any pending timeouts
+      if (authStateChangeTimeout) {
+        clearTimeout(authStateChangeTimeout)
+      }
+      
+      // Debounce auth state changes to prevent race conditions
+      authStateChangeTimeout = setTimeout(async () => {
         console.log('🔄 Auth state change:', event, session?.user?.email);
+        
+        // Handle auth errors - clear invalid state
+        if (event === 'TOKEN_REFRESHED' && !session) {
+          console.log('🚨 Token refresh failed, clearing auth state');
+          sessionStorage.removeItem('cachedUser');
+          localStorage.removeItem('lastHandledUserId');
+          chatService.clearCache();
+          setUser(null);
+          setLoading(false);
+          return;
+        }
         
         // Handle account switching: clear old data when signing out
         if (event === 'SIGNED_OUT') {
           console.log('🚪 User signed out, clearing all cached data');
           sessionStorage.removeItem('cachedUser');
           localStorage.removeItem('lastHandledUserId');
+          chatService.clearCache();
           setUser(null);
           setLoading(false);
           lastActivityTimestamp = Date.now();
@@ -143,42 +177,38 @@ export function AuthProvider({ children }) {
             // Clear all cached data for clean slate
             sessionStorage.removeItem('cachedUser');
             localStorage.removeItem('lastHandledUserId');
-            
-            // Clear chat service cache
-            try {
-              chatService.clearCache();
-              console.log('🧹 Cleared chat service cache for account switch');
-            } catch (error) {
-              console.error('Error clearing chat cache:', error);
-            }
+            chatService.clearCache();
           }
           
-          sessionStorage.setItem('cachedUser', JSON.stringify(session.user));
-          setUser(session.user);
-          
-          // Handle new user setup
-          if (lastHandledUserId !== currentUserId) {
-            try {
+          try {
+            sessionStorage.setItem('cachedUser', JSON.stringify(session.user));
+            setUser(session.user);
+            
+            // Handle new user setup
+            if (lastHandledUserId !== currentUserId) {
               console.log('🆕 Setting up new user:', currentEmail);
               await chatService.handleNewUser();
               localStorage.setItem('lastHandledUserId', currentUserId);
               console.log('✅ New user setup completed');
-            } catch (error) {
-              console.error('❌ Error handling new user:', error);
-              // Don't fail the auth process for this
             }
+          } catch (error) {
+            console.error('❌ Error in auth state change:', error);
           }
         } else {
           sessionStorage.removeItem('cachedUser');
           setUser(null);
         }
+        
         setLoading(false);
         lastActivityTimestamp = Date.now();
-      }
+      }, 100); // Debounce for 100ms
     })
 
     return () => {
       mounted = false
+      if (authStateChangeTimeout) {
+        clearTimeout(authStateChangeTimeout)
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       clearInterval(sessionCheckInterval)
       subscription?.subscription.unsubscribe()

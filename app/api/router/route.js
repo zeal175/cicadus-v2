@@ -118,12 +118,14 @@ export async function POST(request) {
 
     console.log("🧠 Intent detected:", intent);
     console.log("🔍 Classifier result:", parsedClassifier);
+    // Debug log for needsClarification
+    console.log("[DEBUG] needsClarification:", needsClarification, "isFollowUp:", isFollowUp);
 
     // 🔬 Research Mode
     if (intent === "research") {
       try {
         if (needsClarification && !isFollowUp) {
-          console.log("❓ Needs clarification before proceeding with research.");
+          console.log("[DEBUG] Sending clarification response");
           const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
           return NextResponse.json({
             role: "assistant",
@@ -137,7 +139,7 @@ export async function POST(request) {
             }
           });
         }
-
+        console.log("[DEBUG] Proceeding to fetch papers (no clarification needed)");
         const researchReq = new Request(`${baseUrl}/api/research`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -179,9 +181,36 @@ export async function POST(request) {
       try {
         console.log("🌳 Building citation tree...");
       
-        const url = new URL(`${baseUrl}/api/citations/tree`);
+        // Get base URL for API
+        const baseUrl = getApiBaseUrl(request);
+        
+        // If we have a direct arXiv ID or URL, use it
+        let directId = null;
+        if (message.includes('arxiv.org')) {
+          const match = message.match(/arxiv\.org(?:\/abs|\/pdf)?\/(\d{4}\.\d{4,5})/i);
+          if (match) directId = match[1];
+        } else if (message.match(/\d{4}\.\d{4,5}/)) {
+          directId = message.match(/(\d{4}\.\d{4,5})/)[1];
+        }
+
+        if (directId) {
+          console.log("📎 Using direct arXiv ID:", directId);
+          const url = new URL(`${baseUrl}/api/citations/tree`);
+          url.searchParams.set("id", directId);
+          
+          const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
+          const data = await treeRes.json();
+          
+          return NextResponse.json({
+            role: "assistant",
+            content: `Building citation tree for arXiv:${directId}`,
+            tree: data.tree,
+            intent,
+            id: crypto.randomUUID()
+          });
+        }
       
-        // 🧠 Fetch relevant papers using just the topic with timeout
+        // Otherwise search for papers
         const searchTopic = topic || message;
         let papers;
         
@@ -210,202 +239,37 @@ export async function POST(request) {
         if (arxivPaper) {
           console.log("📑 Using arXiv paper directly:", arxivPaper.id);
           
+          const url = new URL(`${baseUrl}/api/citations/tree`);
           url.searchParams.set("id", arxivPaper.id);
-          url.searchParams.set("title", arxivPaper.title);
-      
+          
           console.log("🚀 Fetching citation tree with:", url.toString());
-      
-          try {
-            const treeRes = await Promise.race([
-              fetch(url.toString(), {
-                method: "GET",
-                headers: { 
-                  "Cache-Control": "no-store",
-                  "Accept": "application/json"
-                },
-                credentials: 'include'
-              }),
-              new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('Citation tree timeout')), 180000)
-              )
-            ]);
-
-            // Check if we got redirected to login
-            if (treeRes.redirected && treeRes.url.includes('/login')) {
-              return NextResponse.json({
-                role: "assistant",
-                content: "I apologize, but you need to be logged in to analyze citation trees. Would you like me to help you with something else?",
-                error: true,
-                errorType: "auth",
-                id: crypto.randomUUID()
-              });
-            }
-            
-            if (!treeRes.ok) {
-              const errorText = await treeRes.text();
-              console.error("❌ Citation tree API error:", {
-                status: treeRes.status,
-                statusText: treeRes.statusText,
-                body: errorText
-              });
-              
-              throw new Error(`Citation tree API error: ${treeRes.status} ${treeRes.statusText}`);
-            }
-
-            // Check content type
-            const contentType = treeRes.headers.get("content-type");
-            if (!contentType || !contentType.includes("application/json")) {
-              const body = await treeRes.text();
-              console.error("❌ Invalid content type from citation tree API:", {
-                contentType,
-                body: body.substring(0, 200) + "..."
-              });
-              throw new Error("Invalid response format from citation tree API");
-            }
-            
-            const data = await treeRes.json();
-            
-            if (!data.tree) {
-              console.error("❌ Missing tree data in response:", data);
-              throw new Error("Invalid tree data in response");
-            }
-
-            return NextResponse.json({
-              role: "assistant",
-              content: `Here is the citation tree for: ${arxivPaper.title}`,
-              tree: data.tree,
-              relationshipStats: data.relationshipStats,
-              intent,
-              id: crypto.randomUUID()
-            });
-          } catch (treeError) {
-            console.error("❌ Citation tree generation failed:", treeError);
-            
-            // Check if it's a timeout error
-            if (treeError.message.includes('timeout')) {
-              return NextResponse.json({
-                role: "assistant",
-                content: `I found the paper "${arxivPaper.title}" but the citation analysis is taking longer than expected. This might be due to the paper having many citations. Would you like me to try again with a simpler analysis?`,
-                intent,
-                error: true,
-                errorType: "timeout",
-                id: crypto.randomUUID()
-              });
-            }
-            
-            return NextResponse.json({
-              role: "assistant",
-              content: `I found the paper "${arxivPaper.title}" but encountered an error while analyzing its citations. ${treeError.message.includes('API error') ? 'The citation analysis service is currently having issues.' : 'Would you like me to search for information about this paper instead?'}`,
-              intent,
-              error: true,
-              id: crypto.randomUUID()
-            });
-          }
-        }
-      
-        // Existing fallback logic for non-arXiv papers...
-        const indexMatch = message.match(/(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?|\d+)/i);
-        const numberMap = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
-        const resolvedIndex =
-          classifiedIndex || (indexMatch ? numberMap[indexMatch[0]?.toLowerCase()] || parseInt(indexMatch[0]) : null);
-      
-        let paper = resolvedIndex ? papers[resolvedIndex - 1] : null;
-      
-        // 🔁 Fallback: fuzzy match by title (from topic)
-        if (!paper && topic) {
-          paper = papers.find(p => p.title?.toLowerCase().includes(topic.toLowerCase()));
-          if (paper) {
-            console.log("🧠 Fallback matched by title:", paper.title);
-          }
-        }
-      
-        if (!paper) {
-          console.warn("❌ Could not resolve paper from index or topic:", resolvedIndex, topic);
-          return NextResponse.json({
-            role: "assistant",
-            content: `I couldn't find the specific paper you're referring to. Here are the papers I found: ${papers.slice(0, 3).map((p, i) => `${i + 1}. ${p.title}`).join('; ')}. Could you specify which one you'd like to explore?`,
-            intent,
-            papers: papers.slice(0, 5), // Return first 5 papers for user to choose
-            id: crypto.randomUUID()
-          });
-        }
-      
-        // 🔑 Extract citation ID - prioritize arXiv ID
-        const extractPaperId = (paper) => {
-          // If it's already an arXiv ID format, return it
-          if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
-            return paper.id;
-          }
           
-          // Check for arXiv ID in URL
-          const arxivMatch = (paper.url || "").match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/);
-          if (arxivMatch) {
-            return arxivMatch[1];
-          }
-
-          // Check if paper.id contains arXiv ID
-          const idMatch = (paper.id || "").match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
-          if (idMatch) {
-            return idMatch[1];
-          }
-
-          return null;
-        };
-      
-        const cleanId = extractPaperId(paper);
-        console.log("🔑 Cleaned citation ID:", cleanId);
-      
-        if (!cleanId) {
-          console.warn("❌ Could not extract valid arXiv ID");
-          return NextResponse.json({
-            role: "assistant",
-            content: `I found "${paper.title}" but it doesn't appear to be an arXiv paper with a citation tree available. Would you like me to search for information about this paper instead?`,
-            intent,
-            error: true,
-            id: crypto.randomUUID()
-          });
-        }
-      
-        // ✅ Set URL params
-        url.searchParams.set("id", cleanId);
-        url.searchParams.set("title", paper.title);
-      
-        console.log("🚀 Fetching citation tree with:", url.toString());
-      
-        try {
-          const treeRes = await Promise.race([
-            handleCitationTree(new Request(url.toString(), { method: "GET" })),
-            new Promise((_, reject) => 
-              setTimeout(() => reject(new Error('Citation tree timeout')), 180000)
-            )
-          ]);
-          
+          const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
           const data = await treeRes.json();
-      
+          
           return NextResponse.json({
             role: "assistant",
-            content: `Here is the citation tree for: ${paper.title}`,
+            content: `Here is the citation tree for: ${arxivPaper.title}`,
             tree: data.tree,
             intent,
             id: crypto.randomUUID()
           });
-        } catch (treeError) {
-          console.error("❌ Citation tree generation failed:", treeError);
-          return NextResponse.json({
-            role: "assistant",
-            content: `I found the paper "${paper.title}" but couldn't generate its citation tree right now. This might be due to high server load. Would you like me to search for information about this paper instead?`,
-            intent,
-            error: true,
-            fallbackAvailable: true,
-            id: crypto.randomUUID()
-          });
         }
+
+        // No arXiv paper found
+        return NextResponse.json({
+          role: "assistant",
+          content: "I could not find an arXiv paper to build a citation tree. Please provide an arXiv paper ID or URL.",
+          intent,
+          error: true,
+          id: crypto.randomUUID()
+        });
         
       } catch (error) {
         console.error("❌ Citation tree mode error:", error);
         return NextResponse.json({
           role: "assistant",
-          content: "I'm having trouble generating citation trees right now. Let me help you in a different way - what specific information about research papers are you looking for?",
+          content: "I'm having trouble generating citation trees right now. Please try again later.",
           intent,
           error: true,
           id: crypto.randomUUID()

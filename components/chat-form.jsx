@@ -94,38 +94,91 @@ export function ChatForm() {
     }
 
     if (user && !authLoading) {
-      loadConversations().then(async (convs) => {
-        if (!convs || convs.length === 0) {
-          const newConv = await chatService.createConversation();
-          setConversations([newConv]);
-          setCurrentConversationId(newConv.id);
-          setMessages([]);
-          setConversationWasNew(true);
-          setCitationId(null);
-        } else {
-          // Get saved conversation ID from localStorage
-          const savedConversationId = localStorage.getItem('currentConversationId');
+      const loadInitialData = async () => {
+        try {
+          console.log("🔄 Loading initial conversations...");
+          const convs = await loadConversations();
           
-          // Check if the saved conversation still exists in the user's conversations
-          const savedConversationExists = savedConversationId && 
-            convs.some(conv => conv.id === savedConversationId);
-          
-          // Either use the saved conversation or fall back to the latest one
-          const conversationId = savedConversationExists ? savedConversationId : convs[0].id;
-          
-          setConversations(convs);
-          setCurrentConversationId(conversationId);
-          const msgs = await chatService.getConversation(conversationId);
-          setMessages(msgs);
-          setConversationWasNew(msgs.length === 0);
+          if (!convs || convs.length === 0) {
+            console.log("📝 No conversations found, creating new one...");
+            const newConv = await chatService.createConversation();
+            setConversations([newConv]);
+            setCurrentConversationId(newConv.id);
+            setMessages([]);
+            setConversationWasNew(true);
+            setCitationId(null);
+          } else {
+            // Get saved conversation ID from localStorage
+            const savedConversationId = localStorage.getItem('currentConversationId');
+            
+            // Check if the saved conversation still exists
+            const savedConversationExists = savedConversationId && 
+              convs.some(conv => conv.id === savedConversationId);
+            
+            // Use saved conversation or latest one
+            const conversationId = savedConversationExists ? savedConversationId : convs[0].id;
+            
+            console.log(`📂 Loading conversation: ${conversationId}`);
+            setConversations(convs);
+            setCurrentConversationId(conversationId);
+            
+            try {
+              const msgs = await chatService.getConversation(conversationId);
+              setMessages(msgs);
+              setConversationWasNew(msgs.length === 0);
+            } catch (msgError) {
+              console.error("❌ Error loading messages:", msgError);
+              setError("Failed to load conversation messages. Please try refreshing the page.");
+              setMessages([]);
+              setConversationWasNew(true);
+            }
+          }
+        } catch (error) {
+          console.error("❌ Error in initial data load:", error);
+          setError("Failed to load conversations. Please try refreshing the page.");
+          // Create a new conversation as fallback
+          try {
+            const newConv = await chatService.createConversation();
+            setConversations([newConv]);
+            setCurrentConversationId(newConv.id);
+            setMessages([]);
+            setConversationWasNew(true);
+            setCitationId(null);
+          } catch (fallbackError) {
+            console.error("❌ Fallback creation failed:", fallbackError);
+            setError("Unable to start a new conversation. Please refresh the page.");
+          }
         }
-      });
+      };
+
+      loadInitialData();
     }
   }, [user, authLoading]);
 
 
   useEffect(() => {
-    if (currentConversationId && user) loadMessages(currentConversationId);
+    if (currentConversationId && user) {
+      const loadConversationMessages = async () => {
+        try {
+          console.log(`🔄 Loading messages for conversation: ${currentConversationId}`);
+          const msgs = await chatService.getConversation(currentConversationId);
+          setMessages(msgs);
+          setConversationWasNew(msgs.length === 0);
+          
+          // Scroll to bottom after loading
+          setTimeout(() => {
+            scrollToBottom(true);
+          }, 100);
+        } catch (error) {
+          console.error("❌ Error loading conversation messages:", error);
+          setError("Failed to load messages. Please try refreshing the page.");
+          setMessages([]);
+          setConversationWasNew(true);
+        }
+      };
+
+      loadConversationMessages();
+    }
   }, [currentConversationId, user]);
 
   useEffect(() => {
@@ -180,34 +233,18 @@ export function ChatForm() {
 
   const loadConversations = async () => {
     try {
+      console.log("🔄 Loading conversations...");
       setError(null);
       const data = await chatService.getConversations();
+      if (!data || !Array.isArray(data)) {
+        throw new Error("Invalid conversations data received");
+      }
       setConversations(data);
-      return data; // Return the conversations
+      return data;
     } catch (error) {
-      console.error('Error loading conversations:', error);
-      setError('Failed to load conversations.');
-      return []; // Return empty array on error
-    }
-  };
-
-  const loadMessages = async (conversationId) => {
-    try {
-      setError(null);
-      // Set flag to indicate we're loading a conversation
-      isLoadingConversation.current = true;
-      const data = await chatService.getConversation(conversationId);
-      setMessages(data);
-
-      // Scroll to bottom only when loading a conversation
-      setTimeout(() => {
-        scrollToBottom(true); // Use smooth scrolling
-        isLoadingConversation.current = false;
-      }, 100);
-    } catch (error) {
-      console.error('Error loading messages:', error);
-      setError('Failed to load messages.');
-      isLoadingConversation.current = false;
+      console.error("❌ Error loading conversations:", error);
+      setError("Failed to load conversations. Please try refreshing the page.");
+      return [];
     }
   };
 
@@ -268,19 +305,52 @@ export function ChatForm() {
 
     // Define processResearchResponse here where it has access to conversationId
     const processResearchResponse = (data) => {
+      // Helper function to ensure string values
+      const ensureString = (value) => {
+        if (typeof value === 'string') return value.trim();
+        if (typeof value === 'object') return String(value).trim();
+        if (value === null || value === undefined) return '';
+        return String(value).trim();
+      };
+
       // Ensure data has the expected structure, use defaults for missing properties
       const formattedContent = {
-        prelude: data.prelude || "Here are some relevant papers I found that might help you understand LLM foundation models:",
+        prelude: data.prelude || "Here are some relevant papers I found:",
         papers: Array.isArray(data.papers) 
-          ? data.papers.map(paper => ({
-              title: paper.title || "Untitled",
-              author: Array.isArray(paper.authors) ? paper.authors.join(', ') : paper.author || "Unknown author",
-              year: paper.year || "",
-              abstract: paper.abstract || "No abstract available",
-              citation: paper.citation || ""
-            }))
+          ? data.papers.map(paper => {
+              // Process authors - handle both string and object formats
+              let authorString;
+              if (Array.isArray(paper.authors)) {
+                authorString = paper.authors.map(author => {
+                  if (typeof author === 'string') return author;
+                  // Handle author object format
+                  if (typeof author === 'object') {
+                    const name = [author.given, author.family].filter(Boolean).join(' ');
+                    return name || 'Unknown Author';
+                  }
+                  return 'Unknown Author';
+                }).join(', ');
+              } else if (typeof paper.authors === 'string') {
+                authorString = paper.authors;
+              } else if (typeof paper.author === 'string') {
+                authorString = paper.author;
+              } else if (Array.isArray(paper.author)) {
+                authorString = paper.author.map(a => ensureString(a)).join(', ');
+              } else {
+                authorString = 'Unknown Author';
+              }
+
+              return {
+                title: ensureString(paper.title) || "Untitled",
+                author: authorString,
+                year: ensureString(paper.year) || "N/A",
+                abstract: ensureString(paper.abstract) || "No abstract available",
+                citation: ensureString(paper.citation) || "",
+                link: ensureString(paper.url || paper.link) || "#"
+              };
+            })
           : [], // Default to empty array if papers is not an array
-        conclusion: data.conclusion || "These papers should give you a good foundation in understanding LLMs. Would you like me to explain any specific concepts from these papers in more detail?"
+        conclusion: data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?"
       };
 
       return {
@@ -415,6 +485,9 @@ export function ChatForm() {
         const data = await response.json();
         let assistantMessage;
 
+        // Debug log for needsClarification and intent
+        console.log('[DEBUG] API response:', data);
+
         // Check if response indicates an error
         if (data.error || data.fallback) {
           console.warn("⚠️ API returned error or fallback:", data);
@@ -425,13 +498,31 @@ export function ChatForm() {
           return;
         }
 
-        if (data.intent === "research" && data.papers) {
+        // Handle research clarification
+        if (data.needsClarification) {
+          console.log('[DEBUG] Showing clarification message:', data.content);
+          assistantMessage = {
+            id: data.id,
+            role: "assistant",
+            content: data.content,
+            conversation_id: conversationId,
+            contentType: "chat",
+            context: data.context,
+            suggestedFields: data.suggestedFields,
+            intent: data.intent
+          };
+        } else if (data.intent === "research" && data.papers) {
           setIsResearch(true);
+          console.log('[DEBUG] Showing research response:', data.papers);
           assistantMessage = processResearchResponse(data);
         } else {
           setIsResearch(false);
+          console.log('[DEBUG] Showing chat response:', data.content);
           assistantMessage = processChatResponse(data);
         }
+
+        // Debug log for final assistantMessage
+        console.log('[DEBUG] Final assistantMessage:', assistantMessage);
 
         // Handle citationTree intent or if tree is present in research result
         if (assistantMessage.intent === "citationTree" && assistantMessage.tree) {
@@ -468,64 +559,85 @@ export function ChatForm() {
   };
 
   const handleShowCitationTree = async (id) => {
-    if (!id || !citationTreeData) {
-      console.warn("Missing citation ID or tree data");
+    if (!id) {
+      console.warn("Missing citation ID");
       return;
     }
 
-    console.log("🌳 Opening tree popup with data:", { id, citationTreeData });
+    // If we already have tree data for this ID, show it
+    if (citationTreeData && citationId === id) {
+      console.log("🌳 Using existing tree data:", { id, citationTreeData });
+      setSelectedCitationId(id);
+      setSelectedCitationData(citationTreeData);
+      setTreePopupOpen(true);
+      return;
+    }
 
-    // Set the selected citation data for the popup
-    setSelectedCitationId(id);
-    setSelectedCitationData(citationTreeData);
-
-    // Open the popup
-    setTreePopupOpen(true);
+    // Otherwise fetch new tree data
+    await fetchCitationTree(id);
   };
 
   const fetchCitationTree = async (citationId) => {
     try {
-      console.log("Fetching citation tree for ID:", citationId);
+      console.log("🌳 Fetching citation tree for ID:", citationId);
       setIsLoadingTree(true);
       setTreePopupOpen(true);
 
-      // 🧼 Clean the citationId
+      // Clean and validate the citation ID
       let cleanId = citationId;
       if (typeof cleanId === 'string') {
-        if (cleanId.includes("arxiv.org/abs/")) {
-          cleanId = cleanId.split("arxiv.org/abs/")[1];
+        // Handle arXiv URLs
+        if (cleanId.includes("arxiv.org")) {
+          const match = cleanId.match(/arxiv\.org(?:\/abs|\/pdf)?\/(\d{4}\.\d{4,5})/i);
+          if (match) cleanId = match[1];
         }
+        // Handle arXiv prefix
         if (cleanId.includes("arXiv:")) {
-          cleanId = cleanId.replace("arXiv:", "");
+          cleanId = cleanId.replace(/^arXiv:/i, '').trim();
         }
+        // Remove version suffix
         cleanId = cleanId.replace(/v\d+$/, "");
       }
 
-      const isArxiv = /^\d{4}\.\d{4,5}$/.test(cleanId);
-      const queryParam = isArxiv ? `id=${cleanId}` : `title=${encodeURIComponent(cleanId)}`;
-      const res = await fetch(`/api/citations/tree?${queryParam}`);
+      // Validate arXiv ID format
+      if (!cleanId.match(/^\d{4}\.\d{4,5}$/)) {
+        throw new Error("Invalid arXiv ID format");
+      }
 
-      console.log("API response status:", res.status);
+      // Fetch the citation tree
+      const res = await fetch(`/api/citations/tree?id=${encodeURIComponent(cleanId)}`, {
+        headers: {
+          'Accept': 'application/json',
+          'Cache-Control': 'no-cache'
+        }
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || "Failed to load citation tree");
+      }
+
       const data = await res.json();
-      console.log("API response data:", data);
+      console.log("📊 Citation tree response:", data);
 
-      if (!res.ok) throw new Error(data.error || "Failed to load citation tree");
+      if (!data.tree) {
+        throw new Error("Invalid tree data received");
+      }
 
-      setCitationTreeData(data);
-      let newCitationId = data.citationId || data.citationTree?.id || data.citationTree?.doi;
-      setCitationId(newCitationId);
-      setSelectedCitationId(newCitationId);
-      setSelectedCitationData(data);
+      // Update state with the tree data
+      setCitationTreeData(data.tree);
+      setCitationId(cleanId);
+      setSelectedCitationId(cleanId);
+      setSelectedCitationData(data.tree);
 
     } catch (err) {
-      console.error("Citation Tree Error:", err);
-      alert("Failed to load citation tree. Please try again.");
+      console.error("❌ Citation Tree Error:", err);
+      setError(`Failed to load citation tree: ${err.message}`);
+      setTreePopupOpen(false);
     } finally {
       setIsLoadingTree(false);
     }
   };
-
-
 
   function handleCloseSplit() {
     setIsSplitLayout(false)

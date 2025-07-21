@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createFailsafeModel, getFallbackResponse } from "@/lib/failsafeHandler";
 
-const model = createFailsafeModel(process.env.GEMINI_API_KEY);
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
 
 export async function POST(req) {
   const { message } = await req.json();
