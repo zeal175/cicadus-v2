@@ -15,14 +15,12 @@ import crypto from 'crypto'
 
 // Timeout helper function with retry logic
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 2) => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-  
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       // For localhost development, ensure we use IPv4
-      const cleanUrl = url.replace(/\/\/\[::1\]/, '//127.0.0.1');
-      
+      const cleanUrl = url.replace(/\/\[::1\]/, '//127.0.0.1');
       const response = await fetch(cleanUrl, {
         ...options,
         signal: controller.signal,
@@ -31,7 +29,6 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
       return response;
     } catch (error) {
       clearTimeout(timeoutId);
-      
       // If this is the last attempt, throw the error
       if (attempt === retries) {
         if (error.name === 'AbortError') {
@@ -42,15 +39,9 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
         }
         throw error;
       }
-      
       // Wait before retrying (exponential backoff)
       await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt) * 1000));
-      
-      // Reset timeout for retry
-      const newController = new AbortController();
-      const newTimeoutId = setTimeout(() => newController.abort(), timeoutMs);
-      controller.signal = newController.signal;
-      timeoutId = newTimeoutId;
+      // Next retry will create a new controller and timeout
     }
   }
 };

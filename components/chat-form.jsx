@@ -1121,13 +1121,13 @@ export function ChatForm() {
                     </Avatar>
                   </button>
                   {activeDropdownId === 'user-menu' && (
-                    <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+                    <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
                         {user.email}
                       </div>
                       <div className="py-2">
                         <button
-                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#151515] flex items-center gap-2 transition-colors duration-200"
                           onClick={handleSignOut}
                         >
                           <LogOutIcon className="w-4 h-4" />
@@ -1293,13 +1293,13 @@ export function ChatForm() {
                     </Avatar>
                   </button>
                   {activeDropdownId === 'user-menu' && (
-                    <div className="absolute right-4 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300">
+                    <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
                         {user.email}
                       </div>
                       <div className="py-2">
                         <button
-                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-[#3A3A3A] flex items-center gap-2"
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#151515] flex items-center gap-2 transition-colors duration-200"
                           onClick={handleSignOut}
                         >
                           <LogOutIcon className="w-4 h-4" />
