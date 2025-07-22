@@ -1139,7 +1139,7 @@ export function ChatForm() {
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-4xl lg:text-3xl text-4xl text-transparent bg-clip-text font-poppins font-semibold bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA] mb-8 lg:mb-6 mb-8 tracking-wide">
+                <h1 className="text-5xl lg:text-4xl text-transparent bg-clip-text font-poppins font-medium bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA] mb-8 lg:mb-6 mb-8 tracking-wide">
                   Hi, {displayName}
                 </h1>
                 <div className="w-full max-w-3xl lg:max-w-2xl max-w-3xl relative">
