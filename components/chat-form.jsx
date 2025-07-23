@@ -951,7 +951,7 @@ export function ChatForm() {
               >
                 <Menu className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 text-gray-300" />
               </button>
-              <button className={`p-2 hover:bg-[#3A3A3A] rounded-full transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+              <button className={`p-2 hover:bg-[#3A3A3A] rounded-full transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}> 
                 <SearchIcon className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 text-gray-300" />
               </button>
             </div>
@@ -978,9 +978,8 @@ export function ChatForm() {
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Research Notes</span>
               </button>
             </div>
-            
-            {/* Conversations List */}
-            <div className={`flex-grow flex flex-col transition-opacity duration-200 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`}>
+            {/* Conversations List - make only this scrollable */}
+            <div className="flex-1 flex flex-col min-h-0">
               {conversations.length > 0 && (
                 <>
                   <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 xl:mb-4 flex-shrink-0">Recent</h2>
@@ -989,7 +988,7 @@ export function ChatForm() {
                       {error}
                     </div>
                   )}
-                  <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-none">
+                  <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-hide min-h-0">
                     {conversations.map((conv) => {
                       const customTitle = conv.title || "New Chat";
                       return (
@@ -1061,8 +1060,8 @@ export function ChatForm() {
               )}
             </div>
 
-            {/* Settings Button */}
-            <div className="mt-auto pt-3 lg:pt-3 pt-4">
+            {/* Settings Button - sticky at bottom */}
+            <div className="sticky bottom-0 left-0 right-0 bg-[#101010] pt-3 pb-2 z-10">
               <Popover>
                 <PopoverTrigger asChild>
                   <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">

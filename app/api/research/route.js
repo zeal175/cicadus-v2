@@ -8,7 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { cachePapers } from "@/lib/utils/paperLookup";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
+const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
 async function generateWithRetry(model, prompt, retries = 3, delay = 2000) {
   for (let attempt = 1; attempt <= retries; attempt++) {
