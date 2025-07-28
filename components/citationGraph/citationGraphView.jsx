@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft } from "lucide-react"
+import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
@@ -17,7 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import NoteTakingPanel from "../notes/NoteTakingPanel"
 import { cn } from "@/lib/utils"
 
-export default function CitationGraphView({ citationId, citationData, savedPaperId = null, zoomLevel = 100, onSelectNode, backButton = null }) {
+export default function CitationGraphView({ citationId, citationData, savedPaperId = null, zoomLevel = 100, onSelectNode, backButton = null, onClose }) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -406,6 +406,20 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
             <RefreshCw className="h-5 w-5" />
           </Button>
         </div>
+        
+        {/* Minimize/Close Button */}
+        {onClose && (
+          <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
+            <Button 
+              variant="ghost"
+              size="sm"
+              onClick={onClose} 
+              className="p-2 text-white hover:bg-[#404040] rounded-lg transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Main Content */}

@@ -87,21 +87,18 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="fixed inset-0 z-50">
       <DialogContent
-        className="max-w-screen-lg w-full max-h-screen h-[90vh] sm:h-[95vh] p-0 gap-0 bg-[#121212] text-white border border-gray-800 flex flex-col overflow-y-auto"
-        style={{ maxWidth: '98vw', maxHeight: '98vh' }}
+        className="max-w-screen-lg w-full h-screen p-0 gap-0 bg-[#121212] text-white border border-gray-800 flex flex-col"
+        style={{ 
+          maxWidth: '100vw', 
+          maxHeight: '100vh',
+          width: '100vw',
+          height: '100vh'
+        }}
       >
-        <DialogTitle className="p-4 text-xl font-semibold border-b border-gray-800 bg-[#1A1A1A]">
-          {loading ? (
-            "Loading citation tree..."
-          ) : error ? (
-            <span className="text-red-500">{error}</span>
-          ) : dataToShow?.title ? (
-            `Citation Tree: ${dataToShow.title}`
-          ) : (
-            "Citation Tree"
-          )}
+        <DialogTitle className="sr-only">
+          Citation Tree View
         </DialogTitle>
-        <div className="flex-1 min-h-0 overflow-auto relative">
+        <div className="flex-1 w-full h-full relative">
           {loading ? (
             <div className="flex items-center justify-center h-full">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-lime-500" />
@@ -117,6 +114,7 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
               zoomLevel={zoomLevel}
               onZoomChange={setZoomLevel}
               className="w-full h-full"
+              onClose={() => onOpenChange(false)}
             />
           ) : (
             <div className="flex items-center justify-center h-full text-gray-500">
