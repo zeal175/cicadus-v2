@@ -109,18 +109,18 @@ export async function middleware(req: NextRequest) {
       })
     }
 
-    // Handle session refresh for long-running sessions (production-optimized)
+    // Handle session refresh for long-running sessions (Vercel-optimized)
     if (session?.expires_at) {
       const sessionExpiry = new Date(session.expires_at * 1000)
       const now = new Date()
       const timeUntilExpiry = sessionExpiry.getTime() - now.getTime()
       
-      // Only refresh if session expires in less than 15 minutes (instead of 1 hour)
-      if (timeUntilExpiry < 15 * 60 * 1000) {
+      // Only refresh if session expires in less than 10 minutes (reduced from 15)
+      if (timeUntilExpiry < 10 * 60 * 1000) {
         try {
-          // Production-specific retry settings
-          const maxRetries = process.env.NODE_ENV === 'production' ? 1 : 2;
-          const baseDelay = process.env.NODE_ENV === 'production' ? 100 : 200;
+          // Vercel-optimized retry settings
+          const maxRetries = 1; // Reduced retries
+          const baseDelay = 100; // Faster delays
           
           const { data: { session: newSession }, error: refreshError } = await retryWithBackoff(
             () => supabase.auth.refreshSession(),

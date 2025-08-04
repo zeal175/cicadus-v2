@@ -6,7 +6,7 @@
     },
     "functions": {
       "app/api/**/*.js": {
-        "maxDuration": 15
+        "maxDuration": 10
       }
     },
     "rewrites": [

@@ -268,25 +268,23 @@ export async function POST(request) {
       }
     }
     
-    // 💬 Chat Mode with adaptive timeout
+    // 💬 Chat Mode with optimized timeout for Vercel's 10s limit
     try {
       console.log("💬 Routing to chat mode...");
       
-      // Adaptive timeout based on request complexity
+      // Optimized timeout for Vercel's 10s limit
       const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
       const hasFileContent = !!payload.fileContent;
       const messageCount = payload.messages?.length || 0;
       
-      // Calculate timeout based on complexity
-      let timeoutMs = 8000; // Base timeout
-      if (messageLength > 500) timeoutMs += 2000; // Long messages
-      if (hasFileContent) timeoutMs += 3000; // File processing
-      if (messageCount > 5) timeoutMs += 2000; // Long conversations
+      // Calculate timeout based on complexity (capped at 8s to leave buffer)
+      let timeoutMs = 6000; // Base timeout
+      if (messageLength > 500) timeoutMs += 1000; // Long messages
+      if (hasFileContent) timeoutMs += 1500; // File processing
+      if (messageCount > 5) timeoutMs += 1000; // Long conversations
       
-      // Production adjustments
-      if (process.env.NODE_ENV === 'production') {
-        timeoutMs = Math.min(timeoutMs, 12000); // Cap at 12s for production
-      }
+      // Hard cap at 8 seconds to leave 2s buffer for Vercel
+      timeoutMs = Math.min(timeoutMs, 8000);
       
       console.log(`⏱️ Using timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
       

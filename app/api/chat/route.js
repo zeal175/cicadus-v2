@@ -52,25 +52,40 @@ export async function POST(request) {
       prompt = `File content from "${payload.fileName}":\n\n${payload.fileContent}\n\n${prompt}`;
     }
 
-    // Helper function to retry Gemini API calls with adaptive timeouts
+    // Check if request is too complex for regular processing
+    const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
+    const hasFileContent = !!payload.fileContent;
+    const messageCount = payload.messages?.length || 0;
+    const isComplexRequest = messageLength > 1000 || hasFileContent || messageCount > 10;
+
+    // For very complex requests, suggest streaming or breaking down
+    if (isComplexRequest) {
+      return NextResponse.json({
+        role: "assistant",
+        content: "This request is quite complex and might take a while. Please try breaking it down into smaller questions or try again with a shorter message.",
+        intent: "chat",
+        error: true,
+        id: crypto.randomUUID()
+      });
+    }
+
+    // Helper function to retry Gemini API calls with Vercel-optimized timeouts
     const retryGeminiCall = async (apiCall, maxRetries = 2) => {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          // Adaptive timeout based on request complexity
+          // Optimized timeout for Vercel's 10s limit
           const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
           const hasFileContent = !!payload.fileContent;
           const messageCount = payload.messages?.length || 0;
           
-          // Calculate timeout based on complexity
-          let timeoutMs = 6000; // Base timeout
-          if (messageLength > 500) timeoutMs += 2000; // Long messages
-          if (hasFileContent) timeoutMs += 3000; // File processing
-          if (messageCount > 5) timeoutMs += 2000; // Long conversations
+          // Calculate timeout based on complexity (capped at 6s to leave buffer)
+          let timeoutMs = 4000; // Base timeout
+          if (messageLength > 500) timeoutMs += 800; // Long messages
+          if (hasFileContent) timeoutMs += 1200; // File processing
+          if (messageCount > 5) timeoutMs += 800; // Long conversations
           
-          // Production adjustments
-          if (process.env.NODE_ENV === 'production') {
-            timeoutMs = Math.min(timeoutMs, 10000); // Cap at 10s for production
-          }
+          // Hard cap at 6 seconds to leave 4s buffer for Vercel
+          timeoutMs = Math.min(timeoutMs, 6000);
           
           console.log(`⏱️ Gemini API timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
           
