@@ -7,9 +7,6 @@
     "functions": {
       "app/api/**/*.js": {
         "maxDuration": 10
-      },
-      "middleware.ts": {
-        "maxDuration": 5
       }
     },
     "rewrites": [

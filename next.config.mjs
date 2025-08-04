@@ -27,6 +27,12 @@ const nextConfig = {
   },
   // Ensure proper URL handling in production
   trailingSlash: false,
+  // Middleware configuration
+  middleware: {
+    // Optimize middleware performance
+    skipMiddlewareUrlNormalize: true,
+    skipTrailingSlashRedirect: true,
+  },
   webpack: (config, { isServer }) => {
     // Ensure pdfjs-dist works with webpack
     config.resolve.alias.canvas = false;
