@@ -278,16 +278,47 @@ export async function POST(request) {
       });
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // Reduced from 30 to 15 seconds
 
-      const chatRes = await handleChat(chatReq);
-      clearTimeout(timeoutId);
-      
-      const data = await chatRes.json();
-      return NextResponse.json({ ...data, intent });
+      try {
+        const chatRes = await handleChat(chatReq);
+        clearTimeout(timeoutId);
+        
+        const data = await chatRes.json();
+        return NextResponse.json({ ...data, intent });
+      } catch (chatError) {
+        clearTimeout(timeoutId);
+        
+        // Handle specific chat errors
+        if (chatError.name === 'AbortError') {
+          return NextResponse.json({
+            role: "assistant",
+            content: "The request took too long to process. Please try a shorter question or try again later.",
+            intent: intent || "chat",
+            error: true,
+            id: crypto.randomUUID()
+          });
+        }
+        
+        // Re-throw other errors to be handled by outer catch
+        throw chatError;
+      }
       
     } catch (error) {
       console.error("❌ Chat mode error:", error);
+      
+      // Handle specific error types
+      if (error.message?.includes('500 Internal Server Error') || 
+          error.message?.includes('An internal error has occurred')) {
+        return NextResponse.json({
+          role: "assistant",
+          content: "Google's AI service is temporarily unavailable. Please try again in a few moments.",
+          intent: intent || "chat",
+          error: true,
+          id: crypto.randomUUID()
+        });
+      }
+      
       return NextResponse.json({
         role: "assistant",
         content: "I'm experiencing some technical difficulties right now. Please try rephrasing your question or try again in a moment.",

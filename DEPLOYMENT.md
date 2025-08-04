@@ -8,7 +8,7 @@ Set these in your Vercel dashboard under **Project Settings → Environment Vari
 
 ```bash
 # CRITICAL: Your production domain
-NEXT_PUBLIC_SITE_URL=https://cicadus.vercel.app
+NEXT_PUBLIC_SITE_URL=https://app.cicadus.com
 
 # Supabase Configuration
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
@@ -18,15 +18,13 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
-### Optional Variables
+### Development Environment
 
-```bash
-# OpenAI (if using additional AI features)
-OPENAI_API_KEY=your_openai_api_key
+For local development, the app will automatically use:
+- `http://localhost:3000` for development
+- `https://app.cicadus.com` for production
 
-# Vercel automatically provides this - don't set manually
-# VERCEL_URL=auto-provided-by-vercel
-```
+**No additional configuration needed** - the app detects the environment automatically.
 
 ## Supabase Configuration
 
@@ -35,11 +33,13 @@ OPENAI_API_KEY=your_openai_api_key
 In your Supabase dashboard:
 
 1. Go to **Authentication → URL Configuration**
-2. Set **Site URL**: `https://cicadus.vercel.app`
+2. Set **Site URL**: `https://app.cicadus.com`
 3. Add **Redirect URLs**:
    ```
-   https://cicadus.vercel.app/auth/callback
-   https://cicadus.vercel.app
+   https://app.cicadus.com/auth/callback
+   https://app.cicadus.com
+   http://localhost:3000/auth/callback  (for development)
+   http://localhost:3000  (for development)
    ```
 
 ### 2. OAuth Provider Setup (Google)
@@ -51,6 +51,15 @@ In your Supabase dashboard:
    ```
    https://your-supabase-project.supabase.co/auth/v1/callback
    ```
+
+## Environment-Aware Configuration
+
+The app now automatically handles different environments:
+
+- **Development**: Uses `http://localhost:3000`
+- **Production**: Uses `NEXT_PUBLIC_SITE_URL` or falls back to `https://app.cicadus.com`
+
+This ensures OAuth flows work correctly in both environments without manual configuration.
 
 ## Deployment Steps
 
@@ -91,58 +100,21 @@ vercel --prod
 The app includes automatic configuration validation. Check the browser console for:
 
 - ✅ `Configuration validated successfully`
-- ⚠️ `Configuration issues: [list of errors]`
+- ✅ `OAuth configuration looks good`
 
 ## Troubleshooting
 
-### Common Issues
+### OAuth Issues
+1. **Check Supabase redirect URLs** match your domain
+2. **Verify Google OAuth settings** in Google Console
+3. **Ensure environment variables** are set correctly in Vercel
 
-1. **OAuth redirects to localhost**
-   - Verify `NEXT_PUBLIC_SITE_URL` is set correctly in Vercel
-   - Check Supabase redirect URLs include your domain
+### Session Issues
+1. **Clear browser cookies** and try again
+2. **Check Supabase project** is not paused
+3. **Verify domain configuration** in Supabase dashboard
 
-2. **API calls failing**
-   - Ensure all environment variables are set in Vercel
-   - Check function logs in Vercel dashboard
-
-3. **"Configuration issues" in console**
-   - Missing required environment variables
-   - Check the error list for specific missing variables
-
-### Debug Steps
-
-1. **Check Vercel Environment Variables**
-   ```
-   Project Settings → Environment Variables
-   ```
-
-2. **Check Vercel Function Logs**
-   ```
-   Project Dashboard → Functions → View Logs
-   ```
-
-3. **Test API Endpoints**
-   ```
-   https://cicadus.vercel.app/api/query-classifier
-   ```
-
-## Security Notes
-
-- ✅ All hardcoded localhost references removed
-- ✅ Environment-specific URL detection implemented
-- ✅ Proper fallback hierarchy for URL resolution
-- ✅ No sensitive data in client-side code
-
-## Support
-
-If you encounter issues:
-
-1. Check Vercel deployment logs
-2. Verify all environment variables are set
-3. Test API endpoints individually
-4. Check Supabase authentication settings
-
----
-
-**Last Updated**: When deploying to production
-**Verified Working**: https://cicadus.vercel.app 
+### Environment Issues
+1. **Development**: Should use `http://localhost:3000`
+2. **Production**: Should use `https://app.cicadus.com`
+3. **Check Vercel environment variables** are set correctly 

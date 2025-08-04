@@ -6,7 +6,10 @@
     },
     "functions": {
       "app/api/**/*.js": {
-        "maxDuration": 60
+        "maxDuration": 10
+      },
+      "middleware.ts": {
+        "maxDuration": 5
       }
     },
     "rewrites": [
@@ -30,6 +33,10 @@
           {
             "key": "Access-Control-Allow-Headers",
             "value": "Content-Type, Authorization"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
           }
         ]
       }

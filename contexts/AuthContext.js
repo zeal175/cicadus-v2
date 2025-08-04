@@ -36,18 +36,49 @@ export function AuthProvider({ children }) {
     const init = async () => {
       try {
         console.log('🔄 Initializing auth session');
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession()
         
-        if (sessionError) {
-          console.error('❌ Error getting session:', sessionError);
-          throw sessionError;
+        // Check if we're coming from an OAuth callback
+        const urlParams = new URLSearchParams(window.location.search);
+        const isOAuthCallback = urlParams.has('code') || window.location.pathname.includes('/auth/callback');
+        
+        if (isOAuthCallback) {
+          console.log('🔄 Detected OAuth callback, waiting for session...');
+          // Wait a bit longer for OAuth callback to complete
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+        
+        // Add retry logic for session detection
+        let session = null;
+        let retries = 0;
+        const maxRetries = isOAuthCallback ? 5 : 3; // More retries for OAuth callback
+        
+        while (retries < maxRetries) {
+          const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
+          
+          if (sessionError) {
+            console.error('❌ Error getting session:', sessionError);
+            throw sessionError;
+          }
+          
+          if (currentSession?.user) {
+            session = currentSession;
+            console.log('✅ Active session found for:', session.user.email);
+            break;
+          } else {
+            retries++;
+            if (retries < maxRetries) {
+              const delay = isOAuthCallback ? 1000 : 500; // Longer delays for OAuth callback
+              console.log(`⏳ No session found, retrying in ${delay}ms (attempt ${retries}/${maxRetries})`);
+              await new Promise(resolve => setTimeout(resolve, delay));
+            } else {
+              console.log('ℹ️ No active session found after retries');
+            }
+          }
         }
         
         if (!mounted) return;
         
         if (session?.user) {
-          console.log('✅ Active session found for:', session.user.email);
-          
           // Cache the user in sessionStorage
           try {
             sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
@@ -57,6 +88,13 @@ export function AuthProvider({ children }) {
           }
           
           setUser(session.user)
+          
+          // Clean up OAuth callback URL parameters
+          if (isOAuthCallback) {
+            console.log('🧹 Cleaning up OAuth callback URL');
+            const cleanUrl = window.location.pathname;
+            window.history.replaceState({}, document.title, cleanUrl);
+          }
           
           // Only call handleNewUser if this is a new session
           const lastHandledUserId = localStorage.getItem('lastHandledUserId')

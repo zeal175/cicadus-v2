@@ -52,20 +52,63 @@ export async function POST(request) {
       prompt = `File content from "${payload.fileName}":\n\n${payload.fileContent}\n\n${prompt}`;
     }
 
+    // Helper function to retry Gemini API calls
+    const retryGeminiCall = async (apiCall, maxRetries = 2) => {
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          // Add timeout to prevent hanging requests
+          const timeoutPromise = new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('Request timeout')), 10000); // 10 second timeout
+          });
+          
+          const apiPromise = apiCall();
+          
+          // Race between timeout and API call
+          return await Promise.race([apiPromise, timeoutPromise]);
+        } catch (error) {
+          console.error(`Gemini API attempt ${attempt + 1} failed:`, error.message);
+          
+          // If it's the last attempt, throw the error
+          if (attempt === maxRetries) {
+            throw error;
+          }
+          
+          // If it's a 500 error from Google, wait and retry
+          if (error.message?.includes('500 Internal Server Error') || 
+              error.message?.includes('An internal error has occurred')) {
+            console.log(`Retrying Gemini API call in ${(attempt + 1) * 1000}ms...`);
+            await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1000));
+            continue;
+          }
+          
+          // For timeout errors, retry once more
+          if (error.message?.includes('timeout')) {
+            console.log(`Timeout on attempt ${attempt + 1}, retrying...`);
+            continue;
+          }
+          
+          // For other errors, don't retry
+          throw error;
+        }
+      }
+    };
+
     if (payload.messages.length === 1) {
-      const result = await model.generateContent({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: SYSTEM_INSTRUCTIONS + "\n\n" + prompt,
-              },
-            ],
-          },
-        ],
-        generationConfig: { temperature: 0.9, maxOutputTokens: 8192 },
-      });
+      const result = await retryGeminiCall(() => 
+        model.generateContent({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: SYSTEM_INSTRUCTIONS + "\n\n" + prompt,
+                },
+              ],
+            },
+          ],
+          generationConfig: { temperature: 0.9, maxOutputTokens: 8192 },
+        })
+      );
 
       const responseText = await result.response.text();
       return NextResponse.json({
@@ -86,8 +129,7 @@ export async function POST(request) {
       generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
     });
     
-
-    const result = await chat.sendMessage(prompt);
+    const result = await retryGeminiCall(() => chat.sendMessage(prompt));
     const responseText = await result.response.text();
 
     return NextResponse.json({
@@ -97,9 +139,43 @@ export async function POST(request) {
     });
   } catch (error) {
     console.error("Error in /api/chat:", error);
+    
+    // Handle specific Gemini API errors
+    if (error.message?.includes('500 Internal Server Error') || 
+        error.message?.includes('An internal error has occurred')) {
+      return NextResponse.json(
+        {
+          error: "Google's AI service is temporarily unavailable. Please try again in a few moments.",
+          retryAfter: 30, // Suggest retry after 30 seconds
+        },
+        { status: 503 } // Service Unavailable
+      );
+    }
+    
+    // Handle timeout errors
+    if (error.message?.includes('timeout') || error.message?.includes('Request timeout')) {
+      return NextResponse.json(
+        {
+          error: "The AI service is taking too long to respond. Please try a shorter question or try again later.",
+        },
+        { status: 408 }
+      );
+    }
+    
+    // Handle other API errors
+    if (error.message?.includes('API key') || error.message?.includes('authentication')) {
+      return NextResponse.json(
+        {
+          error: "Authentication error with AI service. Please check your configuration.",
+        },
+        { status: 401 }
+      );
+    }
+    
     return NextResponse.json(
       {
-        error: error.message || "Internal server error",
+        error: "An unexpected error occurred. Please try again.",
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined,
       },
       { status: 500 }
     );

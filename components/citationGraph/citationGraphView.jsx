@@ -355,7 +355,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     if (data?.title && saveDialogOpen) {
       setSaveForm(prev => ({
         ...prev,
-        name: prev.name || `Citation Tree: ${data.title}`,
+        name: prev.name || `${data.title}`,
       }));
     }
   }, [data?.title, saveDialogOpen]);
