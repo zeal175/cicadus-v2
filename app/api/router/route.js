@@ -268,9 +268,28 @@ export async function POST(request) {
       }
     }
     
-    // 💬 Chat Mode with timeout
+    // 💬 Chat Mode with adaptive timeout
     try {
       console.log("💬 Routing to chat mode...");
+      
+      // Adaptive timeout based on request complexity
+      const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
+      const hasFileContent = !!payload.fileContent;
+      const messageCount = payload.messages?.length || 0;
+      
+      // Calculate timeout based on complexity
+      let timeoutMs = 8000; // Base timeout
+      if (messageLength > 500) timeoutMs += 2000; // Long messages
+      if (hasFileContent) timeoutMs += 3000; // File processing
+      if (messageCount > 5) timeoutMs += 2000; // Long conversations
+      
+      // Production adjustments
+      if (process.env.NODE_ENV === 'production') {
+        timeoutMs = Math.min(timeoutMs, 12000); // Cap at 12s for production
+      }
+      
+      console.log(`⏱️ Using timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
+      
       const chatReq = new Request(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -278,7 +297,7 @@ export async function POST(request) {
       });
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // Reduced from 30 to 15 seconds
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
         const chatRes = await handleChat(chatReq);
@@ -313,6 +332,17 @@ export async function POST(request) {
         return NextResponse.json({
           role: "assistant",
           content: "Google's AI service is temporarily unavailable. Please try again in a few moments.",
+          intent: intent || "chat",
+          error: true,
+          id: crypto.randomUUID()
+        });
+      }
+      
+      // Handle timeout errors specifically
+      if (error.message?.includes('timeout') || error.message?.includes('Request timeout')) {
+        return NextResponse.json({
+          role: "assistant",
+          content: "The AI service is taking too long to respond. Please try a shorter question or try again later.",
           intent: intent || "chat",
           error: true,
           id: crypto.randomUUID()

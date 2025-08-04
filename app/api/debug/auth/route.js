@@ -6,7 +6,7 @@ export async function GET() {
   try {
     // Add timeout to prevent 504 errors
     const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Request timeout')), 5000)
+      setTimeout(() => reject(new Error('Request timeout')), 3000) // Reduced to 3 seconds
     })
     
     const cookieStore = await cookies()

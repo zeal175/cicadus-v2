@@ -109,7 +109,7 @@ export async function middleware(req: NextRequest) {
       })
     }
 
-    // Handle session refresh for long-running sessions
+    // Handle session refresh for long-running sessions (production-optimized)
     if (session?.expires_at) {
       const sessionExpiry = new Date(session.expires_at * 1000)
       const now = new Date()
@@ -118,10 +118,14 @@ export async function middleware(req: NextRequest) {
       // Only refresh if session expires in less than 15 minutes (instead of 1 hour)
       if (timeUntilExpiry < 15 * 60 * 1000) {
         try {
+          // Production-specific retry settings
+          const maxRetries = process.env.NODE_ENV === 'production' ? 1 : 2;
+          const baseDelay = process.env.NODE_ENV === 'production' ? 100 : 200;
+          
           const { data: { session: newSession }, error: refreshError } = await retryWithBackoff(
             () => supabase.auth.refreshSession(),
-            1, // max 1 retry (reduced from 2)
-            200 // start with 200ms delay (reduced from 500)
+            maxRetries,
+            baseDelay
           )
           
           if (refreshError) {

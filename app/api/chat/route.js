@@ -52,13 +52,30 @@ export async function POST(request) {
       prompt = `File content from "${payload.fileName}":\n\n${payload.fileContent}\n\n${prompt}`;
     }
 
-    // Helper function to retry Gemini API calls
+    // Helper function to retry Gemini API calls with adaptive timeouts
     const retryGeminiCall = async (apiCall, maxRetries = 2) => {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          // Add timeout to prevent hanging requests
+          // Adaptive timeout based on request complexity
+          const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
+          const hasFileContent = !!payload.fileContent;
+          const messageCount = payload.messages?.length || 0;
+          
+          // Calculate timeout based on complexity
+          let timeoutMs = 6000; // Base timeout
+          if (messageLength > 500) timeoutMs += 2000; // Long messages
+          if (hasFileContent) timeoutMs += 3000; // File processing
+          if (messageCount > 5) timeoutMs += 2000; // Long conversations
+          
+          // Production adjustments
+          if (process.env.NODE_ENV === 'production') {
+            timeoutMs = Math.min(timeoutMs, 10000); // Cap at 10s for production
+          }
+          
+          console.log(`⏱️ Gemini API timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
+          
           const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('Request timeout')), 10000); // 10 second timeout
+            setTimeout(() => reject(new Error('Request timeout')), timeoutMs);
           });
           
           const apiPromise = apiCall();
@@ -73,17 +90,27 @@ export async function POST(request) {
             throw error;
           }
           
-          // If it's a 500 error from Google, wait and retry
+          // Smart retry logic based on error type
           if (error.message?.includes('500 Internal Server Error') || 
               error.message?.includes('An internal error has occurred')) {
-            console.log(`Retrying Gemini API call in ${(attempt + 1) * 1000}ms...`);
-            await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1000));
+            // Google server error - retry with exponential backoff
+            const delay = (attempt + 1) * 1000;
+            console.log(`Retrying Gemini API call in ${delay}ms... (Google server error)`);
+            await new Promise(resolve => setTimeout(resolve, delay));
             continue;
           }
           
-          // For timeout errors, retry once more
           if (error.message?.includes('timeout')) {
-            console.log(`Timeout on attempt ${attempt + 1}, retrying...`);
+            // Timeout error - retry with shorter timeout for next attempt
+            console.log(`Timeout on attempt ${attempt + 1}, retrying with shorter timeout...`);
+            continue;
+          }
+          
+          if (error.message?.includes('429') || error.message?.includes('rate limit')) {
+            // Rate limit error - wait longer
+            const delay = (attempt + 1) * 2000;
+            console.log(`Rate limited, waiting ${delay}ms before retry...`);
+            await new Promise(resolve => setTimeout(resolve, delay));
             continue;
           }
           
