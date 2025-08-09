@@ -498,6 +498,40 @@ export function ChatForm() {
           return;
         }
 
+        // Check if this is a background job response
+        if (data.jobId && data.status === "processing") {
+          console.log('🔄 Background job created:', data.jobId);
+          
+          // Create a polling message
+          assistantMessage = {
+            id: data.id,
+            role: "assistant",
+            content: data.content,
+            conversation_id: conversationId,
+            contentType: data.intent === "research" ? "research" : "chat",
+            jobId: data.jobId,
+            status: "processing",
+            intent: data.intent
+          };
+
+          // Start polling for job completion
+          pollJobStatus(data.jobId, assistantMessage.id);
+          
+          // Replace the placeholder with the processing message
+          setMessages((prev) => prev.map(msg => 
+            msg.id === placeholderId ? assistantMessage : msg
+          ));
+          setCurrentMessageId(assistantMessage.id);
+
+          // Save assistant message to DB
+          await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
+          
+          setIsLoading(false);
+          setIsGenerating(false);
+          clearTimeout(timeout);
+          return;
+        }
+
         // Handle research clarification
         if (data.needsClarification) {
           console.log('[DEBUG] Showing clarification message:', data.content);
@@ -743,6 +777,118 @@ export function ChatForm() {
   const handleAvatarClick = () => {
     // Toggle the visibility of the user dropdown menu
     setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu');
+  };
+
+  // Poll for job completion
+  const pollJobStatus = async (jobId, messageId) => {
+    const maxAttempts = 60; // 5 minutes (5s intervals)
+    let attempts = 0;
+    
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/status/${jobId}`);
+        
+        if (!response.ok) {
+          throw new Error(`Failed to check job status: ${response.status}`);
+        }
+        
+        const jobData = await response.json();
+        console.log(`📊 Job ${jobId} status:`, jobData.status);
+        
+        if (jobData.status === 'completed') {
+          // Update the message with the result
+          const resultMessage = {
+            id: messageId,
+            role: "assistant",
+            content: jobData.result.content,
+            conversation_id: currentConversationId,
+            contentType: jobData.result.intent === "research" ? "research" : "chat",
+            status: "completed",
+            intent: jobData.result.intent,
+            papers: jobData.result.papers,
+            tree: jobData.result.tree
+          };
+          
+          setMessages((prev) => prev.map(msg => 
+            msg.id === messageId ? resultMessage : msg
+          ));
+          
+          // Update the message in the database
+          await chatService.saveMessage(currentConversationId, resultMessage.content, resultMessage.role);
+          
+          // Handle research results
+          if (jobData.result.intent === "research" && jobData.result.papers) {
+            setIsResearch(true);
+            console.log('📄 Research results received:', jobData.result.papers);
+          }
+          
+          // Handle citation tree results
+          if (jobData.result.intent === "citation_tree" && jobData.result.tree) {
+            setCitationId(jobData.result.tree.id);
+            setCitationTreeData(jobData.result.tree);
+            setIsSplitLayout(true);
+            console.log('🌳 Citation tree received:', jobData.result.tree);
+          }
+          
+          console.log('✅ Job completed successfully');
+          
+        } else if (jobData.status === 'failed') {
+          // Update the message with error
+          const errorMessage = {
+            id: messageId,
+            role: "assistant",
+            content: `Sorry, I encountered an error while processing your request: ${jobData.error}`,
+            conversation_id: currentConversationId,
+            contentType: "chat",
+            status: "failed"
+          };
+          
+          setMessages((prev) => prev.map(msg => 
+            msg.id === messageId ? errorMessage : msg
+          ));
+          
+          // Update the message in the database
+          await chatService.saveMessage(currentConversationId, errorMessage.content, errorMessage.role);
+          
+          console.log('❌ Job failed:', jobData.error);
+          
+        } else if (jobData.status === 'processing') {
+          // Continue polling
+          attempts++;
+          if (attempts < maxAttempts) {
+            setTimeout(poll, 5000); // Poll every 5 seconds
+          } else {
+            // Timeout after 5 minutes
+            const timeoutMessage = {
+              id: messageId,
+              role: "assistant",
+              content: "Sorry, the request is taking longer than expected. Please try again with a simpler question.",
+              conversation_id: currentConversationId,
+              contentType: "chat",
+              status: "timeout"
+            };
+            
+            setMessages((prev) => prev.map(msg => 
+              msg.id === messageId ? timeoutMessage : msg
+            ));
+            
+            await chatService.saveMessage(currentConversationId, timeoutMessage.content, timeoutMessage.role);
+            
+            console.log('⏰ Job polling timed out');
+          }
+        }
+        
+      } catch (error) {
+        console.error('Error polling job status:', error);
+        attempts++;
+        if (attempts < maxAttempts) {
+          setTimeout(poll, 5000);
+        }
+      }
+    };
+    
+    // Start polling
+    poll();
   };
 
   const markdownComponents = {

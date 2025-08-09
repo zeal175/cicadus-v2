@@ -43,40 +43,56 @@ export async function POST(request) {
 
     const isIdentityQuestion = /who\s+are\s+you|what\s+are\s+you|your\s+name|tell\s+me\s+about\s+yourself/i.test(prompt);
 
+    // Check if request is complex enough to need background processing
+    const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
+    const hasFileContent = !!payload.fileContent;
+    const messageCount = payload.messages?.length || 0;
+    const isComplexRequest = messageLength > 500 || hasFileContent || messageCount > 5;
+
+    // For complex requests, create a background job
+    if (isComplexRequest) {
+      try {
+        // Create background job
+        const jobResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL}/api/jobs/create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jobType: 'chat',
+            payload: payload,
+            priority: hasFileContent ? 2 : 1
+          })
+        });
+
+        if (jobResponse.ok) {
+          const { jobId } = await jobResponse.json();
+          return NextResponse.json({
+            role: "assistant",
+            content: "I'm processing your request in the background. This might take a moment for complex questions.",
+            jobId: jobId,
+            status: "processing",
+            intent: "chat",
+            id: crypto.randomUUID()
+          });
+        }
+      } catch (error) {
+        console.error("Failed to create background job:", error);
+        // Fall back to immediate processing
+      }
+    }
+
+    // Format messages for Gemini API
     const formattedMessages = payload.messages.map(msg => ({
       role: msg.role === "user" ? "user" : "model",
       parts: [{ text: msg.content }],
     }));
 
-    if (payload.fileContent) {
-      prompt = `File content from "${payload.fileName}":\n\n${payload.fileContent}\n\n${prompt}`;
-    }
 
-    // Check if request is too complex for regular processing
-    const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
-    const hasFileContent = !!payload.fileContent;
-    const messageCount = payload.messages?.length || 0;
-    const isComplexRequest = messageLength > 1000 || hasFileContent || messageCount > 10;
-
-    // For very complex requests, suggest streaming or breaking down
-    if (isComplexRequest) {
-      return NextResponse.json({
-        role: "assistant",
-        content: "This request is quite complex and might take a while. Please try breaking it down into smaller questions or try again with a shorter message.",
-        intent: "chat",
-        error: true,
-        id: crypto.randomUUID()
-      });
-    }
 
     // Helper function to retry Gemini API calls with Vercel-optimized timeouts
     const retryGeminiCall = async (apiCall, maxRetries = 2) => {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
           // Optimized timeout for Vercel's 10s limit
-          const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
-          const hasFileContent = !!payload.fileContent;
-          const messageCount = payload.messages?.length || 0;
           
           // Calculate timeout based on complexity (capped at 6s to leave buffer)
           let timeoutMs = 4000; // Base timeout
