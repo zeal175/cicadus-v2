@@ -7,8 +7,17 @@
     "functions": {
       "app/api/**/*.js": {
         "maxDuration": 10
+      },
+      "app/api/research/edge/route.js": {
+        "maxDuration": 30
       }
     },
+    "crons": [
+      {
+        "path": "/api/research/cron",
+        "schedule": "0 */6 * * *"
+      }
+    ],
     "rewrites": [
       {
         "source": "/api/(.*)",
