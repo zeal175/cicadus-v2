@@ -130,29 +130,23 @@ export async function POST(request) {
             }
           });
         }
-        console.log("[DEBUG] Proceeding to fetch papers (no clarification needed)");
-        const researchReq = new Request(`${baseUrl}/api/research`, {
+        console.log("[DEBUG] Proceeding to cron research trigger (no clarification needed)");
+        const researchQuery = isFollowUp && originalContext?.originalQuery
+          ? `${originalContext.originalQuery} ${message}`
+          : (topic || message);
+
+        // Route through cron trigger to allow background processing
+        const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            message: isFollowUp ? `${originalContext.originalQuery} ${message}` : message,
-            topic: isFollowUp ? topic : undefined,
-            needsClarification,
-            fileContent: payload?.fileContent || null,
-            fileName: payload?.fileName || null,
-          }),
+            type: "research",
+            query: researchQuery,
+            filters: undefined
+          })
         });
 
-        console.log("📡 Sending to research endpoint...");
-        
-        // Add timeout to research request
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 45000); // 45 second timeout
-        
-        const res = await handleResearch(researchReq);
-        clearTimeout(timeoutId);
-        
-        const data = await res.json();
+        const data = await triggerRes.json();
         return NextResponse.json({ ...data, intent });
         
       } catch (error) {
@@ -186,12 +180,13 @@ export async function POST(request) {
 
         if (directId) {
           console.log("📎 Using direct arXiv ID:", directId);
-          const url = new URL(`${baseUrl}/api/citations/tree`);
-          url.searchParams.set("id", directId);
-          
-          const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
-          const data = await treeRes.json();
-          
+          // Use cron trigger to generate tree by ID
+          const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "citations", id: directId })
+          });
+          const data = await triggerRes.json();
           return NextResponse.json({
             role: "assistant",
             content: `Building citation tree for arXiv:${directId}`,
@@ -202,55 +197,26 @@ export async function POST(request) {
         }
       
         // Otherwise search for papers
-        const searchTopic = topic || message;
-        let papers;
-        
-        try {
-          papers = await Promise.race([
-            getPaperResults(searchTopic.trim()),
-            new Promise((_, reject) => 
-              setTimeout(() => reject(new Error('Paper search timeout')), 15000)
-            )
-          ]);
-        } catch (error) {
-          console.error("❌ Paper search failed:", error);
+        const searchTopic = (topic || message || '').trim();
+        // Trigger citation tree building by search via cron (lets backend resolve an arXiv paper)
+        const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "citations", search: searchTopic })
+        });
+        const data = await triggerRes.json();
+        if (data?.tree) {
           return NextResponse.json({
             role: "assistant",
-            content: "I'm having trouble finding papers right now. Please try rephrasing your query or try again later.",
-            intent,
-            error: true,
-            id: crypto.randomUUID()
-          });
-        }
-        
-        console.log("📚 Retrieved papers:", papers.map((p, i) => `${i + 1}. ${p.title}`));
-      
-        // If we have an arXiv paper, use it directly
-        const arxivPaper = papers.find(p => p.isArxiv);
-        if (arxivPaper) {
-          console.log("📑 Using arXiv paper directly:", arxivPaper.id);
-          
-          const url = new URL(`${baseUrl}/api/citations/tree`);
-          url.searchParams.set("id", arxivPaper.id);
-          
-          console.log("🚀 Fetching citation tree with:", url.toString());
-          
-          const treeRes = await handleCitationTree(new Request(url.toString(), { method: "GET" }));
-          const data = await treeRes.json();
-          
-          return NextResponse.json({
-            role: "assistant",
-            content: `Here is the citation tree for: ${arxivPaper.title}`,
+            content: `Here is the citation tree for: ${searchTopic}`,
             tree: data.tree,
             intent,
             id: crypto.randomUUID()
           });
         }
-
-        // No arXiv paper found
         return NextResponse.json({
           role: "assistant",
-          content: "I could not find an arXiv paper to build a citation tree. Please provide an arXiv paper ID or URL.",
+          content: data?.error || "I could not build a citation tree from that query.",
           intent,
           error: true,
           id: crypto.randomUUID()

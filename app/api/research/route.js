@@ -14,9 +14,13 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { query, filters } = await request.json();
+    // Accept both the new 'query' and legacy 'message' field from router
+    const { query: rawQuery, message, filters } = await request.json();
+    const query = typeof rawQuery === 'string' && rawQuery.trim().length > 0
+      ? rawQuery.trim()
+      : (typeof message === 'string' ? message.trim() : undefined);
 
-    if (!query) {
+    if (!query || query.length === 0) {
       return NextResponse.json({ error: "Query is required" }, { status: 400 });
     }
 
