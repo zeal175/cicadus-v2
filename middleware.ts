@@ -85,6 +85,10 @@ export async function middleware(req: NextRequest) {
       timestamp: new Date().toISOString()
     })
 
+    // Check for internal requests (bypass auth)
+    const isInternalRequest = req.headers.get('X-Internal-Request') === 'true' ||
+      req.headers.get('Authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`);
+
     const isPublicRoute =
       ['/login', '/signup', '/auth/callback', '/debug-oauth', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle', '/api/debug/env', '/api/debug/auth'].includes(pathname) ||
       pathname.startsWith('/auth/callback') || 
@@ -94,7 +98,10 @@ export async function middleware(req: NextRequest) {
       pathname.startsWith('/api/annotations') ||
       pathname.startsWith('/api/tags') ||
       pathname.startsWith('/api/citations') ||
-      pathname.startsWith('/api/citationTree')
+      pathname.startsWith('/api/citationTree') ||
+      pathname.startsWith('/api/citation-jobs/process') || // Allow background processing
+      pathname.startsWith('/api/cron/') || // Allow cron triggers
+      isInternalRequest
 
     // Production-specific logging
     if (process.env.NODE_ENV === 'production') {

@@ -19,8 +19,10 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      // For localhost development, ensure we use IPv4
-      const cleanUrl = url.replace(/\/\[::1\]/, '//127.0.0.1');
+      // For localhost development, ensure we use IPv4 to avoid connection issues
+      let cleanUrl = url.replace(/\/\[::1\]/, '//127.0.0.1');
+      cleanUrl = cleanUrl.replace(/localhost/g, '127.0.0.1');
+      cleanUrl = cleanUrl.replace(/::1/g, '127.0.0.1');
       const response = await fetch(cleanUrl, {
         ...options,
         signal: controller.signal,
@@ -69,6 +71,7 @@ export async function POST(request) {
 
     // Get the base URL for internal API calls
     const baseUrl = getApiBaseUrl(request);
+    console.log("🔗 Using baseUrl:", baseUrl);
 
     // 🎯 Intent Classification with timeout
     let classifierRes;
@@ -135,19 +138,47 @@ export async function POST(request) {
           ? `${originalContext.originalQuery} ${message}`
           : (topic || message);
 
-        // Route through cron trigger to allow background processing
-        const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
+        // Route through new citation jobs system for async processing
+        // Forward the user's cookies to maintain authentication
+        const cookieHeader = request.headers.get('cookie') || '';
+        
+        const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { 
+            "Content-Type": "application/json",
+            "X-Internal-Request": "true", // Mark as internal request
+            "Cookie": cookieHeader // Forward user's session cookies
+          },
           body: JSON.stringify({
-            type: "research",
-            query: researchQuery,
-            filters: undefined
+            jobType: "research",
+            title: researchQuery
           })
-        });
+        }, 15000);
 
-        const data = await triggerRes.json();
-        return NextResponse.json({ ...data, intent });
+        if (!triggerRes.ok) {
+          const errBody = await triggerRes.json().catch(() => ({}));
+          console.error("❌ Research job submission failed:", errBody);
+          return NextResponse.json({
+            role: "assistant",
+            content: errBody?.error || "I'm having trouble processing your research request right now.",
+            intent,
+            error: true,
+            id: crypto.randomUUID()
+          }, { status: 502 });
+        }
+
+        const jobData = await triggerRes.json();
+        
+        // Return a response indicating the job was submitted
+        return NextResponse.json({
+          role: "assistant", 
+          content: "", // Remove hardcoded content to show thinking animation
+          intent,
+          jobId: jobData.jobId,
+          status: "processing", // Add status for consistency
+          jobSubmitted: true,
+          id: crypto.randomUUID()
+        });
         
       } catch (error) {
         console.error("❌ Research endpoint error:", error);
@@ -181,11 +212,22 @@ export async function POST(request) {
         if (directId) {
           console.log("📎 Using direct arXiv ID:", directId);
           // Use cron trigger to generate tree by ID
-          const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
+          const triggerRes = await fetchWithTimeout(`${baseUrl}/api/cron/trigger`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ type: "citations", id: directId })
-          });
+          }, 15000);
+          if (!triggerRes.ok) {
+            const errBody = await triggerRes.json().catch(() => ({}));
+            console.error("❌ Citation ID cron trigger failed:", errBody);
+            return NextResponse.json({
+              role: "assistant",
+              content: errBody?.error || "I'm having trouble building the citation tree right now.",
+              intent,
+              error: true,
+              id: crypto.randomUUID()
+            }, { status: 502 });
+          }
           const data = await triggerRes.json();
           return NextResponse.json({
             role: "assistant",
@@ -199,11 +241,22 @@ export async function POST(request) {
         // Otherwise search for papers
         const searchTopic = (topic || message || '').trim();
         // Trigger citation tree building by search via cron (lets backend resolve an arXiv paper)
-        const triggerRes = await fetch(`${baseUrl}/api/cron/trigger`, {
+        const triggerRes = await fetchWithTimeout(`${baseUrl}/api/cron/trigger`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ type: "citations", search: searchTopic })
-        });
+        }, 15000);
+        if (!triggerRes.ok) {
+          const errBody = await triggerRes.json().catch(() => ({}));
+          console.error("❌ Citation search cron trigger failed:", errBody);
+          return NextResponse.json({
+            role: "assistant",
+            content: errBody?.error || "I could not build a citation tree from that query.",
+            intent,
+            error: true,
+            id: crypto.randomUUID()
+          }, { status: 502 });
+        }
         const data = await triggerRes.json();
         if (data?.tree) {
           return NextResponse.json({

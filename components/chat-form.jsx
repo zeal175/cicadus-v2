@@ -35,6 +35,7 @@ import {
   Mic,
   Plus,
   FileText,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -47,6 +48,8 @@ import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";
 import SplitLayout from "@/components/layouts/SplitLayout";
 import NoteTakingPanel from "@/components/notes/NoteTakingPanel";
+import CitationJobsPanel from "@/components/citationJobs/CitationJobsPanel";
+import { useCitationJobs } from "@/hooks/use-citation-jobs";
 
 
 export function ChatForm() {
@@ -78,8 +81,14 @@ export function ChatForm() {
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
   const [showNotesPanel, setShowNotesPanel] = useState(false);
+  const [showCitationJobs, setShowCitationJobs] = useState(false);
 
   const { user, loading: authLoading, signOut } = useAuth();
+  const { 
+    submitResearchJob, 
+    submitCitationTreeJob, 
+    isSubmitting: isSubmittingJob 
+  } = useCitationJobs();
   const router = useRouter();
   const scrollContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -297,14 +306,14 @@ export function ChatForm() {
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
 
     let conversationId = currentConversationId;
 
     // Define processResearchResponse here where it has access to conversationId
-    const processResearchResponse = (data) => {
+    const processResearchResponse = async (data, userQuery = null) => {
       // Helper function to ensure string values
       const ensureString = (value) => {
         if (typeof value === 'string') return value.trim();
@@ -313,44 +322,72 @@ export function ChatForm() {
         return String(value).trim();
       };
 
-      // Ensure data has the expected structure, use defaults for missing properties
-      const formattedContent = {
-        prelude: data.prelude || "Here are some relevant papers I found:",
-        papers: Array.isArray(data.papers) 
-          ? data.papers.map(paper => {
-              // Process authors - handle both string and object formats
-              let authorString;
-              if (Array.isArray(paper.authors)) {
-                authorString = paper.authors.map(author => {
-                  if (typeof author === 'string') return author;
-                  // Handle author object format
-                  if (typeof author === 'object') {
-                    const name = [author.given, author.family].filter(Boolean).join(' ');
-                    return name || 'Unknown Author';
-                  }
-                  return 'Unknown Author';
-                }).join(', ');
-              } else if (typeof paper.authors === 'string') {
-                authorString = paper.authors;
-              } else if (typeof paper.author === 'string') {
-                authorString = paper.author;
-              } else if (Array.isArray(paper.author)) {
-                authorString = paper.author.map(a => ensureString(a)).join(', ');
-              } else {
-                authorString = 'Unknown Author';
-              }
+      // Process papers first
+      const processedPapers = Array.isArray(data.papers) 
+        ? data.papers.map(paper => {
+            // Process authors - handle both string and object formats
+            let authorString;
+            if (Array.isArray(paper.authors)) {
+              authorString = paper.authors.map(author => {
+                if (typeof author === 'string') return author;
+                // Handle author object format
+                if (typeof author === 'object') {
+                  const name = [author.given, author.family].filter(Boolean).join(' ');
+                  return name || 'Unknown Author';
+                }
+                return 'Unknown Author';
+              }).join(', ');
+            } else if (typeof paper.authors === 'string') {
+              authorString = paper.authors;
+            } else if (typeof paper.author === 'string') {
+              authorString = paper.author;
+            } else if (Array.isArray(paper.author)) {
+              authorString = paper.author.map(a => ensureString(a)).join(', ');
+            } else {
+              authorString = 'Unknown Author';
+            }
 
-              return {
-                title: ensureString(paper.title) || "Untitled",
-                author: authorString,
-                year: ensureString(paper.year) || "N/A",
-                abstract: ensureString(paper.abstract) || "No abstract available",
-                citation: ensureString(paper.citation) || "",
-                link: ensureString(paper.url || paper.link) || "#"
-              };
+            return {
+              title: ensureString(paper.title) || "Untitled",
+              author: authorString,
+              year: ensureString(paper.year) || "N/A",
+              abstract: ensureString(paper.abstract) || "No abstract available",
+              citation: ensureString(paper.citation) || "",
+              link: ensureString(paper.url || paper.link) || "#"
+            };
+          })
+        : [];
+
+      // Generate dynamic prelude and conclusion if userQuery is provided
+      let prelude = data.prelude || "Here are some relevant papers I found:";
+      let conclusion = data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
+
+      if (userQuery && processedPapers.length > 0) {
+        try {
+          const summaryResponse = await fetch('/api/research/generate-summary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userQuery,
+              papers: processedPapers
             })
-          : [], // Default to empty array if papers is not an array
-        conclusion: data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?"
+          });
+
+          if (summaryResponse.ok) {
+            const summaryData = await summaryResponse.json();
+            prelude = summaryData.prelude || prelude;
+            conclusion = summaryData.conclusion || conclusion;
+          }
+        } catch (error) {
+          console.error('Error generating dynamic summary:', error);
+          // Keep default values
+        }
+      }
+
+      const formattedContent = {
+        prelude,
+        papers: processedPapers,
+        conclusion
       };
 
       return {
@@ -499,35 +536,56 @@ export function ChatForm() {
         }
 
         // Check if this is a background job response
-        if (data.jobId && data.status === "processing") {
+        if (data.jobId && (data.status === "processing" || data.jobSubmitted)) {
           console.log('🔄 Background job created:', data.jobId);
-          
-          // Create a polling message
-          assistantMessage = {
-            id: data.id,
-            role: "assistant",
-            content: data.content,
-            conversation_id: conversationId,
-            contentType: data.intent === "research" ? "research" : "chat",
-            jobId: data.jobId,
-            status: "processing",
-            intent: data.intent
+          // Do not render any interim text; keep the existing thinking bubble
+          // Poll the job and replace the placeholder when complete
+
+          const pollIntervalMs = 2000;
+          const maxPolls = 180; // ~6 minutes
+
+          const pollUntilComplete = async () => {
+            let polls = 0;
+            while (polls < maxPolls) {
+              try {
+                const res = await fetch(`/api/citation-jobs/status/${data.jobId}`);
+                if (!res.ok) throw new Error(`Status HTTP ${res.status}`);
+                const job = await res.json();
+
+                if (job.status === 'complete' && job.jobType === 'research' && job.result?.papers) {
+                  const finalMsg = await processResearchResponse({ papers: job.result.papers }, userMessage.content);
+                  setMessages(prev => prev.map(m => m.id === placeholderId ? finalMsg : m));
+                  setCurrentMessageId(finalMsg.id);
+                  setIsGenerating(false);
+                  setIsLoading(false);
+                  setIsResearch(true);
+                  await chatService.saveMessage(conversationId, finalMsg.content, finalMsg.role);
+                  return;
+                }
+
+                if (job.status === 'error') {
+                  const errMsg = processChatResponse({ content: job.error || 'Research job failed. Please try again.' });
+                  setMessages(prev => prev.map(m => m.id === placeholderId ? errMsg : m));
+                  setCurrentMessageId(errMsg.id);
+                  setIsGenerating(false);
+                  setIsLoading(false);
+                  return;
+                }
+              } catch (_) {
+                // ignore transient errors
+              }
+              polls += 1;
+              await new Promise(r => setTimeout(r, pollIntervalMs));
+            }
+
+            const timeoutMsg = processChatResponse({ content: 'Still working on your research. Please wait a bit longer or try again.' });
+            setMessages(prev => prev.map(m => m.id === placeholderId ? timeoutMsg : m));
+            setCurrentMessageId(timeoutMsg.id);
+            setIsGenerating(false);
+            setIsLoading(false);
           };
 
-          // Start polling for job completion
-          pollJobStatus(data.jobId, assistantMessage.id);
-          
-          // Replace the placeholder with the processing message
-          setMessages((prev) => prev.map(msg => 
-            msg.id === placeholderId ? assistantMessage : msg
-          ));
-          setCurrentMessageId(assistantMessage.id);
-
-          // Save assistant message to DB
-          await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
-          
-          setIsLoading(false);
-          setIsGenerating(false);
+          pollUntilComplete();
           clearTimeout(timeout);
           return;
         }
@@ -548,7 +606,7 @@ export function ChatForm() {
         } else if (data.intent === "research" && data.papers) {
           setIsResearch(true);
           console.log('[DEBUG] Showing research response:', data.papers);
-          assistantMessage = processResearchResponse(data);
+          assistantMessage = await processResearchResponse(data, userMessage.content);
         } else {
           setIsResearch(false);
           console.log('[DEBUG] Showing chat response:', data.content);
@@ -568,13 +626,12 @@ export function ChatForm() {
           setCitationTreeData(assistantMessage.tree);
           setIsSplitLayout(true);
         }
-
-        // Replace the placeholder with the final assistant message
+        
+        // For immediate responses (not background jobs), replace the placeholder now
         setMessages((prev) => prev.map(msg => 
           msg.id === placeholderId ? assistantMessage : msg
         ));
         setCurrentMessageId(assistantMessage.id);
-
 
         // Save assistant message to DB
         await chatService.saveMessage(conversationId, assistantMessage.content, assistantMessage.role);
@@ -676,6 +733,137 @@ export function ChatForm() {
   function handleCloseSplit() {
     setIsSplitLayout(false)
   }
+
+  // Handler for potential research job submission
+  const handlePotentialResearchJob = async (query) => {
+    try {
+      // Check if this looks like a research request
+      const researchKeywords = ['research', 'papers', 'find', 'search', 'literature', 'studies'];
+      const hasResearchKeywords = researchKeywords.some(keyword => 
+        query.toLowerCase().includes(keyword)
+      );
+
+      if (hasResearchKeywords && query.length > 10) {
+        // Clean up the query
+        const cleanQuery = query
+          .replace(/research|papers|find|search|literature|studies|for|about|on/gi, '')
+          .replace(/["']/g, '')
+          .trim();
+
+        if (cleanQuery && cleanQuery.length > 3) {
+          console.log(`🚀 Submitting research job for: "${cleanQuery}"`);
+          
+          // Show the citation jobs panel
+          setShowCitationJobs(true);
+          
+          // Submit the research job
+          await submitResearchJob(cleanQuery);
+          
+          // Add a message indicating the job was submitted
+          const jobMessage = {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: `I'm searching for papers about "${cleanQuery}". This may take a moment to find the most relevant research. You can monitor the progress in the Citation Jobs panel.`,
+            conversation_id: currentConversationId,
+            contentType: "chat",
+            intent: "researchJobSubmitted"
+          };
+
+          setMessages(prev => [...prev, jobMessage]);
+          await chatService.saveMessage(currentConversationId, jobMessage.content, jobMessage.role);
+        }
+      }
+    } catch (error) {
+      console.error("Error submitting research job:", error);
+      setError(`Failed to submit research job: ${error.message}`);
+    }
+  };
+
+  // Function to submit citation tree job from research results
+  const handleSubmitCitationTreeJob = async (paper, researchJobId = null) => {
+    try {
+      console.log(`🌳 Submitting citation tree job for paper: "${paper.title}"`);
+      
+      // Show the citation jobs panel if not already visible
+      setShowCitationJobs(true);
+      
+      // Submit the citation tree job
+      const paperId = paper.id || paper.arxivId || paper.title;
+      await submitCitationTreeJob(paperId, paper.title, researchJobId);
+      
+      // Add a message indicating the job was submitted
+      const jobMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `I'm generating a citation tree for "${paper.title}". This may take a few minutes to analyze the paper and extract citation relationships.`,
+        conversation_id: currentConversationId,
+        contentType: "chat",
+        intent: "citationTreeJobSubmitted"
+      };
+
+      setMessages(prev => [...prev, jobMessage]);
+      await chatService.saveMessage(currentConversationId, jobMessage.content, jobMessage.role);
+    } catch (error) {
+      console.error("Error submitting citation tree job:", error);
+      setError(`Failed to submit citation tree job: ${error.message}`);
+    }
+  };
+
+  // Handler for when a research job completes
+  const handleResearchJobComplete = (job) => {
+    try {
+      if (job.result && job.result.papers) {
+        // Add a completion message with research results
+        const completionMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: `✅ Research completed for "${job.title}"! Found ${job.result.papers.length} relevant papers.`,
+          conversation_id: currentConversationId,
+          contentType: "chat",
+          intent: "research",
+          papers: job.result.papers,
+          onSubmitCitationTree: handleSubmitCitationTreeJob // Pass the function for paper selection
+        };
+
+        setMessages(prev => [...prev, completionMessage]);
+        chatService.saveMessage(currentConversationId, completionMessage.content, completionMessage.role);
+
+        console.log(`🎉 Research job completed for "${job.title}"`);
+      }
+    } catch (error) {
+      console.error("Error handling research job completion:", error);
+    }
+  };
+
+  // Handler for when a citation tree job completes
+  const handleCitationJobComplete = (job) => {
+    try {
+      if (job.result && job.result.citationTree) {
+        // Set the citation tree data from the completed job
+        setCitationTreeData(job.result.citationTree);
+        setCitationId(job.result.citationTree.id || job.jobId);
+        setIsSplitLayout(true);
+
+        // Add a completion message
+        const completionMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: `✅ Citation tree for "${job.title}" is ready! Found ${job.summary?.totalCitations || 0} citations. The tree is now displayed in the split view.`,
+          conversation_id: currentConversationId,
+          contentType: "chat",
+          intent: "citationJobComplete",
+          tree: job.result.citationTree
+        };
+
+        setMessages(prev => [...prev, completionMessage]);
+        chatService.saveMessage(currentConversationId, completionMessage.content, completionMessage.role);
+
+        console.log(`🎉 Citation job completed for "${job.title}"`);
+      }
+    } catch (error) {
+      console.error("Error handling citation job completion:", error);
+    }
+  };
 
   function handleCopy(messageId, text) {
     navigator.clipboard.writeText(text)
@@ -1123,6 +1311,8 @@ export function ChatForm() {
                 <FileText className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 mr-1 flex-shrink-0" />
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-200 ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Research Notes</span>
               </button>
+              
+
             </div>
             {/* Conversations List - make only this scrollable */}
             <div className="flex-1 flex flex-col min-h-0">
@@ -1625,6 +1815,29 @@ export function ChatForm() {
                     // Optional: Handle note creation, maybe show a toast
                     console.log('Note created:', note);
                   }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Citation Jobs Panel */}
+        {showCitationJobs && (
+          <div className="fixed right-0 top-0 h-full w-96 bg-[#1a1a1a] border-l border-gray-800 z-40 shadow-xl">
+            <div className="h-full flex flex-col">
+              <div className="p-4 border-b border-gray-800 flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white">Citation Jobs</h2>
+                <button
+                  onClick={() => setShowCitationJobs(false)}
+                  className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto p-4">
+                <CitationJobsPanel 
+                  onJobComplete={handleCitationJobComplete}
+                  onResearchComplete={handleResearchJobComplete}
                 />
               </div>
             </div>

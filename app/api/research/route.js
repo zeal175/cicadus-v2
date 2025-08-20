@@ -30,14 +30,20 @@ export async function POST(request) {
     // For complex requests, create a background job
     if (isComplexRequest) {
       try {
-        // Create background job
-        const jobResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL}/api/jobs/create`, {
+        // Use the citation jobs system for async research processing
+        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+        const cookieHeader = request.headers.get('cookie') || '';
+        
+        const jobResponse = await fetch(`${baseUrl}/api/citation-jobs`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 
+            'Content-Type': 'application/json',
+            'X-Internal-Request': 'true',
+            'Cookie': cookieHeader
+          },
           body: JSON.stringify({
-            jobType: 'paper_fetch',
-            payload: { query, filters },
-            priority: 2 // High priority for research requests
+            jobType: 'research',
+            title: query
           })
         });
 
@@ -45,7 +51,7 @@ export async function POST(request) {
           const { jobId } = await jobResponse.json();
           return NextResponse.json({
             role: "assistant",
-            content: "I'm searching for papers about your topic. This might take a moment to find the most relevant research.",
+            content: "",  // Remove hardcoded content
             jobId: jobId,
             status: "processing",
             intent: "research",
