@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { buildCitationTree } from "@/lib/paper_search/citationGraph";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
 // Use service role client for background processing
 const supabaseAdmin = createClient(
@@ -18,7 +19,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { jobId, jobType, title, paperId } = await request.json();
+    const { jobId, jobType, title, paperId, messagePayload } = await request.json();
 
     if (!jobId || !jobType || !title) {
       return NextResponse.json({ 
@@ -26,7 +27,7 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    if (!['research', 'citation_tree'].includes(jobType)) {
+    if (!['research', 'citation_tree', 'chat'].includes(jobType)) {
       return NextResponse.json({ 
         error: "Invalid job type" 
       }, { status: 400 });
@@ -53,6 +54,10 @@ export async function POST(request) {
     } else if (jobType === 'citation_tree') {
       processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
         console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+      });
+    } else if (jobType === 'chat') {
+      processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+        console.error(`Chat job processing failed for job ${jobId}:`, error);
       });
     }
 
@@ -173,6 +178,166 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
 
   } catch (error) {
     console.error(`❌ Citation tree job ${jobId} failed:`, error);
+    await updateJobError(jobId, error, startTime);
+  }
+}
+
+/**
+ * Process chat job in background
+ * Handles complex chat conversations with Gemini API
+ */
+async function processChatJobInBackground(jobId, title, messagePayload) {
+  const startTime = Date.now();
+  console.log(`💬 Processing chat job ${jobId} - Started at ${new Date().toISOString()}`);
+
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      throw new Error('GEMINI_API_KEY environment variable not set');
+    }
+
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+
+    // Extract conversation history from messagePayload
+    const messages = messagePayload.messages || [];
+    const fileContent = messagePayload.fileContent || null;
+    const fileName = messagePayload.fileName || null;
+
+    if (!messages || messages.length === 0) {
+      throw new Error('No messages provided in messagePayload');
+    }
+
+    const latestMessage = messages[messages.length - 1];
+    let prompt = latestMessage.content;
+
+    // Add system instructions similar to the chat API
+    const SYSTEM_INSTRUCTIONS = `
+You are Cicadus, a friendly and intelligent AI research assistant designed to help students, researchers, and academics make sense of complex research literature.
+
+You speak naturally—like a smart peer—unless the user asks for technical depth or specific formatting.
+
+Capabilities:
+- Help users understand academic papers (objectives, methods, results, implications).
+- Retrieve papers based on research questions, topics, or queries.
+- Visualize citation networks with semantic relationships.
+- Break down references by type (background, methodology, result, etc.).
+- Generate flashcards, summaries, or learning pathways based on citation trees.
+- Accept uploaded PDFs or text and answer questions based on content.
+- Route queries between chat, citation tree, flashcards, etc. using intent classification.
+- Provide citation explanations and semantic context for why one paper cites another.
+- Use conversational memory within the current thread to maintain coherence.
+- Accept user feedback (thumbs up/down) to improve.
+
+You are not just an answer bot—you help users *learn*, *explore*, and *connect knowledge*. Be warm, curious, and efficient.
+
+If a user ever asks something vague like "help me with research," guide them toward refining the topic or uploading a paper.
+`;
+
+    // Format messages for Gemini API
+    const formattedMessages = messages.slice(0, -1).map(msg => ({
+      role: msg.role === "user" ? "user" : "model",
+      parts: [{ text: msg.content }]
+    }));
+
+    let responseText;
+
+    if (fileContent) {
+      // Handle file content in the prompt
+      prompt = `File: ${fileName}\n\nContent:\n${fileContent}\n\nUser Question: ${prompt}`;
+    }
+
+    if (messages.length === 1) {
+      // First message in conversation
+      const result = await model.generateContent({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: SYSTEM_INSTRUCTIONS + "\n\n" + prompt,
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.9, maxOutputTokens: 8192 },
+      });
+
+      responseText = await result.response.text();
+    } else {
+      // Continuation of existing conversation
+      const chat = model.startChat({
+        history: [
+          {
+            role: "user",
+            parts: [{ text: SYSTEM_INSTRUCTIONS }],
+          },
+          ...formattedMessages,
+        ],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
+      });
+      
+      const result = await chat.sendMessage(prompt);
+      responseText = await result.response.text();
+    }
+
+    const endTime = Date.now();
+    const processingTime = endTime - startTime;
+
+    console.log(`✅ Chat job ${jobId} completed in ${processingTime}ms`);
+
+    // Generate dynamic conclusion based on the conversation
+    let dynamicConclusion = "Is there anything specific you'd like me to explain further or help you explore?";
+    try {
+      const summaryResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000'}/api/chat/generate-summary`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'X-Internal-Request': 'true'
+        },
+        body: JSON.stringify({
+          userQuery: prompt,
+          responseContent: responseText,
+          hasFileContent: !!fileContent,
+          messageCount: messages.length
+        })
+      });
+
+      if (summaryResponse.ok) {
+        const summaryData = await summaryResponse.json();
+        dynamicConclusion = summaryData.conclusion || dynamicConclusion;
+      }
+    } catch (error) {
+      console.error('Error generating dynamic chat conclusion:', error);
+      // Keep default conclusion
+    }
+
+    // Append the dynamic conclusion to the response
+    const finalContent = responseText + "\n\n" + dynamicConclusion;
+
+    // Save successful result
+    const { error: updateError } = await supabaseAdmin
+      .from('citation_jobs')
+      .update({
+        status: 'complete',
+        result_json: {
+          content: finalContent,
+          originalContent: responseText,
+          dynamicConclusion,
+          processingTime,
+          completedAt: new Date().toISOString(),
+          messageCount: messages.length,
+          hasFileContent: !!fileContent
+        }
+      })
+      .eq('id', jobId);
+
+    if (updateError) {
+      console.error(`Failed to update chat job ${jobId} with results:`, updateError);
+      throw new Error('Failed to save job results');
+    }
+
+  } catch (error) {
+    console.error(`❌ Chat job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }
 }

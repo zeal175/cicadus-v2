@@ -291,16 +291,59 @@ export async function POST(request) {
     try {
       console.log("💬 Routing to chat mode...");
       
-      // Optimized timeout for Vercel's 10s limit
+      // Check if this is a complex chat request that should be processed as background job
       const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
       const hasFileContent = !!payload.fileContent;
       const messageCount = payload.messages?.length || 0;
+      const isComplexChatRequest = messageLength > 500 || hasFileContent || messageCount >= 5;
+
+      if (isComplexChatRequest) {
+        console.log("🔄 Complex chat request detected, routing to citation jobs system");
+        
+        // Forward the user's cookies to maintain authentication
+        const cookieHeader = request.headers.get('cookie') || '';
+        
+        const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
+          method: "POST",
+          headers: { 
+            "Content-Type": "application/json",
+            "X-Internal-Request": "true", // Mark as internal request
+            "Cookie": cookieHeader // Forward user's session cookies
+          },
+          body: JSON.stringify({
+            jobType: "chat",
+            title: payload.messages[payload.messages.length - 1].content.substring(0, 100) + "...", // Truncated title
+            messagePayload: payload
+          })
+        }, 15000);
+
+        if (!triggerRes.ok) {
+          const errBody = await triggerRes.json().catch(() => ({}));
+          console.error("❌ Chat job submission failed:", errBody);
+          // Fall back to immediate processing if job submission fails
+        } else {
+          const jobData = await triggerRes.json();
+          
+          // Return a response indicating the job was submitted
+          return NextResponse.json({
+            role: "assistant", 
+            content: "", // Remove hardcoded content to show thinking animation
+            intent: "chat",
+            jobId: jobData.jobId,
+            status: "processing", // Add status for consistency
+            jobSubmitted: true,
+            id: crypto.randomUUID()
+          });
+        }
+      }
+
+      // For simple chat requests or fallback, process immediately
+      console.log("⚡ Processing simple chat request immediately");
       
       // Calculate timeout based on complexity (capped at 8s to leave buffer)
       let timeoutMs = 6000; // Base timeout
-      if (messageLength > 500) timeoutMs += 1000; // Long messages
-      if (hasFileContent) timeoutMs += 1500; // File processing
-      if (messageCount > 5) timeoutMs += 1000; // Long conversations
+      if (messageLength > 200) timeoutMs += 500; // Slightly longer messages
+      if (hasFileContent) timeoutMs += 1000; // File processing (shouldn't happen for simple requests)
       
       // Hard cap at 8 seconds to leave 2s buffer for Vercel
       timeoutMs = Math.min(timeoutMs, 8000);

@@ -563,8 +563,20 @@ export function ChatForm() {
                   return;
                 }
 
+                if (job.status === 'complete' && job.jobType === 'chat' && job.result?.content) {
+                  const finalMsg = processChatResponse({ content: job.result.content });
+                  setMessages(prev => prev.map(m => m.id === placeholderId ? finalMsg : m));
+                  setCurrentMessageId(finalMsg.id);
+                  setIsGenerating(false);
+                  setIsLoading(false);
+                  setIsResearch(false);
+                  await chatService.saveMessage(conversationId, finalMsg.content, finalMsg.role);
+                  return;
+                }
+
                 if (job.status === 'error') {
-                  const errMsg = processChatResponse({ content: job.error || 'Research job failed. Please try again.' });
+                  const jobTypeText = job.jobType === 'research' ? 'Research' : job.jobType === 'chat' ? 'Chat' : 'Job';
+                  const errMsg = processChatResponse({ content: job.error || `${jobTypeText} processing failed. Please try again.` });
                   setMessages(prev => prev.map(m => m.id === placeholderId ? errMsg : m));
                   setCurrentMessageId(errMsg.id);
                   setIsGenerating(false);
@@ -578,7 +590,7 @@ export function ChatForm() {
               await new Promise(r => setTimeout(r, pollIntervalMs));
             }
 
-            const timeoutMsg = processChatResponse({ content: 'Still working on your research. Please wait a bit longer or try again.' });
+            const timeoutMsg = processChatResponse({ content: 'Still working on your request. Please wait a bit longer or try again.' });
             setMessages(prev => prev.map(m => m.id === placeholderId ? timeoutMsg : m));
             setCurrentMessageId(timeoutMsg.id);
             setIsGenerating(false);
@@ -1338,7 +1350,6 @@ export function ChatForm() {
                           )}
                           onClick={() => {
                             setCurrentConversationId(conv.id);
-                            loadMessages(conv.id);
                           }}
                         >
                           <span className={cn("text-xs lg:text-xs  truncate text-left",

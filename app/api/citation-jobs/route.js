@@ -14,12 +14,12 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { jobType, title, paperId, researchJobId } = await request.json();
+    const { jobType, title, paperId, researchJobId, messagePayload } = await request.json();
 
     // Validate required fields
-    if (!jobType || !['research', 'citation_tree'].includes(jobType)) {
+    if (!jobType || !['research', 'citation_tree', 'chat'].includes(jobType)) {
       return NextResponse.json({ 
-        error: "jobType must be either 'research' or 'citation_tree'" 
+        error: "jobType must be one of: 'research', 'citation_tree', 'chat'" 
       }, { status: 400 });
     }
 
@@ -33,6 +33,13 @@ export async function POST(request) {
     if (jobType === 'citation_tree' && (!paperId || paperId.trim().length === 0)) {
       return NextResponse.json({ 
         error: "paperId is required for citation_tree jobs" 
+      }, { status: 400 });
+    }
+
+    // For chat jobs, require messagePayload
+    if (jobType === 'chat' && (!messagePayload || typeof messagePayload !== 'object')) {
+      return NextResponse.json({ 
+        error: "messagePayload is required for chat jobs and must be an object" 
       }, { status: 400 });
     }
 
@@ -86,6 +93,8 @@ export async function POST(request) {
       if (researchJobId) {
         jobData.research_job_id = researchJobId;
       }
+    } else if (jobType === 'chat') {
+      jobData.message_payload = messagePayload;
     }
 
     const { data: job, error: insertError } = await supabase
@@ -102,7 +111,7 @@ export async function POST(request) {
     console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
 
     // Trigger background processing (fire and forget)
-    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId).catch(error => {
+    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload).catch(error => {
       console.error(`Failed to trigger background processing for job ${job.id}:`, error);
       // Update job status to error if triggering fails
       supabase
@@ -196,7 +205,7 @@ export async function GET(request) {
  * Trigger background processing for a job
  * This will be enhanced to use your preferred queue system
  */
-async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null) {
+async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null) {
   // For now, use a simple API call to start processing
   // In production, you might want to use a proper queue like Bull/BullMQ, AWS SQS, etc.
   
@@ -216,7 +225,7 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
       'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, // Service role for internal calls
       'X-Internal-Request': 'true' // Mark as internal request to bypass auth middleware
     },
-    body: JSON.stringify({ jobId, jobType, title, paperId })
+    body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
   });
 
   if (!response.ok) {

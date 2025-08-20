@@ -88,31 +88,14 @@ export async function POST(request) {
 
 
 
-    // Helper function to retry Gemini API calls with Vercel-optimized timeouts
+    // Helper function to retry Gemini API calls without timeout
     const retryGeminiCall = async (apiCall, maxRetries = 2) => {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          // Optimized timeout for Vercel's 10s limit
+          console.log(`🚀 Gemini API call attempt ${attempt + 1} (no timeout)`);
           
-          // Calculate timeout based on complexity (capped at 6s to leave buffer)
-          let timeoutMs = 4000; // Base timeout
-          if (messageLength > 500) timeoutMs += 800; // Long messages
-          if (hasFileContent) timeoutMs += 1200; // File processing
-          if (messageCount > 5) timeoutMs += 800; // Long conversations
-          
-          // Hard cap at 6 seconds to leave 4s buffer for Vercel
-          timeoutMs = Math.min(timeoutMs, 6000);
-          
-          console.log(`⏱️ Gemini API timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
-          
-          const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('Request timeout')), timeoutMs);
-          });
-          
-          const apiPromise = apiCall();
-          
-          // Race between timeout and API call
-          return await Promise.race([apiPromise, timeoutPromise]);
+          // Direct API call without timeout racing
+          return await apiCall();
         } catch (error) {
           console.error(`Gemini API attempt ${attempt + 1} failed:`, error.message);
           
