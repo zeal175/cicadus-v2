@@ -295,7 +295,9 @@ export async function POST(request) {
       const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
       const hasFileContent = !!payload.fileContent;
       const messageCount = payload.messages?.length || 0;
-      const isComplexChatRequest = messageLength > 500 || hasFileContent || messageCount >= 5;
+      const isComplexChatRequest = messageLength > 200 || hasFileContent || messageCount >= 3;
+      
+      console.log(`🔍 Chat complexity check: length=${messageLength}, hasFile=${hasFileContent}, count=${messageCount}, isComplex=${isComplexChatRequest}`);
 
       if (isComplexChatRequest) {
         console.log("🔄 Complex chat request detected, routing to citation jobs system");
