@@ -340,15 +340,7 @@ export async function POST(request) {
       // For simple chat requests or fallback, process immediately
       console.log("⚡ Processing simple chat request immediately");
       
-      // Calculate timeout based on complexity (capped at 8s to leave buffer)
-      let timeoutMs = 6000; // Base timeout
-      if (messageLength > 200) timeoutMs += 500; // Slightly longer messages
-      if (hasFileContent) timeoutMs += 1000; // File processing (shouldn't happen for simple requests)
-      
-      // Hard cap at 8 seconds to leave 2s buffer for Vercel
-      timeoutMs = Math.min(timeoutMs, 8000);
-      
-      console.log(`⏱️ Using timeout: ${timeoutMs}ms (complexity: ${messageLength} chars, ${messageCount} messages, file: ${hasFileContent})`);
+      console.log(`🚀 Processing simple chat request (no timeout)`);
       
       const chatReq = new Request(`${baseUrl}/api/chat`, {
         method: "POST",
@@ -356,28 +348,14 @@ export async function POST(request) {
         body: JSON.stringify(payload)
       });
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
       try {
         const chatRes = await handleChat(chatReq);
-        clearTimeout(timeoutId);
         
         const data = await chatRes.json();
         return NextResponse.json({ ...data, intent });
       } catch (chatError) {
-        clearTimeout(timeoutId);
-        
-        // Handle specific chat errors
-        if (chatError.name === 'AbortError') {
-          return NextResponse.json({
-            role: "assistant",
-            content: "The request took too long to process. Please try a shorter question or try again later.",
-            intent: intent || "chat",
-            error: true,
-            id: crypto.randomUUID()
-          });
-        }
+        // Handle chat errors
+        console.error("Chat error:", chatError.message);
         
         // Re-throw other errors to be handled by outer catch
         throw chatError;
