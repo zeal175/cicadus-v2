@@ -20,6 +20,8 @@ const MessageList = ({
   const [prevMessageCount, setPrevMessageCount] = useState(0);
   const [newMessageIds, setNewMessageIds] = useState(new Set());
   const [hasInitialized, setHasInitialized] = useState(false);
+  const [userIsScrolling, setUserIsScrolling] = useState(false);
+  const scrollTimeoutRef = useRef(null);
 
   // Initialize with current messages on first load (don't animate these)
   useEffect(() => {
@@ -48,14 +50,43 @@ const MessageList = ({
     setPrevMessageCount(messages.length);
   }, [messages.length, prevMessageCount, hasInitialized]);
 
-  // Scroll handling
+  // Detect user scrolling
+  useEffect(() => {
+    const container = document.querySelector('.chat-container');
+    if (!container) return;
+
+    const handleScroll = () => {
+      setUserIsScrolling(true);
+      
+      // Clear existing timeout
+      if (scrollTimeoutRef.current) {
+        clearTimeout(scrollTimeoutRef.current);
+      }
+      
+      // Reset user scrolling flag after 2 seconds of no scrolling
+      scrollTimeoutRef.current = setTimeout(() => {
+        setUserIsScrolling(false);
+      }, 2000);
+    };
+
+    container.addEventListener('scroll', handleScroll);
+    
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      if (scrollTimeoutRef.current) {
+        clearTimeout(scrollTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Scroll handling - only auto-scroll if user isn't manually scrolling
   useEffect(() => {
     if (!containerRef.current || !messagesEndRef.current) return;
     
     const hasNewMessages = messages.length > prevMessageCount;
     const container = document.querySelector('.chat-container');
     
-    if (container) {
+    if (container && !userIsScrolling) {
       const { scrollTop, scrollHeight, clientHeight } = container;
       const isNearBottom = scrollHeight - scrollTop - clientHeight < 100;
 
@@ -75,7 +106,7 @@ const MessageList = ({
     }
     
     setPrevMessageCount(messages.length);
-  }, [messages, isGenerating, prevMessageCount]);
+  }, [messages, isGenerating, prevMessageCount, userIsScrolling]);
 
   // Add a helper function to determine if content is JSON or plain text
   const isJsonString = (str) => {

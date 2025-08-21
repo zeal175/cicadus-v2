@@ -60,19 +60,29 @@ export const TypingAnimation = ({
         // Vary the speed slightly for more natural typing
         const variableSpeed = speed * (0.8 + Math.random() * 0.4);
         
-        // Only scroll occasionally to avoid disrupting the smart scroll anchoring
-        if (index % 15 === 0) {
+        // Only scroll very occasionally and only if user isn't manually scrolling
+        if (index % 30 === 0) {
           requestAnimationFrame(() => {
-            const lastMessage = document.querySelector('.message:last-of-type');
-            if (lastMessage) {
-              const viewportHeight = window.innerHeight;
-              const topOffset = viewportHeight * 0.3;
-              const targetScroll = lastMessage.offsetTop - topOffset;
-              
-              window.scrollTo({
-                top: targetScroll,
-                behavior: 'smooth'
-              });
+            // Check if user is currently scrolling
+            const container = document.querySelector('.chat-container');
+            if (!container) return;
+            
+            const { scrollTop, scrollHeight, clientHeight } = container;
+            const isNearBottom = scrollHeight - scrollTop - clientHeight < 150;
+            
+            // Only auto-scroll if user is near bottom (indicating they want to follow along)
+            if (isNearBottom) {
+              const lastMessage = container.querySelector('.message:last-of-type');
+              if (lastMessage) {
+                const viewportHeight = container.clientHeight;
+                const topOffset = viewportHeight * 0.3;
+                const targetScroll = lastMessage.offsetTop - topOffset;
+                
+                container.scrollTo({
+                  top: targetScroll,
+                  behavior: 'smooth'
+                });
+              }
             }
           });
         }

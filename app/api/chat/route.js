@@ -52,14 +52,20 @@ export async function POST(request) {
     // For complex requests, create a background job
     if (isComplexRequest) {
       try {
-        // Create background job
-        const jobResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL}/api/jobs/create`, {
+        // Create background job using citation-jobs system
+        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+        const cleanUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
+        
+        const jobResponse = await fetch(`${cleanUrl}/api/citation-jobs`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 
+            'Content-Type': 'application/json',
+            'X-Internal-Request': 'true' // Mark as internal request
+          },
           body: JSON.stringify({
             jobType: 'chat',
-            payload: payload,
-            priority: hasFileContent ? 2 : 1
+            title: payload.messages[payload.messages.length - 1].content.substring(0, 100) + "...", // Truncated title
+            messagePayload: payload
           })
         });
 

@@ -73,70 +73,33 @@ export async function POST(request) {
     const baseUrl = getApiBaseUrl(request);
     console.log("🔗 Using baseUrl:", baseUrl);
 
-    // 🎯 Intent Classification with timeout
-    let classifierRes;
-    try {
-      classifierRes = await fetchWithTimeout(`${baseUrl}/api/query-classifier`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          message,
-          clarificationContext: payload.clarificationContext 
-        })
-      }, 10000); // 10 second timeout for classification
-    } catch (error) {
-      console.error("❌ Query classifier timeout:", error);
-      // Fallback to chat mode if classifier fails
-      console.log("🔄 Falling back to chat mode due to classifier timeout");
-      const chatReq = new Request(`${baseUrl}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-
-      const chatRes = await handleChat(chatReq);
-      const data = await chatRes.json();
-      return NextResponse.json({ ...data, intent: "chat", fallback: true });
+    // 🎯 Simple Intent Detection (no external classifier)
+    const messageLength = message.length;
+    const hasFileContent = !!payload.fileContent;
+    const messageCount = payload.messages?.length || 0;
+    
+    // Simple heuristics for intent detection
+    const researchKeywords = ['research', 'papers', 'find', 'search', 'literature', 'studies', 'papers about', 'find papers'];
+    const hasResearchKeywords = researchKeywords.some(keyword => 
+      message.toLowerCase().includes(keyword)
+    );
+    
+    let intent = "chat"; // Default to chat
+    let topic = null;
+    
+    if (hasResearchKeywords && messageLength > 10) {
+      intent = "research";
+      topic = message.replace(/research|papers|find|search|literature|studies|for|about|on/gi, '').trim();
     }
-
-    const parsedClassifier = await classifierRes.json();
-    const { 
-      intent, 
-      topic, 
-      title, 
-      index: classifiedIndex, 
-      needsClarification,
-      isFollowUp,
-      originalContext 
-    } = parsedClassifier;
-
+    
     console.log("🧠 Intent detected:", intent);
-    console.log("🔍 Classifier result:", parsedClassifier);
-    // Debug log for needsClarification
-    console.log("[DEBUG] needsClarification:", needsClarification, "isFollowUp:", isFollowUp);
+    console.log("🔍 Topic:", topic);
 
     // 🔬 Research Mode
     if (intent === "research") {
       try {
-        if (needsClarification && !isFollowUp) {
-          console.log("[DEBUG] Sending clarification response");
-          const clarificationQuestion = await generateClarificationQuestion(parsedClassifier);
-          return NextResponse.json({
-            role: "assistant",
-            content: clarificationQuestion,
-            intent,
-            id: crypto.randomUUID(),
-            clarificationContext: {
-              topic: topic,
-              originalQuery: message,
-              ...parsedClassifier
-            }
-          });
-        }
-        console.log("[DEBUG] Proceeding to cron research trigger (no clarification needed)");
-        const researchQuery = isFollowUp && originalContext?.originalQuery
-          ? `${originalContext.originalQuery} ${message}`
-          : (topic || message);
+        console.log("[DEBUG] Proceeding to research processing");
+        const researchQuery = topic || message;
 
         // Route through new citation jobs system for async processing
         // Forward the user's cookies to maintain authentication

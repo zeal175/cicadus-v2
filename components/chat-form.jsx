@@ -46,10 +46,7 @@ import { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";
-import SplitLayout from "@/components/layouts/SplitLayout";
 import NoteTakingPanel from "@/components/notes/NoteTakingPanel";
-import CitationJobsPanel from "@/components/citationJobs/CitationJobsPanel";
-import { useCitationJobs } from "@/hooks/use-citation-jobs";
 
 
 export function ChatForm() {
@@ -68,7 +65,7 @@ export function ChatForm() {
   const [copiedMessageId, setCopiedMessageId] = useState(null);
   const [showCitationPopup, setShowCitationPopup] = useState(false);
   const [citationTreeData, setCitationTreeData] = useState(null);
-  const [isSplitLayout, setIsSplitLayout] = useState(false);
+
   const [isLoadingTree, setIsLoadingTree] = useState(false);
   const [citationId, setCitationId] = useState(null);
   const [treePopupOpen, setTreePopupOpen] = useState(false);
@@ -81,14 +78,10 @@ export function ChatForm() {
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
   const [showNotesPanel, setShowNotesPanel] = useState(false);
-  const [showCitationJobs, setShowCitationJobs] = useState(false);
+
 
   const { user, loading: authLoading, signOut } = useAuth();
-  const { 
-    submitResearchJob, 
-    submitCitationTreeJob, 
-    isSubmitting: isSubmittingJob 
-  } = useCitationJobs();
+
   const router = useRouter();
   const scrollContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -324,38 +317,38 @@ export function ChatForm() {
 
       // Process papers first
       const processedPapers = Array.isArray(data.papers) 
-        ? data.papers.map(paper => {
-            // Process authors - handle both string and object formats
-            let authorString;
-            if (Array.isArray(paper.authors)) {
-              authorString = paper.authors.map(author => {
-                if (typeof author === 'string') return author;
-                // Handle author object format
-                if (typeof author === 'object') {
-                  const name = [author.given, author.family].filter(Boolean).join(' ');
-                  return name || 'Unknown Author';
-                }
-                return 'Unknown Author';
-              }).join(', ');
-            } else if (typeof paper.authors === 'string') {
-              authorString = paper.authors;
-            } else if (typeof paper.author === 'string') {
-              authorString = paper.author;
-            } else if (Array.isArray(paper.author)) {
-              authorString = paper.author.map(a => ensureString(a)).join(', ');
-            } else {
-              authorString = 'Unknown Author';
-            }
+          ? data.papers.map(paper => {
+              // Process authors - handle both string and object formats
+              let authorString;
+              if (Array.isArray(paper.authors)) {
+                authorString = paper.authors.map(author => {
+                  if (typeof author === 'string') return author;
+                  // Handle author object format
+                  if (typeof author === 'object') {
+                    const name = [author.given, author.family].filter(Boolean).join(' ');
+                    return name || 'Unknown Author';
+                  }
+                  return 'Unknown Author';
+                }).join(', ');
+              } else if (typeof paper.authors === 'string') {
+                authorString = paper.authors;
+              } else if (typeof paper.author === 'string') {
+                authorString = paper.author;
+              } else if (Array.isArray(paper.author)) {
+                authorString = paper.author.map(a => ensureString(a)).join(', ');
+              } else {
+                authorString = 'Unknown Author';
+              }
 
-            return {
-              title: ensureString(paper.title) || "Untitled",
-              author: authorString,
-              year: ensureString(paper.year) || "N/A",
-              abstract: ensureString(paper.abstract) || "No abstract available",
-              citation: ensureString(paper.citation) || "",
-              link: ensureString(paper.url || paper.link) || "#"
-            };
-          })
+              return {
+                title: ensureString(paper.title) || "Untitled",
+                author: authorString,
+                year: ensureString(paper.year) || "N/A",
+                abstract: ensureString(paper.abstract) || "No abstract available",
+                citation: ensureString(paper.citation) || "",
+                link: ensureString(paper.url || paper.link) || "#"
+              };
+            })
         : [];
 
       // Generate dynamic prelude and conclusion if userQuery is provided
@@ -580,7 +573,7 @@ export function ChatForm() {
                   setMessages(prev => prev.map(m => m.id === placeholderId ? errMsg : m));
                   setCurrentMessageId(errMsg.id);
                   setIsGenerating(false);
-                  setIsLoading(false);
+          setIsLoading(false);
                   return;
                 }
               } catch (_) {
@@ -593,7 +586,7 @@ export function ChatForm() {
             const timeoutMsg = processChatResponse({ content: 'Still working on your request. Please wait a bit longer or try again.' });
             setMessages(prev => prev.map(m => m.id === placeholderId ? timeoutMsg : m));
             setCurrentMessageId(timeoutMsg.id);
-            setIsGenerating(false);
+          setIsGenerating(false);
             setIsLoading(false);
           };
 
@@ -632,13 +625,11 @@ export function ChatForm() {
         if (assistantMessage.intent === "citationTree" && assistantMessage.tree) {
           setCitationId(assistantMessage.tree.id);
           setCitationTreeData(assistantMessage.tree);
-          setIsSplitLayout(true);
         } else if (assistantMessage.intent === "research" && assistantMessage.tree) {
           setCitationId(assistantMessage.tree.id);
           setCitationTreeData(assistantMessage.tree);
-          setIsSplitLayout(true);
         }
-        
+
         // For immediate responses (not background jobs), replace the placeholder now
         setMessages((prev) => prev.map(msg => 
           msg.id === placeholderId ? assistantMessage : msg
@@ -743,139 +734,16 @@ export function ChatForm() {
   };
 
   function handleCloseSplit() {
-    setIsSplitLayout(false)
+    // Split layout functionality removed
   }
 
-  // Handler for potential research job submission
-  const handlePotentialResearchJob = async (query) => {
-    try {
-      // Check if this looks like a research request
-      const researchKeywords = ['research', 'papers', 'find', 'search', 'literature', 'studies'];
-      const hasResearchKeywords = researchKeywords.some(keyword => 
-        query.toLowerCase().includes(keyword)
-      );
 
-      if (hasResearchKeywords && query.length > 10) {
-        // Clean up the query
-        const cleanQuery = query
-          .replace(/research|papers|find|search|literature|studies|for|about|on/gi, '')
-          .replace(/["']/g, '')
-          .trim();
 
-        if (cleanQuery && cleanQuery.length > 3) {
-          console.log(`🚀 Submitting research job for: "${cleanQuery}"`);
-          
-          // Show the citation jobs panel
-          setShowCitationJobs(true);
-          
-          // Submit the research job
-          await submitResearchJob(cleanQuery);
-          
-          // Add a message indicating the job was submitted
-          const jobMessage = {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: `I'm searching for papers about "${cleanQuery}". This may take a moment to find the most relevant research. You can monitor the progress in the Citation Jobs panel.`,
-            conversation_id: currentConversationId,
-            contentType: "chat",
-            intent: "researchJobSubmitted"
-          };
 
-          setMessages(prev => [...prev, jobMessage]);
-          await chatService.saveMessage(currentConversationId, jobMessage.content, jobMessage.role);
-        }
-      }
-    } catch (error) {
-      console.error("Error submitting research job:", error);
-      setError(`Failed to submit research job: ${error.message}`);
-    }
-  };
 
-  // Function to submit citation tree job from research results
-  const handleSubmitCitationTreeJob = async (paper, researchJobId = null) => {
-    try {
-      console.log(`🌳 Submitting citation tree job for paper: "${paper.title}"`);
-      
-      // Show the citation jobs panel if not already visible
-      setShowCitationJobs(true);
-      
-      // Submit the citation tree job
-      const paperId = paper.id || paper.arxivId || paper.title;
-      await submitCitationTreeJob(paperId, paper.title, researchJobId);
-      
-      // Add a message indicating the job was submitted
-      const jobMessage = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: `I'm generating a citation tree for "${paper.title}". This may take a few minutes to analyze the paper and extract citation relationships.`,
-        conversation_id: currentConversationId,
-        contentType: "chat",
-        intent: "citationTreeJobSubmitted"
-      };
 
-      setMessages(prev => [...prev, jobMessage]);
-      await chatService.saveMessage(currentConversationId, jobMessage.content, jobMessage.role);
-    } catch (error) {
-      console.error("Error submitting citation tree job:", error);
-      setError(`Failed to submit citation tree job: ${error.message}`);
-    }
-  };
 
-  // Handler for when a research job completes
-  const handleResearchJobComplete = (job) => {
-    try {
-      if (job.result && job.result.papers) {
-        // Add a completion message with research results
-        const completionMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: `✅ Research completed for "${job.title}"! Found ${job.result.papers.length} relevant papers.`,
-          conversation_id: currentConversationId,
-          contentType: "chat",
-          intent: "research",
-          papers: job.result.papers,
-          onSubmitCitationTree: handleSubmitCitationTreeJob // Pass the function for paper selection
-        };
 
-        setMessages(prev => [...prev, completionMessage]);
-        chatService.saveMessage(currentConversationId, completionMessage.content, completionMessage.role);
-
-        console.log(`🎉 Research job completed for "${job.title}"`);
-      }
-    } catch (error) {
-      console.error("Error handling research job completion:", error);
-    }
-  };
-
-  // Handler for when a citation tree job completes
-  const handleCitationJobComplete = (job) => {
-    try {
-      if (job.result && job.result.citationTree) {
-        // Set the citation tree data from the completed job
-        setCitationTreeData(job.result.citationTree);
-        setCitationId(job.result.citationTree.id || job.jobId);
-        setIsSplitLayout(true);
-
-        // Add a completion message
-        const completionMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: `✅ Citation tree for "${job.title}" is ready! Found ${job.summary?.totalCitations || 0} citations. The tree is now displayed in the split view.`,
-          conversation_id: currentConversationId,
-          contentType: "chat",
-          intent: "citationJobComplete",
-          tree: job.result.citationTree
-        };
-
-        setMessages(prev => [...prev, completionMessage]);
-        chatService.saveMessage(currentConversationId, completionMessage.content, completionMessage.role);
-
-        console.log(`🎉 Citation job completed for "${job.title}"`);
-      }
-    } catch (error) {
-      console.error("Error handling citation job completion:", error);
-    }
-  };
 
   function handleCopy(messageId, text) {
     navigator.clipboard.writeText(text)
@@ -1026,7 +894,6 @@ export function ChatForm() {
           if (jobData.result.intent === "citation_tree" && jobData.result.tree) {
             setCitationId(jobData.result.tree.id);
             setCitationTreeData(jobData.result.tree);
-            setIsSplitLayout(true);
             console.log('🌳 Citation tree received:', jobData.result.tree);
           }
           
@@ -1832,28 +1699,7 @@ export function ChatForm() {
           </div>
         )}
 
-        {/* Citation Jobs Panel */}
-        {showCitationJobs && (
-          <div className="fixed right-0 top-0 h-full w-96 bg-[#1a1a1a] border-l border-gray-800 z-40 shadow-xl">
-            <div className="h-full flex flex-col">
-              <div className="p-4 border-b border-gray-800 flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-white">Citation Jobs</h2>
-                <button
-                  onClick={() => setShowCitationJobs(false)}
-                  className="p-2 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-auto p-4">
-                <CitationJobsPanel 
-                  onJobComplete={handleCitationJobComplete}
-                  onResearchComplete={handleResearchJobComplete}
-                />
-              </div>
-            </div>
-          </div>
-        )}
+
       </div>
     </TooltipProvider>
   );
