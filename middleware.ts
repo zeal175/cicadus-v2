@@ -42,8 +42,8 @@ export async function middleware(req: NextRequest) {
   const supabaseCookies = Array.from(cookies.getAll()).filter(cookie => 
     cookie.name.startsWith('sb-') || cookie.name.includes('supabase')
   )
-  console.log('🍪 Supabase cookies found:', supabaseCookies.length, 
-    supabaseCookies.map(cookie => cookie.name))
+  /*console.log('🍪 Supabase cookies found:', supabaseCookies.length, 
+    supabaseCookies.map(cookie => cookie.name))*/
 
   // Validate Supabase configuration
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
@@ -56,13 +56,13 @@ export async function middleware(req: NextRequest) {
     const sessionResult = await supabase.auth.getSession()
     
     // Debug the session result
-    console.log('🔍 Raw session result:', {
+    /*console.log('🔍 Raw session result:', {
       hasData: !!sessionResult.data,
       hasError: !!sessionResult.error,
       errorMessage: sessionResult.error?.message,
       sessionUser: sessionResult.data?.session?.user?.email,
       sessionExpiry: sessionResult.data?.session?.expires_at
-    })
+    })*/
     
     if (sessionResult.error) {
       console.error('🔴 Session error:', sessionResult.error)
@@ -77,13 +77,13 @@ export async function middleware(req: NextRequest) {
     const pathname = req.nextUrl.pathname
 
     // Debug session state
-    console.log('🔍 Session check:', {
+    /*console.log('🔍 Session check:', {
       pathname,
       hasSession: !!session,
       sessionExpiry: session?.expires_at ? new Date(session.expires_at * 1000).toISOString() : 'none',
       isAuthCallback: pathname.startsWith('/auth/callback'),
       timestamp: new Date().toISOString()
-    })
+    })*/
 
     // Check for internal requests (bypass auth)
     const isInternalRequest = req.headers.get('X-Internal-Request') === 'true' ||

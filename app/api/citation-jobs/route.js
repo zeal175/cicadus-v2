@@ -43,7 +43,14 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    const cleanTitle = title.trim();
+    // For chat jobs, store messagePayload in title as JSON string
+    let cleanTitle = title.trim();
+    if (jobType === 'chat') {
+      cleanTitle = JSON.stringify({
+        title: title.trim(),
+        messagePayload: messagePayload
+      });
+    }
     const cleanPaperId = paperId ? paperId.trim() : null;
 
     // Check for existing pending/processing job with same parameters
@@ -93,9 +100,9 @@ export async function POST(request) {
       if (researchJobId) {
         jobData.research_job_id = researchJobId;
       }
-    } else if (jobType === 'chat') {
-      jobData.message_payload = messagePayload;
     }
+    // For chat jobs, we'll pass messagePayload through the processing trigger
+    // No need to store in database since it's passed directly to processor
 
     const { data: job, error: insertError } = await supabase
       .from('citation_jobs')

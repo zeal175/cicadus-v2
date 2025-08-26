@@ -1,8 +1,39 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
-import { buildCitationTree } from "@/lib/paper_search/citationGraph";
+
 import { GoogleGenerativeAI } from "@google/generative-ai";
+
+// Helper function to sanitize Unicode characters that cause JSON issues
+function sanitizeUnicodeForJSON(obj) {
+  if (typeof obj === 'string') {
+    return obj
+      // Remove problematic Unicode escape sequences
+      .replace(/\\u([0-9a-fA-F]{4})/g, (match, hex) => {
+        try {
+          return String.fromCharCode(parseInt(hex, 16));
+        } catch {
+          return '';
+        }
+      })
+      // Replace problematic mathematical symbols with safe alternatives
+      .replace(/[∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩]/g, ' ')
+      // Replace other problematic Unicode with spaces
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ')
+      // Clean up multiple spaces
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else if (Array.isArray(obj)) {
+    return obj.map(item => sanitizeUnicodeForJSON(item));
+  } else if (obj && typeof obj === 'object') {
+    const sanitized = {};
+    for (const [key, value] of Object.entries(obj)) {
+      sanitized[key] = sanitizeUnicodeForJSON(value);
+    }
+    return sanitized;
+  }
+  return obj;
+}
 
 // Use service role client for background processing
 const supabaseAdmin = createClient(
@@ -136,15 +167,33 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
   try {
     console.log(`🌳 Building citation tree for paper: "${title}" (ID: ${paperId})`);
     
-    let citationTree;
-    if (paperId && paperId.match(/\d{4}\.\d{4,5}/)) {
-      // Use arXiv ID for citation tree
-      citationTree = await buildCitationTree(paperId);
-    } else if (title) {
-      // Use title as fallback
-      citationTree = await buildCitationTree(title);
-    } else {
-      throw new Error("Cannot build citation tree: no valid identifier found");
+    // Use the updated citation tree API with proper workflow
+    const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+    const cleanUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
+    
+    // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
+    const searchQuery = paperId || title;
+    console.log(`🔍 Using search query: ${searchQuery}`);
+    
+    // Call the updated citation tree API with timeout
+    const citationResponse = await fetch(`${cleanUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Request': 'true'
+      },
+      signal: AbortSignal.timeout(300000), // 5 minute timeout
+    });
+    
+    if (!citationResponse.ok) {
+      const errorData = await citationResponse.json().catch(() => ({}));
+      throw new Error(errorData.error || `Citation tree API failed with status ${citationResponse.status}`);
+    }
+    
+    const { tree: citationTree } = await citationResponse.json();
+    
+    if (!citationTree) {
+      throw new Error('No citation tree returned from API');
     }
 
     console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
@@ -162,11 +211,15 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       }
     };
 
+    // Sanitize the result to prevent Unicode escape sequence errors
+    const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
+    console.log(`🧹 Sanitized citation data for storage`);
+    
     const { error: finalUpdateError } = await supabaseAdmin
       .from('citation_jobs')
       .update({
         status: 'complete',
-        result_json: finalResult
+        result_json: sanitizedResult
       })
       .eq('id', jobId);
 
@@ -198,10 +251,26 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
 
+    // Extract messagePayload from title if it's stored as JSON, otherwise use passed parameter
+    let actualMessagePayload = messagePayload;
+    let actualTitle = title;
+    
+    if (!messagePayload && title) {
+      try {
+        const parsedTitle = JSON.parse(title);
+        if (parsedTitle.messagePayload) {
+          actualMessagePayload = parsedTitle.messagePayload;
+          actualTitle = parsedTitle.title;
+        }
+      } catch (e) {
+        console.log('Title is not JSON, using as-is');
+      }
+    }
+
     // Extract conversation history from messagePayload
-    const messages = messagePayload.messages || [];
-    const fileContent = messagePayload.fileContent || null;
-    const fileName = messagePayload.fileName || null;
+    const messages = actualMessagePayload?.messages || [];
+    const fileContent = actualMessagePayload?.fileContent || null;
+    const fileName = actualMessagePayload?.fileName || null;
 
     if (!messages || messages.length === 0) {
       throw new Error('No messages provided in messagePayload');
@@ -288,7 +357,11 @@ If a user ever asks something vague like "help me with research," guide them tow
     // Generate dynamic conclusion based on the conversation
     let dynamicConclusion = "Is there anything specific you'd like me to explain further or help you explore?";
     try {
-      const summaryResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000'}/api/chat/generate-summary`, {
+      // Fix IPv6 connection issue
+      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+      baseUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
+      
+      const summaryResponse = await fetch(`${baseUrl}/api/chat/generate-summary`, {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -346,17 +419,22 @@ If a user ever asks something vague like "help me with research," guide them tow
  * Helper function to update job with error status
  */
 async function updateJobError(jobId, error, startTime) {
+  // Sanitize error data to prevent Unicode issues
+  const errorData = {
+    error: true,
+    errorMessage: error.message,
+    failedAt: new Date().toISOString(),
+    processingTime: Date.now() - startTime
+  };
+  
+  const sanitizedErrorData = sanitizeUnicodeForJSON(errorData);
+  
   const { error: errorUpdateError } = await supabaseAdmin
     .from('citation_jobs')
     .update({
       status: 'error',
-      error_message: error.message || 'Unknown error occurred',
-      result_json: {
-        error: true,
-        errorMessage: error.message,
-        failedAt: new Date().toISOString(),
-        processingTime: Date.now() - startTime
-      }
+      error_message: sanitizedErrorData.errorMessage || 'Unknown error occurred',
+      result_json: sanitizedErrorData
     })
     .eq('id', jobId);
 

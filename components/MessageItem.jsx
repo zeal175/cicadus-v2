@@ -113,6 +113,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
   const [citationId, setCitationId] = useState(null);
   const [citationTreeData, setCitationTreeData] = useState(null);
   const contentRef = useRef(null);
+  const pollingTimeoutRef = useRef(null);
   const [contentHeight, setContentHeight] = useState(0);
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
@@ -186,6 +187,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
 
     setIsLoadingTree(true);
     try {
+      // Submit the citation tree job
       const response = await fetch('/api/router', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -199,11 +201,12 @@ const PaperAccordion = ({ paper, userQuery }) => {
         })
       });
 
-      if (!response.ok) throw new Error('Failed to generate tree');
+      if (!response.ok) throw new Error('Failed to submit citation tree job');
       const data = await response.json();
       
+      // If we have a direct tree result (legacy path), use it immediately
       if (data.tree) {
-        console.log("📊 Setting citation data:", {
+        console.log("📊 Direct tree result received:", {
           id: data.tree.id,
           treeData: data.tree
         });
@@ -217,12 +220,106 @@ const PaperAccordion = ({ paper, userQuery }) => {
             type: 'tree'
           }
         }));
+        return;
+      }
+
+      // If we have a job ID, start polling
+      if (data.jobId) {
+        console.log("📊 Citation tree job submitted, starting polling:", data.jobId);
+        await pollCitationJob(data.jobId);
+      } else {
+        throw new Error('No tree data or job ID received');
       }
     } catch (error) {
       console.error('Error generating tree:', error);
-    } finally {
       setIsLoadingTree(false);
     }
+  };
+
+  const pollCitationJob = async (jobId) => {
+    const pollInterval = 8000; // 8 seconds
+    let pollCount = 0;
+    const maxPolls = 37; // Maximum ~5 minutes of polling (37 * 8 seconds = 296 seconds)
+
+    const poll = async () => {
+      try {
+        pollCount++;
+        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}/${maxPolls}`);
+
+        const statusResponse = await fetch(`/api/citation-jobs/status/${jobId}`);
+        if (!statusResponse.ok) {
+          throw new Error(`Failed to check job status: ${statusResponse.status}`);
+        }
+
+        const jobStatus = await statusResponse.json();
+        console.log(`📊 Job status:`, jobStatus);
+
+        switch (jobStatus.status) {
+          case 'complete':
+            // Job completed successfully
+            if (jobStatus.result?.citationTree) {
+              console.log("✅ Citation tree job completed:", jobStatus.result.citationTree);
+              setCitationTreeData(jobStatus.result.citationTree);
+              setCitationId(jobStatus.result.citationTree.id || jobStatus.result.citationTree.arxivId);
+              
+              // Show the citation tree
+              window.dispatchEvent(new CustomEvent('showCitationTree', {
+                detail: {
+                  id: jobStatus.result.citationTree.id || jobStatus.result.citationTree.arxivId,
+                  tree: jobStatus.result.citationTree,
+                  type: 'tree'
+                }
+              }));
+            } else {
+              console.error("❌ Job completed but no citation tree data found");
+            }
+            setIsLoadingTree(false);
+            return; // Stop polling
+
+          case 'error':
+            // Job failed
+            console.error("❌ Citation tree job failed:", jobStatus.error || jobStatus.message);
+            setIsLoadingTree(false);
+            return; // Stop polling
+
+          case 'pending':
+          case 'processing':
+            // Job still in progress, continue polling
+            if (pollCount >= maxPolls) {
+              console.error("⏰ Citation tree job polling timeout");
+              setIsLoadingTree(false);
+              return; // Stop polling due to timeout
+            }
+            
+            // Schedule next poll
+            pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+            break;
+
+          default:
+            console.warn(`⚠️ Unknown job status: ${jobStatus.status}`);
+            if (pollCount >= maxPolls) {
+              setIsLoadingTree(false);
+              return;
+            }
+            pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+        }
+      } catch (error) {
+        console.error(`❌ Error polling citation job ${jobId}:`, error);
+        pollCount++;
+        
+        if (pollCount >= maxPolls) {
+          console.error("⏰ Citation tree job polling failed after maximum attempts");
+          setIsLoadingTree(false);
+          return;
+        }
+        
+        // Retry polling after interval
+        pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+      }
+    };
+
+    // Start polling immediately
+    poll();
   };
 
   const handleShowTree = async () => {
@@ -244,6 +341,35 @@ const PaperAccordion = ({ paper, userQuery }) => {
   useEffect(() => {
     fetchAnalysis();
   }, [showAnalysis]);
+
+  // Cleanup polling timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // Listen for global citation tree events for this paper title
+  // This handles the case where a research paper gets a citation tree completed
+  useEffect(() => {
+    if (!citationTreeData && safeTitle) {
+      // Listen for global citation tree updates
+      const handleGlobalTreeUpdate = (event) => {
+        const { tree, title: treeTitle } = event.detail;
+        if (tree && treeTitle && safeTitle.includes(treeTitle.substring(0, 20))) {
+          console.log('📊 PaperAccordion: Found matching tree for paper:', safeTitle);
+          setCitationTreeData(tree);
+          setCitationId(tree.id || tree.arxivId);
+        }
+      };
+      
+      window.addEventListener('citationTreeCompleted', handleGlobalTreeUpdate);
+      return () => window.removeEventListener('citationTreeCompleted', handleGlobalTreeUpdate);
+    }
+  }, [citationTreeData, safeTitle]);
 
   return (
     <>
@@ -407,6 +533,17 @@ const MessageItem = memo(({
     queryType,
     isNewResponse = false
 }) => {
+    // Safety check for message prop
+    if (!message) {
+        return (
+            <div className="flex justify-start py-1.5">
+                <div className="bg-red-500/10 border border-red-500 text-red-400 rounded-lg p-4">
+                    Error: Message data not provided
+                </div>
+            </div>
+        );
+    }
+
     const [isVisible, setIsVisible] = useState(false);
 
     // Add effect to trigger fade-in animation
@@ -514,6 +651,11 @@ const MessageItem = memo(({
     }
 
     const renderMessageContent = () => {
+      // Safety check for message
+      if (!message) {
+        return <div className="text-red-400">Error: Message data not available</div>;
+      }
+      
       // For user messages, always render as markdown
       if (message.role === "user") {
         return (
@@ -554,7 +696,7 @@ const MessageItem = memo(({
                       link: paper.url || paper.link,
                       doi: paper.doi
                     }}
-                    userQuery={message.userQuery || ""}
+                    userQuery={message?.userQuery || ""}
                   />
                 ))}
               </div>
@@ -578,6 +720,42 @@ const MessageItem = memo(({
             </div>
           );
         }
+      } else if (contentType === "citationTree") {
+        // Citation tree completion message
+        return (
+          <div className="space-y-4">
+            <AnimatedMarkdown 
+              content={message.content}
+              markdownComponents={markdownComponents}
+              isVisible={isVisible}
+              isNewResponse={isNewResponse}
+            />
+            
+            {/* Show tree button if tree data is available */}
+            {message.tree && (
+              <div className="mt-4 flex justify-center">
+                <button
+                  onClick={() => {
+                    // Dispatch event to show citation tree
+                    window.dispatchEvent(new CustomEvent('showCitationTree', {
+                      detail: {
+                        id: message.tree.id,
+                        tree: message.tree,
+                        type: 'tree'
+                      }
+                    }));
+                  }}
+                  className="px-6 py-3 bg-[#B7FF77] text-black rounded-lg hover:bg-[#9BE62A] transition-colors flex items-center gap-2 font-medium"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                  </svg>
+                  View Citation Tree ({message.tree.children?.length || 0} citations)
+                </button>
+              </div>
+            )}
+          </div>
+        );
       } else {
         // Regular chat message with markdown
         return (

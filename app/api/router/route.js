@@ -80,20 +80,116 @@ export async function POST(request) {
     
     // Simple heuristics for intent detection
     const researchKeywords = ['research', 'papers', 'find', 'search', 'literature', 'studies', 'papers about', 'find papers'];
+    const citationTreeKeywords = ['citation tree', 'generate.*tree', 'build.*tree', 'create.*tree', 'tree.*citation', 'citation.*network', 'citation.*graph'];
+    
     const hasResearchKeywords = researchKeywords.some(keyword => 
       message.toLowerCase().includes(keyword)
+    );
+    const hasCitationTreeKeywords = citationTreeKeywords.some(keyword => 
+      new RegExp(keyword, 'i').test(message)
     );
     
     let intent = "chat"; // Default to chat
     let topic = null;
+    let paperTitle = null;
     
-    if (hasResearchKeywords && messageLength > 10) {
+    if (hasCitationTreeKeywords) {
+      intent = "citation_tree";
+      // Extract paper title from quotes or after "for" - handle multiple quote patterns
+      const doubleQuotedMatch = message.match(/""([^"]+)"/); // Handle double quotes like ""title"
+      const singleQuotedMatch = message.match(/["'"]([^"']+)["'"]/); // Handle single quotes
+      const forMatch = message.match(/for\s+(.+?)$/i);
+      
+      if (doubleQuotedMatch) {
+        paperTitle = doubleQuotedMatch[1].trim();
+      } else if (singleQuotedMatch) {
+        paperTitle = singleQuotedMatch[1].trim();
+      } else if (forMatch) {
+        // Clean up the "for X" part to remove any command words
+        paperTitle = forMatch[1].replace(/["'"]/g, '').trim();
+      } else {
+        // Fallback: remove citation tree command words from the message
+        paperTitle = message
+          .replace(/generate.*?tree.*?for/gi, '')
+          .replace(/create.*?tree.*?for/gi, '')
+          .replace(/build.*?tree.*?for/gi, '')
+          .replace(/citation.*?tree.*?for/gi, '')
+          .replace(/tree.*?for/gi, '')
+          .replace(/for/gi, '')
+          .replace(/["'"]/g, '')
+          .trim();
+      }
+    } else if (hasResearchKeywords && messageLength > 10) {
       intent = "research";
       topic = message.replace(/research|papers|find|search|literature|studies|for|about|on/gi, '').trim();
     }
     
     console.log("🧠 Intent detected:", intent);
     console.log("🔍 Topic:", topic);
+    console.log("🔍 Paper Title:", paperTitle);
+    
+    if (intent === "citation_tree") {
+      console.log("📝 Original message:", message);
+      console.log("📝 Extracted title:", paperTitle);
+    }
+
+    // 🌳 Citation Tree Mode
+    if (intent === "citation_tree") {
+      try {
+        console.log("[DEBUG] Proceeding to citation tree processing");
+        
+        // Forward the user's cookies to maintain authentication
+        const cookieHeader = request.headers.get('cookie') || '';
+        
+        const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
+          method: "POST",
+          headers: { 
+            "Content-Type": "application/json",
+            "X-Internal-Request": "true",
+            "Cookie": cookieHeader
+          },
+          body: JSON.stringify({
+            jobType: "citation_tree",
+            title: paperTitle,
+            paperId: paperTitle // Use title as paperId for now
+          })
+        }, 15000);
+
+        if (!triggerRes.ok) {
+          const errBody = await triggerRes.json().catch(() => ({}));
+          console.error("❌ Citation tree job submission failed:", errBody);
+          return NextResponse.json({
+            role: "assistant",
+            content: "I'm having trouble processing your citation tree request right now. Please try again in a moment.",
+            intent: "citation_tree",
+            error: true,
+            id: crypto.randomUUID()
+          }, { status: 502 });
+        }
+
+        const jobData = await triggerRes.json();
+        
+        return NextResponse.json({
+          role: "assistant", 
+          content: "",
+          intent: "citation_tree",
+          jobId: jobData.jobId,
+          status: "processing",
+          jobSubmitted: true,
+          id: crypto.randomUUID()
+        });
+        
+      } catch (error) {
+        console.error("❌ Citation tree mode error:", error);
+        return NextResponse.json({
+          role: "assistant",
+          content: "I'm having trouble generating citation trees right now. Please try again later.",
+          intent: "citation_tree",
+          error: true,
+          id: crypto.randomUUID()
+        });
+      }
+    }
 
     // 🔬 Research Mode
     if (intent === "research") {
@@ -250,81 +346,51 @@ export async function POST(request) {
       }
     }
     
-    // 💬 Chat Mode with optimized timeout for Vercel's 10s limit
+    // 💬 Chat Mode - ALL requests go to background jobs to avoid Vercel timeout
     try {
-      console.log("💬 Routing to chat mode...");
+      console.log("💬 Routing ALL chat requests to background jobs system...");
       
-      // Check if this is a complex chat request that should be processed as background job
-      const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
-      const hasFileContent = !!payload.fileContent;
-      const messageCount = payload.messages?.length || 0;
-      const isComplexChatRequest = messageLength > 200 || hasFileContent || messageCount >= 3;
+      // Forward the user's cookies to maintain authentication
+      const cookieHeader = request.headers.get('cookie') || '';
       
-      console.log(`🔍 Chat complexity check: length=${messageLength}, hasFile=${hasFileContent}, count=${messageCount}, isComplex=${isComplexChatRequest}`);
-
-      if (isComplexChatRequest) {
-        console.log("🔄 Complex chat request detected, routing to citation jobs system");
-        
-        // Forward the user's cookies to maintain authentication
-        const cookieHeader = request.headers.get('cookie') || '';
-        
-        const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
-          method: "POST",
-          headers: { 
-            "Content-Type": "application/json",
-            "X-Internal-Request": "true", // Mark as internal request
-            "Cookie": cookieHeader // Forward user's session cookies
-          },
-          body: JSON.stringify({
-            jobType: "chat",
-            title: payload.messages[payload.messages.length - 1].content.substring(0, 100) + "...", // Truncated title
-            messagePayload: payload
-          })
-        }, 15000);
-
-        if (!triggerRes.ok) {
-          const errBody = await triggerRes.json().catch(() => ({}));
-          console.error("❌ Chat job submission failed:", errBody);
-          // Fall back to immediate processing if job submission fails
-        } else {
-          const jobData = await triggerRes.json();
-          
-          // Return a response indicating the job was submitted
-          return NextResponse.json({
-            role: "assistant", 
-            content: "", // Remove hardcoded content to show thinking animation
-            intent: "chat",
-            jobId: jobData.jobId,
-            status: "processing", // Add status for consistency
-            jobSubmitted: true,
-            id: crypto.randomUUID()
-          });
-        }
-      }
-
-      // For simple chat requests or fallback, process immediately
-      console.log("⚡ Processing simple chat request immediately");
-      
-      console.log(`🚀 Processing simple chat request (no timeout)`);
-      
-      const chatReq = new Request(`${baseUrl}/api/chat`, {
+      const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+        headers: { 
+          "Content-Type": "application/json",
+          "X-Internal-Request": "true", // Mark as internal request
+          "Cookie": cookieHeader // Forward user's session cookies
+        },
+        body: JSON.stringify({
+          jobType: "chat",
+          title: payload.messages[payload.messages.length - 1].content.substring(0, 100) + "...", // Truncated title
+          messagePayload: payload
+        })
+      }, 15000);
 
-      try {
-        const chatRes = await handleChat(chatReq);
-        
-        const data = await chatRes.json();
-        return NextResponse.json({ ...data, intent });
-      } catch (chatError) {
-        // Handle chat errors
-        console.error("Chat error:", chatError.message);
-        
-        // Re-throw other errors to be handled by outer catch
-        throw chatError;
+      if (!triggerRes.ok) {
+        const errBody = await triggerRes.json().catch(() => ({}));
+        console.error("❌ Chat job submission failed:", errBody);
+        return NextResponse.json({
+          role: "assistant",
+          content: "I'm having trouble processing your request right now. Please try again in a moment.",
+          intent: "chat",
+          error: true,
+          id: crypto.randomUUID()
+        }, { status: 502 });
       }
+
+      const jobData = await triggerRes.json();
+      
+      // Return a response indicating the job was submitted
+      return NextResponse.json({
+        role: "assistant", 
+        content: "", // Empty content to show thinking animation
+        intent: "chat",
+        jobId: jobData.jobId,
+        status: "processing",
+        jobSubmitted: true,
+        id: crypto.randomUUID()
+      });
       
     } catch (error) {
       console.error("❌ Chat mode error:", error);

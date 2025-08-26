@@ -43,48 +43,9 @@ export async function POST(request) {
 
     const isIdentityQuestion = /who\s+are\s+you|what\s+are\s+you|your\s+name|tell\s+me\s+about\s+yourself/i.test(prompt);
 
-    // Check if request is complex enough to need background processing
-    const messageLength = payload.messages?.[payload.messages.length - 1]?.content?.length || 0;
-    const hasFileContent = !!payload.fileContent;
-    const messageCount = payload.messages?.length || 0;
-    const isComplexRequest = messageLength > 500 || hasFileContent || messageCount > 5;
-
-    // For complex requests, create a background job
-    if (isComplexRequest) {
-      try {
-        // Create background job using citation-jobs system
-        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-        const cleanUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
-        
-        const jobResponse = await fetch(`${cleanUrl}/api/citation-jobs`, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'X-Internal-Request': 'true' // Mark as internal request
-          },
-          body: JSON.stringify({
-            jobType: 'chat',
-            title: payload.messages[payload.messages.length - 1].content.substring(0, 100) + "...", // Truncated title
-            messagePayload: payload
-          })
-        });
-
-        if (jobResponse.ok) {
-          const { jobId } = await jobResponse.json();
-          return NextResponse.json({
-            role: "assistant",
-            content: "I'm processing your request in the background. This might take a moment for complex questions.",
-            jobId: jobId,
-            status: "processing",
-            intent: "chat",
-            id: crypto.randomUUID()
-          });
-        }
-      } catch (error) {
-        console.error("Failed to create background job:", error);
-        // Fall back to immediate processing
-      }
-    }
+    // Note: Most chat requests now go through background jobs via the router
+    // This endpoint now mainly handles direct API calls or fallback cases
+    console.log("📞 Direct chat API call - processing immediately");
 
     // Format messages for Gemini API
     const formattedMessages = payload.messages.map(msg => ({

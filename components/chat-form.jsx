@@ -233,6 +233,28 @@ export function ChatForm() {
     }
   }, [currentConversationId]);
 
+  // Listen for citation tree show events
+  useEffect(() => {
+    const handleShowCitationTree = (event) => {
+      const { id, tree } = event.detail;
+      console.log('🌳 Received showCitationTree event:', { id, tree });
+      
+      if (tree) {
+        setSelectedCitationId(id);
+        setSelectedCitationData(tree);
+        setCitationTreeData(tree);
+        setCitationId(id);
+        setTreePopupOpen(true);
+      }
+    };
+
+    window.addEventListener('showCitationTree', handleShowCitationTree);
+    
+    return () => {
+      window.removeEventListener('showCitationTree', handleShowCitationTree);
+    };
+  }, []);
+
   const loadConversations = async () => {
     try {
       console.log("🔄 Loading conversations...");
@@ -528,9 +550,9 @@ export function ChatForm() {
           return;
         }
 
-        // Check if this is a background job response
+        // Check if this is a background job response (should be ALL chat/research requests now)
         if (data.jobId && (data.status === "processing" || data.jobSubmitted)) {
-          console.log('🔄 Background job created:', data.jobId);
+          console.log('🔄 Background job created:', data.jobId, 'Intent:', data.intent);
           // Do not render any interim text; keep the existing thinking bubble
           // Poll the job and replace the placeholder when complete
 
@@ -567,8 +589,45 @@ export function ChatForm() {
                   return;
                 }
 
+                if (job.status === 'complete' && job.jobType === 'citation_tree' && job.result?.citationTree) {
+                  // Handle citation tree completion - show the tree
+                  const finalMsg = {
+                    id: placeholderId,
+                    role: "assistant",
+                    content: `✅ Citation tree for "${job.title}" is ready! Found ${job.result?.totalCitations || 0} citations.`,
+                    conversation_id: conversationId,
+                    contentType: "citationTree",
+                    intent: "citationTree",
+                    tree: job.result.citationTree
+                  };
+                  
+                  setMessages(prev => prev.map(m => m.id === placeholderId ? finalMsg : m));
+                  setCurrentMessageId(finalMsg.id);
+                  setIsGenerating(false);
+                  setIsLoading(false);
+                  setIsResearch(false);
+                  
+                  // Set citation tree data to show the "Show Tree" button
+                  setCitationTreeData(job.result.citationTree);
+                  setCitationId(job.result.citationTree.id || job.id);
+                  
+                  // Dispatch global event for MessageItem components to update
+                  window.dispatchEvent(new CustomEvent('citationTreeCompleted', {
+                    detail: {
+                      tree: job.result.citationTree,
+                      title: job.title,
+                      jobId: job.jobId
+                    }
+                  }));
+                  
+                  await chatService.saveMessage(conversationId, finalMsg.content, finalMsg.role);
+                  return;
+                }
+
                 if (job.status === 'error') {
-                  const jobTypeText = job.jobType === 'research' ? 'Research' : job.jobType === 'chat' ? 'Chat' : 'Job';
+                  const jobTypeText = job.jobType === 'research' ? 'Research' : 
+                                    job.jobType === 'chat' ? 'Chat' : 
+                                    job.jobType === 'citation_tree' ? 'Citation tree' : 'Job';
                   const errMsg = processChatResponse({ content: job.error || `${jobTypeText} processing failed. Please try again.` });
                   setMessages(prev => prev.map(m => m.id === placeholderId ? errMsg : m));
                   setCurrentMessageId(errMsg.id);
@@ -847,116 +906,7 @@ export function ChatForm() {
     setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu');
   };
 
-  // Poll for job completion
-  const pollJobStatus = async (jobId, messageId) => {
-    const maxAttempts = 60; // 5 minutes (5s intervals)
-    let attempts = 0;
-    
-    const poll = async () => {
-      try {
-        const response = await fetch(`/api/jobs/status/${jobId}`);
-        
-        if (!response.ok) {
-          throw new Error(`Failed to check job status: ${response.status}`);
-        }
-        
-        const jobData = await response.json();
-        console.log(`📊 Job ${jobId} status:`, jobData.status);
-        
-        if (jobData.status === 'completed') {
-          // Update the message with the result
-          const resultMessage = {
-            id: messageId,
-            role: "assistant",
-            content: jobData.result.content,
-            conversation_id: currentConversationId,
-            contentType: jobData.result.intent === "research" ? "research" : "chat",
-            status: "completed",
-            intent: jobData.result.intent,
-            papers: jobData.result.papers,
-            tree: jobData.result.tree
-          };
-          
-          setMessages((prev) => prev.map(msg => 
-            msg.id === messageId ? resultMessage : msg
-          ));
-          
-          // Update the message in the database
-          await chatService.saveMessage(currentConversationId, resultMessage.content, resultMessage.role);
-          
-          // Handle research results
-          if (jobData.result.intent === "research" && jobData.result.papers) {
-            setIsResearch(true);
-            console.log('📄 Research results received:', jobData.result.papers);
-          }
-          
-          // Handle citation tree results
-          if (jobData.result.intent === "citation_tree" && jobData.result.tree) {
-            setCitationId(jobData.result.tree.id);
-            setCitationTreeData(jobData.result.tree);
-            console.log('🌳 Citation tree received:', jobData.result.tree);
-          }
-          
-          console.log('✅ Job completed successfully');
-          
-        } else if (jobData.status === 'failed') {
-          // Update the message with error
-          const errorMessage = {
-            id: messageId,
-            role: "assistant",
-            content: `Sorry, I encountered an error while processing your request: ${jobData.error}`,
-            conversation_id: currentConversationId,
-            contentType: "chat",
-            status: "failed"
-          };
-          
-          setMessages((prev) => prev.map(msg => 
-            msg.id === messageId ? errorMessage : msg
-          ));
-          
-          // Update the message in the database
-          await chatService.saveMessage(currentConversationId, errorMessage.content, errorMessage.role);
-          
-          console.log('❌ Job failed:', jobData.error);
-          
-        } else if (jobData.status === 'processing') {
-          // Continue polling
-          attempts++;
-          if (attempts < maxAttempts) {
-            setTimeout(poll, 5000); // Poll every 5 seconds
-          } else {
-            // Timeout after 5 minutes
-            const timeoutMessage = {
-              id: messageId,
-              role: "assistant",
-              content: "Sorry, the request is taking longer than expected. Please try again with a simpler question.",
-              conversation_id: currentConversationId,
-              contentType: "chat",
-              status: "timeout"
-            };
-            
-            setMessages((prev) => prev.map(msg => 
-              msg.id === messageId ? timeoutMessage : msg
-            ));
-            
-            await chatService.saveMessage(currentConversationId, timeoutMessage.content, timeoutMessage.role);
-            
-            console.log('⏰ Job polling timed out');
-          }
-        }
-        
-      } catch (error) {
-        console.error('Error polling job status:', error);
-        attempts++;
-        if (attempts < maxAttempts) {
-          setTimeout(poll, 5000);
-        }
-      }
-    };
-    
-    // Start polling
-    poll();
-  };
+
 
   const markdownComponents = {
     p: ({ children }) => (
@@ -1410,16 +1360,7 @@ export function ChatForm() {
                         >
                           <PaperclipIcon className="h-5 w-5 text-gray-400" />
                         </button>
-                        {citationTreeData && (
-                          <button
-                            type="button"
-                            onClick={() => handleShowCitationTree(citationId)}
-                            className="flex items-center gap-1 p-1 hover:bg-neutral-700 rounded-md"
-                          >
-                            <SearchIcon className="h-5 w-5 text-neutral-700" />
-                            <span className="text-sm text-neutral-700">Show Tree</span>
-                          </button>
-                        )}
+
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -1618,19 +1559,7 @@ export function ChatForm() {
                         >
                           <PaperclipIcon className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
                         </button>
-                        {/* Debug log */}
-                        {console.log("🔍 Citation data:", { citationId, citationTreeData })}
-                        {/* Modified Show Tree button condition */}
-                        {(citationId || citationTreeData?.id) && (
-                          <button
-                            type="button"
-                            onClick={() => handleShowCitationTree(citationId || citationTreeData.id)}
-                            className="flex items-center gap-1 p-1 hover:text-lime-500 rounded-md transition-colors"
-                          >
-                            <SearchIcon className="h-5 w-5 lg:h-4 lg:w-4 text-green-500" />
-                            <span className="text-sm lg:text-xs text-green-500">Show Tree</span>
-                          </button>
-                        )}
+
                       </div>
                       <div className="flex items-center gap-1">
                         <button
