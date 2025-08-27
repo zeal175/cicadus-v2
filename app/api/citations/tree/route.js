@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCitationTreeFromCache, normalizePaperId } from '@/lib/paper_search/paperMetadataCache'
 import { GoogleGenerativeAI } from "@google/generative-ai"
-// Simple text extraction without complex PDF libraries
-let simpleTextExtractor;
+import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
 
 // Helper function to extract text from PDF (full implementation)
@@ -10,60 +9,9 @@ async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
   
   try {
-    // Try multiple PDF extraction approaches
-    let extractedText = '';
-    
-    // Approach 1: Try pdf-parse with worker disabled
-    try {
-      if (!simpleTextExtractor) {
-        console.log('📦 Attempting pdf-parse with worker disabled...');
-        const pdfParseModule = await import('pdf-parse');
-        simpleTextExtractor = pdfParseModule.default;
-      }
-      
-      const data = await simpleTextExtractor(pdfBuffer);
-      extractedText = data.text;
-      console.log(`✅ pdf-parse succeeded: ${extractedText.length} characters`);
-    } catch (pdfParseError) {
-      console.warn('⚠️ pdf-parse failed, trying basic text extraction...');
-      
-      // Approach 2: Basic text extraction from PDF buffer
-      try {
-        // Convert buffer to string and look for readable text
-        const bufferString = pdfBuffer.toString('utf8');
-        
-        // Look for text patterns in the PDF
-        const textMatches = bufferString.match(/[A-Za-z0-9\s.,;:!?()[\]{}"'`~@#$%^&*+=|\\/<>]+/g);
-        if (textMatches) {
-          extractedText = textMatches.join(' ');
-          console.log(`✅ Basic text extraction succeeded: ${extractedText.length} characters`);
-        } else {
-          throw new Error('No readable text patterns found');
-        }
-      } catch (basicError) {
-        console.warn('⚠️ Basic text extraction failed, trying final approach...');
-        
-        // Approach 3: Look for specific PDF text markers
-        const bufferString = pdfBuffer.toString('latin1');
-        const textStart = bufferString.indexOf('BT'); // Begin text marker
-        const textEnd = bufferString.indexOf('ET'); // End text marker
-        
-        if (textStart !== -1 && textEnd !== -1 && textEnd > textStart) {
-          const textSection = bufferString.substring(textStart, textEnd);
-          // Extract alphanumeric content
-          const textContent = textSection.match(/[A-Za-z0-9\s.,;:!?()[\]{}"'`~@#$%^&*+=|\\/<>]+/g);
-          if (textContent) {
-            extractedText = textContent.join(' ');
-            console.log(`✅ PDF marker extraction succeeded: ${extractedText.length} characters`);
-          }
-        }
-      }
-    }
-    
-    if (!extractedText || extractedText.trim().length < 50) {
-      console.warn(`⚠️ All extraction methods failed or returned minimal content`);
-      throw new Error('No extractable text found using any method');
-    }
+    // Use pdf-parse to extract text from the PDF buffer
+    const data = await pdf(pdfBuffer);
+    const extractedText = data.text;
     
     console.log(`✅ Successfully extracted ${extractedText.length} characters of text from PDF`);
     
@@ -74,13 +22,11 @@ async function extractTextFromPDF(pdfBuffer) {
       .trim();
     
     console.log(`📄 Cleaned text: ${cleanText.length} characters`);
-    console.log(`📄 Text preview: "${cleanText.substring(0, 300)}..."`);
     return cleanText;
     
   } catch (error) {
     console.error(`❌ Error extracting text from PDF: ${error.message}`);
-    console.error(`❌ PDF extraction failed - this might be an image-based PDF or corrupted file`);
-    // Return empty string to continue with fallback processing
+    // Fallback to empty string if extraction fails
     return '';
   }
 }
@@ -425,6 +371,24 @@ function escapeRegex(string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Helper function to extract key words from text
+function extractKeyWords(text) {
+  if (!text || text.length < 10) return [];
+  
+  // Extract words longer than 4 characters, excluding common stop words
+  const stopWords = new Set([
+    'this', 'that', 'with', 'have', 'will', 'from', 'they', 'know', 'want', 'been', 'good', 'much', 'some', 'time', 'very', 'when', 'come', 'just', 'into', 'than', 'more', 'other', 'about', 'many', 'then', 'them', 'these', 'people', 'would', 'write', 'like', 'so', 'her', 'said', 'each', 'which', 'she', 'do', 'how', 'their', 'if', 'up', 'out', 'many', 'then', 'them', 'these', 'people', 'would', 'write', 'like', 'so', 'her', 'said', 'each', 'which', 'she', 'do', 'how', 'their', 'if', 'up', 'out'
+  ]);
+  
+  const words = text.toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .split(/\s+/)
+    .filter(word => word.length > 4 && !stopWords.has(word))
+    .slice(0, 5); // Return top 5 key words
+  
+  return words;
+}
+
 // PHASE 2: Complete citation extraction from reference section
 function extractAllCitationsFromReference(referenceData) {
   if (!referenceData || !referenceData.section) {
@@ -472,8 +436,24 @@ function extractSingleCitationByNumber(referenceText, citationNumber) {
     return null;
   }
   
-  // Parse the citation intelligently
-  return parseAdvancedCitation(citationNumber, citationText);
+  // ENHANCED: Add more context information to the citation
+  const enhancedCitation = parseAdvancedCitation(citationNumber, citationText);
+  
+  if (enhancedCitation) {
+    // Add additional context hints that might help with context extraction
+    enhancedCitation.contextHints = {
+      hasAuthor: !!(enhancedCitation.authors && enhancedCitation.authors.length > 0),
+      hasTitle: !!(enhancedCitation.title && enhancedCitation.title !== 'Unknown Title'),
+      hasYear: !!enhancedCitation.year,
+      hasVenue: !!enhancedCitation.venue,
+      hasUrl: !!enhancedCitation.url,
+      hasDoi: !!enhancedCitation.doi,
+      textLength: citationText.length,
+      keyWords: extractKeyWords(citationText)
+    };
+  }
+  
+  return enhancedCitation;
 }
 
 // Advanced citation parser with better intelligence
@@ -631,14 +611,21 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
       
       console.log(`📝 [${citationNumber}] Found ${contexts.length} context(s): "${bestContext.context.substring(0, 100)}..."`);
     } else {
+      // ENHANCED: Try alternative context extraction methods
+      const alternativeContext = findAlternativeContext(paperBody, citation, citationNumber);
+      
       citationsWithContext.push({
         ...citation,
-        context: null,
-        contextConfidence: 0,
-        contextLocations: 0
+        context: alternativeContext || null,
+        contextConfidence: alternativeContext ? 0.3 : 0,
+        contextLocations: alternativeContext ? 1 : 0
       });
       
-      console.log(`❌ [${citationNumber}] No context found in paper body`);
+      if (alternativeContext) {
+        console.log(`📝 [${citationNumber}] Found alternative context: "${alternativeContext.substring(0, 100)}..."`);
+      } else {
+        console.log(`❌ [${citationNumber}] No context found in paper body`);
+      }
     }
   }
   
@@ -687,6 +674,219 @@ function findCitationContextsInText(text, citationNumber) {
     .sort((a, b) => b.confidence - a.confidence);
   
   return uniqueContexts.slice(0, 3); // Return top 3 contexts
+}
+
+// ENHANCED: Alternative context extraction using multiple strategies
+function findAlternativeContext(paperBody, citation, citationNumber) {
+  console.log(`🔍 [${citationNumber}] Trying alternative context extraction methods...`);
+  
+  // Use context hints if available for more targeted search
+  if (citation.contextHints) {
+    console.log(`📊 [${citationNumber}] Context hints:`, citation.contextHints);
+  }
+  
+  // Strategy 1: Look for author names in the paper body
+  if (citation.authors && citation.authors.length > 0) {
+    const authorContext = findContextByAuthor(paperBody, citation.authors[0], citationNumber);
+    if (authorContext) {
+      console.log(`📝 [${citationNumber}] Found context by author: "${authorContext.substring(0, 100)}..."`);
+      return authorContext;
+    }
+  }
+  
+  // Strategy 2: Look for title keywords in the paper body
+  if (citation.title && citation.title !== 'Unknown Title') {
+    const titleContext = findContextByTitle(paperBody, citation.title, citationNumber);
+    if (titleContext) {
+      console.log(`📝 [${citationNumber}] Found context by title: "${titleContext.substring(0, 100)}..."`);
+      return titleContext;
+    }
+  }
+  
+  // Strategy 3: Look for year references
+  if (citation.year) {
+    const yearContext = findContextByYear(paperBody, citation.year, citationNumber);
+    if (yearContext) {
+      console.log(`📝 [${citationNumber}] Found context by year: "${yearContext.substring(0, 100)}..."`);
+      return yearContext;
+    }
+  }
+  
+  // Strategy 4: Look for venue/journal references
+  if (citation.venue) {
+    const venueContext = findContextByVenue(paperBody, citation.venue, citationNumber);
+    if (venueContext) {
+      console.log(`📝 [${citationNumber}] Found context by venue: "${venueContext.substring(0, 100)}..."`);
+      return venueContext;
+    }
+  }
+  
+  // Strategy 5: Use extracted keywords from citation text
+  if (citation.contextHints && citation.contextHints.keyWords && citation.contextHints.keyWords.length > 0) {
+    const keywordContext = findContextByKeywords(paperBody, citation.contextHints.keyWords, citationNumber);
+    if (keywordContext) {
+      console.log(`📝 [${citationNumber}] Found context by keywords: "${keywordContext.substring(0, 100)}..."`);
+      return keywordContext;
+    }
+  }
+  
+  // Strategy 6: Look for broader patterns in the paper
+  const broaderContext = findBroaderContext(paperBody, citation, citationNumber);
+  if (broaderContext) {
+    console.log(`📝 [${citationNumber}] Found broader context: "${broaderContext.substring(0, 100)}..."`);
+    return broaderContext;
+  }
+  
+  console.log(`❌ [${citationNumber}] No alternative context found`);
+  return null;
+}
+
+// Helper: Find context by author name
+function findContextByAuthor(paperBody, authorName, citationNumber) {
+  if (!authorName || authorName === 'Unknown Author') return null;
+  
+  // Extract last name from author
+  const lastName = authorName.split(',')[0].split(' ').pop();
+  if (!lastName || lastName.length < 2) return null;
+  
+  // Look for author mentions with context
+  const patterns = [
+    new RegExp(`([^.]{30,150}(?:${escapeRegex(lastName)}[^.]*?\\[${citationNumber}\\][^.]{30,150}))`, 'gi'),
+    new RegExp(`([^.]{30,150}\\[${citationNumber}\\][^.]*?${escapeRegex(lastName)}[^.]{30,150})`, 'gi'),
+    new RegExp(`([^.]{30,150}${escapeRegex(lastName)}[^.]{30,150})`, 'gi')
+  ];
+  
+  for (const pattern of patterns) {
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const context = match[1].trim();
+      if (context.length > 50 && context.length < 300) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
+}
+
+// Helper: Find context by title keywords
+function findContextByTitle(paperBody, title, citationNumber) {
+  if (!title || title === 'Unknown Title') return null;
+  
+  // Extract key words from title (words longer than 4 characters)
+  const keyWords = title.split(/\s+/)
+    .filter(word => word.length > 4)
+    .slice(0, 3); // Use top 3 key words
+  
+  if (keyWords.length === 0) return null;
+  
+  // Look for title keywords with context
+  for (const keyWord of keyWords) {
+    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyWord)}[^.]{30,150})`, 'gi');
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const context = match[1].trim();
+      if (context.length > 50 && context.length < 300) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
+}
+
+// Helper: Find context by year
+function findContextByYear(paperBody, year, citationNumber) {
+  if (!year) return null;
+  
+  const yearStr = year.toString();
+  const patterns = [
+    new RegExp(`([^.]{30,150}${yearStr}[^.]{30,150})`, 'gi'),
+    new RegExp(`([^.]{30,150}\\([^)]*${yearStr}[^)]*\\)[^.]{30,150})`, 'gi')
+  ];
+  
+  for (const pattern of patterns) {
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const context = match[1].trim();
+      if (context.length > 50 && context.length < 300) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
+}
+
+// Helper: Find context by venue
+function findContextByVenue(paperBody, venue, citationNumber) {
+  if (!venue) return null;
+  
+  // Extract key words from venue
+  const keyWords = venue.split(/\s+/)
+    .filter(word => word.length > 3)
+    .slice(0, 2); // Use top 2 key words
+  
+  if (keyWords.length === 0) return null;
+  
+  // Look for venue keywords with context
+  for (const keyWord of keyWords) {
+    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyWord)}[^.]{30,150})`, 'gi');
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const context = match[1].trim();
+      if (context.length > 50 && context.length < 300) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
+}
+
+// Helper: Find context by keywords
+function findContextByKeywords(paperBody, keywords, citationNumber) {
+  if (!keywords || keywords.length === 0) return null;
+  
+  // Look for multiple keywords appearing together
+  for (const keyword of keywords) {
+    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyword)}[^.]{30,150})`, 'gi');
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const context = match[1].trim();
+      if (context.length > 50 && context.length < 300) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
+}
+
+// Helper: Find broader context patterns
+function findBroaderContext(paperBody, citation, citationNumber) {
+  // Look for sentences that might mention related concepts
+  const broaderPatterns = [
+    // Look for sentences with academic language that might be related
+    /([^.]{50,200}(?:previous|earlier|recent|existing|related|similar|work|study|research|approach|method|technique|algorithm|model|framework|system|analysis|evaluation|comparison|discussion|conclusion|introduction|background|literature|survey|review)[^.]{50,200})/gi,
+    // Look for sentences with citation-like patterns
+    /([^.]{50,200}(?:shows|demonstrates|proves|establishes|found|observed|reported|suggests|indicates|proposes|presents|introduces|develops|implements|evaluates|compares|analyzes|discusses|concludes|reviews|surveys)[^.]{50,200})/gi
+  ];
+  
+  for (const pattern of broaderPatterns) {
+    const matches = paperBody.match(pattern);
+    if (matches && matches.length > 0) {
+      // Return the first match that seems relevant
+      for (const match of matches) {
+        const context = match.trim();
+        if (context.length > 100 && context.length < 400) {
+          return context;
+        }
+      }
+    }
+  }
+  
+  return null;
 }
 
 // Calculate context confidence score
@@ -1262,8 +1462,6 @@ async function searchForArxivId(title) {
 async function buildCitationTreeFromContent(paperInput) {
   console.log(`🌳 Building citation tree for: "${paperInput}"`);
   
-  const startTime = Date.now(); // Add startTime for timing calculations
-  
   // Step 1: Extract or find arXiv ID
   let arxivId = null;
   let title = paperInput;
@@ -1377,32 +1575,7 @@ async function buildCitationTreeFromContent(paperInput) {
   const rawText = await extractTextFromPDF(pdfBuffer);
   
   if (!rawText || rawText.length === 0) {
-    console.warn('⚠️ PDF text extraction failed - creating fallback citation tree from metadata only');
-    
-    // Fallback: Create a minimal citation tree based on paper metadata
-    const fallbackTree = {
-      rootPaper: {
-        id: arxivId,
-        title: paperMetadata.title,
-        authors: paperMetadata.authors || [],
-        abstract: paperMetadata.abstract || '',
-        year: paperMetadata.year || new Date().getFullYear(),
-        arxivId: arxivId,
-        venue: 'arXiv preprint',
-        totalCitations: 0
-      },
-      citations: [],
-      relationships: [],
-      metadata: {
-        totalCitations: 0,
-        extractionMethod: 'metadata_fallback',
-        processingTime: Date.now() - startTime,
-        errors: ['PDF text extraction failed - used metadata fallback']
-      }
-    };
-    
-    console.log('📋 Returning fallback citation tree with metadata only');
-    return fallbackTree;
+    throw new Error('No text could be extracted from the PDF');
   }
   
   // Step 4.5: PHASE 1 - Find real reference section 
