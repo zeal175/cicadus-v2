@@ -174,8 +174,16 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
     const searchQuery = paperId || title;
     console.log(`🔍 Using search query: ${searchQuery}`);
+    console.log(`🔗 Base URL: ${baseUrl}`);
+    console.log(`🔗 Clean URL: ${cleanUrl}`);
     
     // Call the updated citation tree API with timeout
+    console.log(`🌐 Calling citation tree API: ${cleanUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`);
+    console.log(`🔧 Request headers:`, {
+      'Content-Type': 'application/json',
+      'X-Internal-Request': 'true'
+    });
+    
     const citationResponse = await fetch(`${cleanUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`, {
       method: 'GET',
       headers: {
@@ -187,10 +195,15 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     
     if (!citationResponse.ok) {
       const errorData = await citationResponse.json().catch(() => ({}));
+      console.error(`❌ Citation tree API failed: ${citationResponse.status} - ${JSON.stringify(errorData)}`);
       throw new Error(errorData.error || `Citation tree API failed with status ${citationResponse.status}`);
     }
     
-    const { tree: citationTree } = await citationResponse.json();
+    console.log(`✅ Citation tree API response received successfully`);
+    const responseData = await citationResponse.json();
+    console.log(`📊 Response data keys: ${Object.keys(responseData).join(', ')}`);
+    
+    const { tree: citationTree } = responseData;
     
     if (!citationTree) {
       throw new Error('No citation tree returned from API');

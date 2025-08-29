@@ -87,7 +87,20 @@ export async function middleware(req: NextRequest) {
 
     // Check for internal requests (bypass auth)
     const isInternalRequest = req.headers.get('X-Internal-Request') === 'true' ||
+      req.headers.get('X-Internal-Request') === 'true' || // Double check for case sensitivity
+      req.headers.get('authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`) ||
       req.headers.get('Authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`);
+    
+    // Debug internal request detection
+    if (pathname.startsWith('/api/citations/')) {
+      console.log('🔍 Citation API request debug:', {
+        pathname,
+        xInternalRequest: req.headers.get('X-Internal-Request'),
+        authorization: req.headers.get('Authorization')?.substring(0, 20) + '...',
+        isInternalRequest,
+        timestamp: new Date().toISOString()
+      });
+    }
 
     const isPublicRoute =
       ['/login', '/signup', '/auth/callback', '/debug-oauth', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle', '/api/debug/env', '/api/debug/auth'].includes(pathname) ||
@@ -114,6 +127,20 @@ export async function middleware(req: NextRequest) {
         userAgent: req.headers.get('user-agent'),
         timestamp: new Date().toISOString()
       })
+    }
+    
+    // Special debug logging for citation tree API
+    if (pathname === '/api/citations/tree') {
+      console.log('🌳 Citation Tree API Request Debug:', {
+        pathname,
+        hasSession: !!session,
+        isPublic: isPublicRoute,
+        isInternalRequest,
+        xInternalRequest: req.headers.get('X-Internal-Request'),
+        authorization: req.headers.get('Authorization')?.substring(0, 20) + '...',
+        method: req.method,
+        timestamp: new Date().toISOString()
+      });
     }
 
     // Handle session refresh for long-running sessions (Vercel-optimized)
