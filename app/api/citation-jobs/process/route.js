@@ -1,8 +1,85 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
+import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+
+// Helper function to update job progress
+async function updateJobProgress(jobId, progress, message) {
+  try {
+    const { error } = await supabaseAdmin
+      .from('citation_jobs')
+      .update({
+        progress: progress,
+        status_message: message,
+        last_updated: new Date().toISOString()
+      })
+      .eq('id', jobId);
+    
+    if (error) {
+      console.warn(`⚠️ Failed to update progress for job ${jobId}:`, error.message);
+    } else {
+      console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`);
+    }
+  } catch (error) {
+    console.warn(`⚠️ Error updating job progress:`, error.message);
+  }
+}
+
+// Helper function to process large citation trees in chunks
+async function processLargeCitationTree(citationTree, jobId) {
+  const citations = citationTree.children || [];
+  const chunkSize = 20; // Process 20 citations at a time
+  const chunks = [];
+  
+  // Split citations into chunks
+  for (let i = 0; i < citations.length; i += chunkSize) {
+    chunks.push(citations.slice(i, i + chunkSize));
+  }
+  
+  console.log(`📦 Processing ${citations.length} citations in ${chunks.length} chunks of ${chunkSize}`);
+  
+  const processedCitations = [];
+  
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const progress = 85 + Math.floor((i / chunks.length) * 10); // Progress from 85% to 95%
+    
+    await updateJobProgress(jobId, progress, `Processing chunk ${i + 1}/${chunks.length} (${chunk.length} citations)...`);
+    
+    // Process each chunk with basic analysis to avoid timeouts
+    const processedChunk = chunk.map(citation => ({
+      ...citation,
+      // Add basic relationship analysis without complex AI calls
+      relationship: {
+        type: 'unknown',
+        description: 'Basic analysis - detailed analysis skipped for large citation trees',
+        confidence: 0.3,
+        method: 'basic_processing'
+      }
+    }));
+    
+    processedCitations.push(...processedChunk);
+    
+    // Small delay between chunks to prevent overwhelming the system
+    if (i < chunks.length - 1) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  
+  // Return the processed tree with chunked citations
+  return {
+    ...citationTree,
+    children: processedCitations,
+    metadata: {
+      ...citationTree.metadata,
+      processingMethod: 'chunked',
+      chunkCount: chunks.length,
+      chunkSize: chunkSize
+    }
+  };
+}
 
 // Helper function to sanitize Unicode characters that cause JSON issues
 function sanitizeUnicodeForJSON(obj) {
@@ -167,6 +244,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
   try {
     console.log(`🌳 Building citation tree for paper: "${title}" (ID: ${paperId})`);
     
+    // Update job status to show progress
+    await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
+    
     // Use the updated citation tree API with proper workflow
     const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
     const cleanUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
@@ -177,6 +257,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     console.log(`🔗 Base URL: ${baseUrl}`);
     console.log(`🔗 Clean URL: ${cleanUrl}`);
     
+    // Update progress
+    await updateJobProgress(jobId, 20, 'Preparing citation tree API call...');
+    
     // Call the updated citation tree API with timeout
     console.log(`🌐 Calling citation tree API: ${cleanUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`);
     console.log(`🔧 Request headers:`, {
@@ -184,13 +267,20 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       'X-Internal-Request': 'true'
     });
     
+    // Use configurable timeout from job config
+    const jobTimeout = getJobTimeout('citationTree');
+    console.log(`⏱️ Job timeout set to: ${jobTimeout}ms (${Math.round(jobTimeout/60000)} minutes)`);
+    
+    // Update progress before API call
+    await updateJobProgress(jobId, 30, 'Calling citation tree API...');
+    
     const citationResponse = await fetch(`${cleanUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
         'X-Internal-Request': 'true'
       },
-      signal: AbortSignal.timeout(300000), // 5 minute timeout
+      signal: AbortSignal.timeout(jobTimeout),
     });
     
     if (!citationResponse.ok) {
@@ -198,6 +288,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       console.error(`❌ Citation tree API failed: ${citationResponse.status} - ${JSON.stringify(errorData)}`);
       throw new Error(errorData.error || `Citation tree API failed with status ${citationResponse.status}`);
     }
+    
+    // Update progress after successful API call
+    await updateJobProgress(jobId, 60, 'Citation tree API call successful, processing response...');
     
     console.log(`✅ Citation tree API response received successfully`);
     const responseData = await citationResponse.json();
@@ -210,7 +303,24 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     }
 
     console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
-
+    
+        // Update progress with citation count
+    const citationCount = citationTree.children?.length || 0;
+    await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`);
+    
+    // Check if we need to chunk the job for very large citation trees
+    if (citationCount > JOB_CONFIG.limits.maxCitations) {
+      console.log(`⚠️ Large citation tree detected (${citationCount} citations), processing in chunks...`);
+      await updateJobProgress(jobId, 85, `Large citation tree detected, processing in chunks...`);
+      
+      // Process citations in chunks to avoid timeouts
+      const chunkedTree = await processLargeCitationTree(citationTree, jobId);
+      citationTree = chunkedTree;
+    }
+    
+    // Update progress before saving
+    await updateJobProgress(jobId, 90, 'Saving citation tree results...');
+    
     // Save citation tree results
     const finalResult = {
       citationTree,
@@ -240,6 +350,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
     }
 
+    // Final progress update
+    await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
     console.log(`🎉 Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
 
   } catch (error) {

@@ -42,11 +42,15 @@ function findRealReferenceSection(text) {
   console.log(`📊 Found citation numbers: [${Math.min(...allCitationNumbers) || 0}] to [${maxCitationNumber}] (Total: ${allCitationNumbers.length} unique)`);
 
   // Step 2: Look for sections with consecutive citation lists
+  // IMPROVED: Prioritize patterns that are more likely to be at the beginning
   const referencePatterns = [
     { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography|BIBLIOGRAPHY)\s*(?:\n|$)/i, priority: 10 },
     { pattern: /(?:\n|^)\s*\d+\.?\s*(?:REFERENCES?|Bibliography)\s*(?:\n|$)/i, priority: 8 },
     { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography)\s*[:\.]\s*(?:\n|$)/i, priority: 6 },
     { pattern: /(?:\n|^)\s*\[1\]\s+[A-Z]/i, priority: 4 }, // First citation pattern
+    // NEW: Look for patterns that indicate the start of a reference list
+    { pattern: /(?:\n|^)\s*(?:References|Bibliography)\s*\[1\]/i, priority: 12 }, // References [1] pattern
+    { pattern: /(?:\n|^)\s*1\.\s*\[1\]/i, priority: 11 }, // 1. [1] pattern
   ];
 
   let bestCandidate = null;
@@ -61,20 +65,44 @@ function findRealReferenceSection(text) {
 
       console.log(`📍 Pattern "${pattern.source.substring(0, 30)}..." at ${match}: ${validCitations} valid citations`);
 
-      if (validCitations > maxValidCitations) {
-        maxValidCitations = validCitations;
-        bestCandidate = { position: match, citations: validCitations };
+      // IMPROVED: Prioritize patterns that are both high priority AND closer to the beginning
+      // This helps ensure we find the actual reference section start, not a citation in the middle
+      const positionScore = Math.max(0, 1000 - Math.floor(match / 100)); // Closer positions get higher scores
+      const totalScore = validCitations * priority + positionScore;
+      
+      if (totalScore > maxValidCitations) {
+        maxValidCitations = totalScore;
+        bestCandidate = { position: match, citations: validCitations, score: totalScore };
       }
     }
   }
 
   if (bestCandidate && maxValidCitations >= 3) {
     const referenceSection = text.substring(bestCandidate.position);
-    console.log(`✅ Selected reference section at position ${bestCandidate.position} (${maxValidCitations} citations)`);
+    
+    // IMPROVED: Validate that this section actually starts with citation [1] or similar
+    const startsWithFirstCitation = /^\s*\[1\]|^\s*1\.\s*\[1\]|^\s*1\.\s*[A-Z]/.test(referenceSection.trim());
+    
+    if (startsWithFirstCitation) {
+      console.log(`✅ Selected reference section at position ${bestCandidate.position} (${bestCandidate.citations} citations) - starts with first citation`);
+    } else {
+      console.log(`⚠️ Selected reference section at position ${bestCandidate.position} (${bestCandidate.citations} citations) - may not start with first citation`);
+      console.log(`📄 Section preview: "${referenceSection.substring(0, 200)}..."`);
+    }
+    
     return { section: referenceSection, startPos: bestCandidate.position, expectedCitations: maxCitationNumber };
   }
 
   console.log('⚠️ No clear reference section found, using fallback detection');
+  
+  // IMPROVED: Try to find the actual beginning by looking for citation [1]
+  const firstCitationMatch = text.search(/\[\s*1\s*\]/);
+  if (firstCitationMatch !== -1) {
+    console.log(`🔍 Found citation [1] at position ${firstCitationMatch}, using as reference section start`);
+    const referenceSection = text.substring(firstCitationMatch);
+    return { section: referenceSection, startPos: firstCitationMatch, expectedCitations: maxCitationNumber };
+  }
+  
   return findCitationDenseArea(text, maxCitationNumber);
 }
 
@@ -108,15 +136,18 @@ function extractAllCitationNumbers(text) {
   return [...new Set(numbers)].sort((a, b) => a - b);
 }
 
-// Fallback: Find citation-dense areas
+// Fallback: Find citation-dense areas with improved detection
 function findCitationDenseArea(text, expectedMax) {
   console.log('🔍 Analyzing citation density across document...');
 
+  // IMPROVED: Start from the beginning and scan the entire document
+  // This ensures we don't miss the actual reference section at the start
   const chunkSize = 5000;
   let bestPosition = -1;
   let maxDensity = 0;
 
-  for (let i = Math.floor(text.length * 0.3); i < text.length - chunkSize; i += chunkSize / 2) {
+  // Scan from beginning to end, not just from 30% onwards
+  for (let i = 0; i < text.length - chunkSize; i += chunkSize / 2) {
     const chunk = text.substring(i, i + chunkSize);
     const citationCount = (chunk.match(/\[\d+\]/g) || []).length;
     const density = citationCount / (chunkSize / 1000);
@@ -129,6 +160,16 @@ function findCitationDenseArea(text, expectedMax) {
 
   if (bestPosition !== -1 && maxDensity > 2) {
     console.log(`📚 Found citation-dense area at ${bestPosition} (density: ${maxDensity.toFixed(2)})`);
+    
+    // IMPROVED: Check if this position is actually near the beginning (first 20% of document)
+    // If so, it's likely the real reference section
+    const isNearBeginning = bestPosition < text.length * 0.2;
+    if (isNearBeginning) {
+      console.log(`✅ Citation-dense area is near document beginning (${bestPosition} < ${Math.floor(text.length * 0.2)}), likely the real reference section`);
+    } else {
+      console.log(`⚠️ Citation-dense area found in middle of document (${bestPosition} > ${Math.floor(text.length * 0.2)}), may not be the reference section`);
+    }
+    
     return {
       section: text.substring(bestPosition),
       startPos: bestPosition,
@@ -398,7 +439,16 @@ function extractAllCitationsFromReference(referenceData) {
 
   console.log(`🔍 PHASE 2: Comprehensive citation extraction`);
   console.log(`📄 Reference section: ${referenceData.section.length} chars, expecting ~${referenceData.expectedCitations} citations`);
+  console.log(`📄 Section starts at position: ${referenceData.startPos} in document`);
   console.log(`📄 Section preview: "${referenceData.section.substring(0, 300)}..."`);
+  
+  // IMPROVED: Validate that we're actually at the beginning of the reference section
+  const startsWithFirstCitation = /^\s*\[1\]|^\s*1\.\s*\[1\]|^\s*1\.\s*[A-Z]/.test(referenceData.section.trim());
+  if (!startsWithFirstCitation) {
+    console.log(`⚠️ WARNING: Section may not start with first citation. First 100 chars: "${referenceData.section.substring(0, 100)}"`);
+  } else {
+    console.log(`✅ Section starts with first citation as expected`);
+  }
 
   const startTime = Date.now();
   const allCitations = [];
@@ -593,7 +643,7 @@ function extractVenueAdvanced(text, title, authors) {
   return null;
 }
 
-// PHASE 3: Extract citation contexts from paper body
+// PHASE 3: Extract citation contexts from paper body - ENHANCED for full sentences
 async function extractCitationContextsFromPaper(citations, paperBody) {
   console.log(`🔍 PHASE 3: Extracting contexts for ${citations.length} citations from paper body (${paperBody.length} chars)`);
 
@@ -601,6 +651,22 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
 
   for (const citation of citations) {
     const citationNumber = citation.citationMarker.replace(/[\[\]]/g, '');
+
+    // ENHANCED: First try to find the exact citation marker with full sentence context
+    const exactContext = findExactCitationMarkerContext(paperBody, citationNumber);
+    
+    if (exactContext) {
+      citationsWithContext.push({
+        ...citation,
+        context: exactContext,
+        contextConfidence: 0.95, // High confidence for exact matches
+        contextLocations: 1,
+        contextType: 'exact_marker'
+      });
+      
+      console.log(`🎯 [${citationNumber}] Found exact citation marker context: "${exactContext.substring(0, 100)}..."`);
+      continue; // Skip to next citation
+    }
 
     // Find all occurrences of this citation in the paper body
     const contexts = findCitationContextsInText(paperBody, citationNumber);
@@ -615,7 +681,8 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
         ...citation,
         context: bestContext.context,
         contextConfidence: bestContext.confidence,
-        contextLocations: contexts.length
+        contextLocations: contexts.length,
+        contextType: 'pattern_match'
       });
 
       console.log(`📝 [${citationNumber}] Found ${contexts.length} context(s): "${bestContext.context.substring(0, 100)}..."`);
@@ -627,7 +694,8 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
         ...citation,
         context: alternativeContext || null,
         contextConfidence: alternativeContext ? 0.3 : 0,
-        contextLocations: alternativeContext ? 1 : 0
+        contextLocations: alternativeContext ? 1 : 0,
+        contextType: alternativeContext ? 'alternative' : 'none'
       });
 
       if (alternativeContext) {
@@ -639,37 +707,47 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
   }
 
   const foundContexts = citationsWithContext.filter(c => c.context).length;
-  console.log(`📊 PHASE 3 COMPLETE: Found contexts for ${foundContexts}/${citations.length} citations`);
+  const exactMatches = citationsWithContext.filter(c => c.contextType === 'exact_marker').length;
+  console.log(`📊 PHASE 3 COMPLETE: Found contexts for ${foundContexts}/${citations.length} citations (${exactMatches} exact marker matches)`);
 
   return citationsWithContext;
 }
 
-// Find citation contexts in text
+// Find citation contexts in text - ENHANCED to extract FULL SENTENCES
 function findCitationContextsInText(text, citationNumber) {
   const contexts = [];
+  
+  // ENHANCED: Extract the FULL SENTENCE containing the citation marker
+  const fullSentencePattern = new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi');
+  
+  // Also handle multiple citations in brackets like [1, 2, 3]
+  const multiCitationPattern = new RegExp(`([^.]*\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi');
+  
+  // Handle author-year citations like (Smith 2020)
+  const authorYearPattern = new RegExp(`([^.]*\\([^)]*\\d{4}[^)]*\\)[^.]*\\.)`, 'gi');
+  
   const patterns = [
-    // Pattern 1: [N] with surrounding context
-    new RegExp(`([^.]{50,200}\\[${citationNumber}\\][^.]{50,200})`, 'gi'),
-    // Pattern 2: [N, M, ...] with surrounding context  
-    new RegExp(`([^.]{50,200}\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]{50,200})`, 'gi'),
-    // Pattern 3: Just [N] with context
-    new RegExp(`([^.]{30,150}\\[${citationNumber}\\][^.]{30,150})`, 'gi')
+    { pattern: fullSentencePattern, type: 'full_sentence', priority: 1.0 },
+    { pattern: multiCitationPattern, type: 'multi_citation', priority: 0.9 },
+    { pattern: authorYearPattern, type: 'author_year', priority: 0.8 }
   ];
 
-  for (const pattern of patterns) {
+  for (const { pattern, type, priority } of patterns) {
     let match;
     while ((match = pattern.exec(text)) !== null) {
-      const context = match[1].trim();
-
-      // Validate context quality
-      if (context.length > 50 &&
-        context.length < 500 &&
-        !/^[^a-zA-Z]*[\d\s\+\-\*\/\(\)\[\]∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩α β γ δ ε θ λ μ π σ φ ψ ω]+[^a-zA-Z]*$/.test(context)) {
-
+      const fullSentence = match[1].trim();
+      
+      // Validate that this is a meaningful sentence
+      if (isValidSentence(fullSentence)) {
+        // Clean up the sentence
+        const cleanedSentence = cleanSentence(fullSentence);
+        
         contexts.push({
-          context: context,
-          confidence: calculateContextConfidence(context, citationNumber),
-          position: match.index
+          context: cleanedSentence,
+          confidence: calculateContextConfidence(cleanedSentence, citationNumber) * priority,
+          position: match.index,
+          type: type,
+          sentenceLength: cleanedSentence.length
         });
       }
     }
@@ -682,7 +760,66 @@ function findCitationContextsInText(text, citationNumber) {
     )
     .sort((a, b) => b.confidence - a.confidence);
 
+  console.log(`📝 [${citationNumber}] Found ${uniqueContexts.length} full sentence contexts`);
+  
   return uniqueContexts.slice(0, 3); // Return top 3 contexts
+}
+
+// Helper: Validate if a sentence is meaningful
+function isValidSentence(sentence) {
+  // Must have reasonable length
+  if (sentence.length < 20 || sentence.length > 1000) return false;
+  
+  // Must contain alphabetic characters
+  if (!/[a-zA-Z]/.test(sentence)) return false;
+  
+  // Must not be just mathematical symbols
+  if (/^[\s\d\+\-\*\/\(\)\[\]∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩αβγδεθλμπσφψω]+$/.test(sentence.replace(/\s/g, ''))) return false;
+  
+  // Must end with proper sentence ending
+  if (!/[.!?]$/.test(sentence.trim())) return false;
+  
+  return true;
+}
+
+// Helper: Clean up sentence for better readability
+function cleanSentence(sentence) {
+  return sentence
+    .replace(/\s+/g, ' ')           // Normalize whitespace
+    .replace(/\n+/g, ' ')           // Replace newlines with spaces
+    .replace(/\t+/g, ' ')           // Replace tabs with spaces
+    .replace(/\s+([.,!?])/g, '$1') // Remove spaces before punctuation
+    .trim();
+}
+
+// NEW: Find exact citation marker context with full sentence
+function findExactCitationMarkerContext(paperBody, citationNumber) {
+  // Look for the exact citation marker [N] with full sentence context
+  const patterns = [
+    // Pattern 1: Full sentence containing [N]
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    // Pattern 2: Full sentence containing [N, M, ...] 
+    new RegExp(`([^.]*\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
+    // Pattern 3: Full sentence containing (Author Year) format
+    new RegExp(`([^.]*\\([^)]*\\d{4}[^)]*\\)[^.]*\\.)`, 'gi'),
+    // Pattern 4: Handle cases where citation might be at sentence boundary
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*[.!?])`, 'gi'),
+    // Pattern 5: Handle cases where citation might be followed by another sentence
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.\\s*[^.]*)`, 'gi')
+  ];
+
+  for (const pattern of patterns) {
+    const match = paperBody.match(pattern);
+    if (match && match[1]) {
+      const fullSentence = match[1].trim();
+      if (isValidSentence(fullSentence)) {
+        console.log(`🎯 [${citationNumber}] Found exact citation marker in sentence: "${fullSentence.substring(0, 100)}..."`);
+        return cleanSentence(fullSentence);
+      }
+    }
+  }
+
+  return null;
 }
 
 // ENHANCED: Alternative context extraction using multiple strategies
@@ -750,7 +887,7 @@ function findAlternativeContext(paperBody, citation, citationNumber) {
   return null;
 }
 
-// Helper: Find context by author name
+// Helper: Find context by author name - ENHANCED to extract full sentences
 function findContextByAuthor(paperBody, authorName, citationNumber) {
   if (!authorName || authorName === 'Unknown Author') return null;
 
@@ -758,19 +895,22 @@ function findContextByAuthor(paperBody, authorName, citationNumber) {
   const lastName = authorName.split(',')[0].split(' ').pop();
   if (!lastName || lastName.length < 2) return null;
 
-  // Look for author mentions with context
+  // ENHANCED: Look for author mentions with FULL SENTENCE context
   const patterns = [
-    new RegExp(`([^.]{30,150}(?:${escapeRegex(lastName)}[^.]*?\\[${citationNumber}\\][^.]{30,150}))`, 'gi'),
-    new RegExp(`([^.]{30,150}\\[${citationNumber}\\][^.]*?${escapeRegex(lastName)}[^.]{30,150})`, 'gi'),
-    new RegExp(`([^.]{30,150}${escapeRegex(lastName)}[^.]{30,150})`, 'gi')
+    // Full sentence containing author name and citation
+    new RegExp(`([^.]*${escapeRegex(lastName)}[^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    // Full sentence containing citation and author name
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*${escapeRegex(lastName)}[^.]*\\.)`, 'gi'),
+    // Full sentence containing just author name (fallback)
+    new RegExp(`([^.]*${escapeRegex(lastName)}[^.]*\\.)`, 'gi')
   ];
 
   for (const pattern of patterns) {
     const match = paperBody.match(pattern);
     if (match && match[1]) {
-      const context = match[1].trim();
-      if (context.length > 50 && context.length < 300) {
-        return context;
+      const fullSentence = match[1].trim();
+      if (isValidSentence(fullSentence)) {
+        return cleanSentence(fullSentence);
       }
     }
   }
@@ -778,7 +918,7 @@ function findContextByAuthor(paperBody, authorName, citationNumber) {
   return null;
 }
 
-// Helper: Find context by title keywords
+// Helper: Find context by title keywords - ENHANCED to extract full sentences
 function findContextByTitle(paperBody, title, citationNumber) {
   if (!title || title === 'Unknown Title') return null;
 
@@ -789,14 +929,24 @@ function findContextByTitle(paperBody, title, citationNumber) {
 
   if (keyWords.length === 0) return null;
 
-  // Look for title keywords with context
+  // ENHANCED: Look for title keywords with FULL SENTENCE context
   for (const keyWord of keyWords) {
-    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyWord)}[^.]{30,150})`, 'gi');
-    const match = paperBody.match(pattern);
-    if (match && match[1]) {
-      const context = match[1].trim();
-      if (context.length > 50 && context.length < 300) {
-        return context;
+    const patterns = [
+      // Full sentence containing title keyword and citation
+      new RegExp(`([^.]*${escapeRegex(keyWord)}[^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+      // Full sentence containing citation and title keyword
+      new RegExp(`([^.]*\\[${citationNumber}\\][^.]*${escapeRegex(keyWord)}[^.]*\\.)`, 'gi'),
+      // Full sentence containing just title keyword (fallback)
+      new RegExp(`([^.]*${escapeRegex(keyWord)}[^.]*\\.)`, 'gi')
+    ];
+
+    for (const pattern of patterns) {
+      const match = paperBody.match(pattern);
+      if (match && match[1]) {
+        const fullSentence = match[1].trim();
+        if (isValidSentence(fullSentence)) {
+          return cleanSentence(fullSentence);
+        }
       }
     }
   }
@@ -804,22 +954,28 @@ function findContextByTitle(paperBody, title, citationNumber) {
   return null;
 }
 
-// Helper: Find context by year
+// Helper: Find context by year - ENHANCED to extract full sentences
 function findContextByYear(paperBody, year, citationNumber) {
   if (!year) return null;
 
   const yearStr = year.toString();
   const patterns = [
-    new RegExp(`([^.]{30,150}${yearStr}[^.]{30,150})`, 'gi'),
-    new RegExp(`([^.]{30,150}\\([^)]*${yearStr}[^)]*\\)[^.]{30,150})`, 'gi')
+    // Full sentence containing year and citation
+    new RegExp(`([^.]*${yearStr}[^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    // Full sentence containing citation and year
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*${yearStr}[^.]*\\.)`, 'gi'),
+    // Full sentence containing year in parentheses
+    new RegExp(`([^.]*\\([^)]*${yearStr}[^)]*\\)[^.]*\\.)`, 'gi'),
+    // Full sentence containing just year (fallback)
+    new RegExp(`([^.]*${yearStr}[^.]*\\.)`, 'gi')
   ];
 
   for (const pattern of patterns) {
     const match = paperBody.match(pattern);
     if (match && match[1]) {
-      const context = match[1].trim();
-      if (context.length > 50 && context.length < 300) {
-        return context;
+      const fullSentence = match[1].trim();
+      if (isValidSentence(fullSentence)) {
+        return cleanSentence(fullSentence);
       }
     }
   }
@@ -827,7 +983,7 @@ function findContextByYear(paperBody, year, citationNumber) {
   return null;
 }
 
-// Helper: Find context by venue
+// Helper: Find context by venue - ENHANCED to extract full sentences
 function findContextByVenue(paperBody, venue, citationNumber) {
   if (!venue) return null;
 
@@ -838,14 +994,24 @@ function findContextByVenue(paperBody, venue, citationNumber) {
 
   if (keyWords.length === 0) return null;
 
-  // Look for venue keywords with context
+  // ENHANCED: Look for venue keywords with FULL SENTENCE context
   for (const keyWord of keyWords) {
-    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyWord)}[^.]{30,150})`, 'gi');
-    const match = paperBody.match(pattern);
-    if (match && match[1]) {
-      const context = match[1].trim();
-      if (context.length > 50 && context.length < 300) {
-        return context;
+    const patterns = [
+      // Full sentence containing venue keyword and citation
+      new RegExp(`([^.]*${escapeRegex(keyWord)}[^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+      // Full sentence containing citation and venue keyword
+      new RegExp(`([^.]*\\[${citationNumber}\\][^.]*${escapeRegex(keyWord)}[^.]*\\.)`, 'gi'),
+      // Full sentence containing just venue keyword (fallback)
+      new RegExp(`([^.]*${escapeRegex(keyWord)}[^.]*\\.)`, 'gi')
+    ];
+
+    for (const pattern of patterns) {
+      const match = paperBody.match(pattern);
+      if (match && match[1]) {
+        const fullSentence = match[1].trim();
+        if (isValidSentence(fullSentence)) {
+          return cleanSentence(fullSentence);
+        }
       }
     }
   }
@@ -853,18 +1019,28 @@ function findContextByVenue(paperBody, venue, citationNumber) {
   return null;
 }
 
-// Helper: Find context by keywords
+// Helper: Find context by keywords - ENHANCED to extract full sentences
 function findContextByKeywords(paperBody, keywords, citationNumber) {
   if (!keywords || keywords.length === 0) return null;
 
-  // Look for multiple keywords appearing together
+  // ENHANCED: Look for keywords with FULL SENTENCE context
   for (const keyword of keywords) {
-    const pattern = new RegExp(`([^.]{30,150}${escapeRegex(keyword)}[^.]{30,150})`, 'gi');
-    const match = paperBody.match(pattern);
-    if (match && match[1]) {
-      const context = match[1].trim();
-      if (context.length > 50 && context.length < 300) {
-        return context;
+    const patterns = [
+      // Full sentence containing keyword and citation
+      new RegExp(`([^.]*${escapeRegex(keyword)}[^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+      // Full sentence containing citation and keyword
+      new RegExp(`([^.]*\\[${citationNumber}\\][^.]*${escapeRegex(keyword)}[^.]*\\.)`, 'gi'),
+      // Full sentence containing just keyword (fallback)
+      new RegExp(`([^.]*${escapeRegex(keyword)}[^.]*\\.)`, 'gi')
+    ];
+
+    for (const pattern of patterns) {
+      const match = paperBody.match(pattern);
+      if (match && match[1]) {
+        const fullSentence = match[1].trim();
+        if (isValidSentence(fullSentence)) {
+          return cleanSentence(fullSentence);
+        }
       }
     }
   }
@@ -872,14 +1048,14 @@ function findContextByKeywords(paperBody, keywords, citationNumber) {
   return null;
 }
 
-// Helper: Find broader context patterns
+// Helper: Find broader context patterns - ENHANCED to extract full sentences
 function findBroaderContext(paperBody, citation, citationNumber) {
-  // Look for sentences that might mention related concepts
+  // ENHANCED: Look for FULL SENTENCES that might mention related concepts
   const broaderPatterns = [
-    // Look for sentences with academic language that might be related
-    /([^.]{50,200}(?:previous|earlier|recent|existing|related|similar|work|study|research|approach|method|technique|algorithm|model|framework|system|analysis|evaluation|comparison|discussion|conclusion|introduction|background|literature|survey|review)[^.]{50,200})/gi,
-    // Look for sentences with citation-like patterns
-    /([^.]{50,200}(?:shows|demonstrates|proves|establishes|found|observed|reported|suggests|indicates|proposes|presents|introduces|develops|implements|evaluates|compares|analyzes|discusses|concludes|reviews|surveys)[^.]{50,200})/gi
+    // Look for full sentences with academic language that might be related
+    /([^.]*(?:previous|earlier|recent|existing|related|similar|work|study|research|approach|method|technique|algorithm|model|framework|system|analysis|evaluation|comparison|discussion|conclusion|introduction|background|literature|survey|review)[^.]*\.)/gi,
+    // Look for full sentences with citation-like patterns
+    /([^.]*(?:shows|demonstrates|proves|establishes|found|observed|reported|suggests|indicates|proposes|presents|introduces|develops|implements|evaluates|compares|analyzes|discusses|concludes|reviews|surveys)[^.]*\.)/gi
   ];
 
   for (const pattern of broaderPatterns) {
@@ -887,9 +1063,9 @@ function findBroaderContext(paperBody, citation, citationNumber) {
     if (matches && matches.length > 0) {
       // Return the first match that seems relevant
       for (const match of matches) {
-        const context = match.trim();
-        if (context.length > 100 && context.length < 400) {
-          return context;
+        const fullSentence = match.trim();
+        if (isValidSentence(fullSentence)) {
+          return cleanSentence(fullSentence);
         }
       }
     }
