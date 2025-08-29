@@ -3,6 +3,7 @@ import { getCitationTreeFromCache, normalizePaperId } from '@/lib/paper_search/p
 import { GoogleGenerativeAI } from "@google/generative-ai"
 import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
+import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
 
 // Helper function to extract text from PDF (full implementation)
 async function extractTextFromPDF(pdfBuffer) {
@@ -1154,46 +1155,36 @@ function levenshteinDistance(str1, str2) {
   return matrix[str2.length][str1.length];
 }
 
-// Helper function to process chunks in parallel
-async function processChunksInParallel(textChunks, arxivId, title) {
-  console.log(`🔄 Processing ${textChunks.length} chunks in parallel`);
+// NEW: Sequential citation processing with intelligent classification
+async function processCitationsSequentially(textChunks, arxivId, title) {
+  console.log(`🚀 NEW: Sequential citation processing with intelligent classification`);
 
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY environment variable not set');
   }
 
-  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
-
-  // Process chunks in parallel with rate limiting
-  const batchSize = 2; // Reduced from 3 to 2 to prevent model overload
+  // First, extract citations from chunks using the existing method
   const allCitations = [];
-
-  for (let i = 0; i < textChunks.length; i += batchSize) {
-    const batch = textChunks.slice(i, i + batchSize);
-    console.log(`🚀 Processing batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(textChunks.length / batchSize)} (chunks ${i + 1}-${i + batch.length})`);
-
-    const batchPromises = batch.map(async (chunk, chunkIndex) => {
-      const actualIndex = i + chunkIndex;
-      return await processSingleChunk(model, chunk, actualIndex, arxivId, title);
-    });
-
+  for (let i = 0; i < textChunks.length; i++) {
+    const chunk = textChunks[i];
+    console.log(`📖 Processing chunk ${i + 1}/${textChunks.length} for citation extraction`);
+    
     try {
-      const batchResults = await Promise.all(batchPromises);
-      allCitations.push(...batchResults.flat());
-
-      // Small delay between batches to respect rate limits
-      if (i + batchSize < textChunks.length) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
+      const citations = await processSingleChunk(null, chunk, i, arxivId, title);
+      allCitations.push(...citations);
     } catch (error) {
-      console.error(`❌ Error processing batch: ${error.message}`);
-      // Continue with other batches
+      console.error(`❌ Error processing chunk ${i + 1}: ${error.message}`);
     }
   }
 
-  console.log(`✅ Extracted ${allCitations.length} citations from all chunks`);
-  return allCitations;
+  console.log(`📚 Extracted ${allCitations.length} citations from chunks`);
+
+  // Now process citations sequentially with intelligent classification
+  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
+  const processedCitations = await processor.processCitationsSequentially(allCitations);
+
+  console.log(`✅ Sequential processing complete: ${processedCitations.length} citations processed`);
+  return processedCitations;
 }
 
 // Helper function to process a single chunk
@@ -1789,8 +1780,8 @@ async function buildCitationTreeFromContent(paperInput) {
 
   if (allCitations.length === 0) {
     console.log(`❌ No citations extracted, falling back to AI-based extraction`);
-    // Fallback to AI-based extraction
-    allCitations = await processChunksInParallel(textChunks, arxivId, title);
+    // Fallback to AI-based extraction using NEW sequential processor
+    allCitations = await processCitationsSequentially(textChunks, arxivId, title);
   } else {
     console.log(`✅ Successfully extracted ${allCitations.length} citations from reference section`);
   }
@@ -1809,13 +1800,14 @@ async function buildCitationTreeFromContent(paperInput) {
   console.log(`🔍 Enriching citations with additional metadata...`);
   const enrichedCitations = await enrichCitationsWithMetadata(uniqueCitations);
 
-  // Step 10: Analyze Semantic Relationships with proper contexts
-  console.log(`🧠 Analyzing semantic relationships between citations and main paper...`);
-  const citationsWithRelationships = await analyzeSemanticRelationships(
-    enrichedCitations,
-    paperMetadata,
-    rawText.substring(0, 2000) // First 2000 chars as context
-  );
+  // Step 10: NEW - Analyze Semantic Relationships using Sequential Intelligent Processing
+  console.log(`🧠 NEW: Analyzing semantic relationships using sequential intelligent processing...`);
+  
+  // Use the new sequential processor for relationship analysis
+  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
+  const citationsWithRelationships = await processor.processCitationsSequentially(enrichedCitations);
+  
+  console.log(`✅ Sequential relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
 
   // Step 10: Create final citation tree structure
   const citationTree = {
