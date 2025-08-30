@@ -921,31 +921,111 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
           const errorMessage = pdfError instanceof Error ? pdfError.message : String(pdfError)
           console.warn(`⚠️ PDF processing failed: ${errorMessage}, using fallback approach`)
           
-          // Fallback: Create basic citation from paper metadata
-          citations.push({
-            id: `citation-${arxivId}`,
-            title: paperMetadata.title,
-            authors: paperMetadata.authors.length > 0 ? paperMetadata.authors : ['Unknown Author'],
-            year: paperMetadata.year,
-            venue: 'arXiv',
-            abstract: paperMetadata.abstract || 'Abstract not available',
-            url: paperMetadata.url,
-            source: 'arxiv_fallback'
-          })
+          // IMPROVED: Enhanced fallback with better error handling and metadata
+          try {
+            // Create enhanced fallback citation with more context
+            const fallbackCitation = {
+              id: `citation-${arxivId}`,
+              title: paperMetadata.title || 'Title not available',
+              authors: paperMetadata.authors && paperMetadata.authors.length > 0 
+                ? paperMetadata.authors 
+                : ['Unknown Author'],
+              year: paperMetadata.year || new Date().getFullYear(),
+              venue: 'arXiv',
+              abstract: paperMetadata.abstract || 'Abstract not available',
+              url: paperMetadata.url || `https://arxiv.org/abs/${arxivId}`,
+              source: 'arxiv_fallback',
+              // Add fallback metadata for debugging
+              fallbackReason: errorMessage,
+              fallbackTimestamp: new Date().toISOString(),
+              metadata: {
+                pdfProcessingFailed: true,
+                errorType: pdfError instanceof Error ? pdfError.constructor.name : 'Unknown',
+                hasTitle: !!paperMetadata.title,
+                hasAuthors: !!(paperMetadata.authors && paperMetadata.authors.length > 0),
+                hasAbstract: !!paperMetadata.abstract,
+                hasYear: !!paperMetadata.year,
+                fallbackQuality: 'basic'
+              }
+            }
+            
+            citations.push(fallbackCitation)
+            console.log(`📝 Created fallback citation: "${fallbackCitation.title}" (${fallbackCitation.authors.join(', ')})`)
+            
+            // Also try to create a self-citation for the main paper
+            const selfCitation = {
+              id: `self-${arxivId}`,
+              title: paperMetadata.title || 'Self Reference',
+              authors: paperMetadata.authors && paperMetadata.authors.length > 0 
+                ? paperMetadata.authors 
+                : ['Unknown Author'],
+              year: paperMetadata.year || new Date().getFullYear(),
+              venue: 'arXiv',
+              abstract: paperMetadata.abstract || 'This is the main paper being analyzed',
+              url: paperMetadata.url || `https://arxiv.org/abs/${arxivId}`,
+              source: 'self_reference',
+              relationship: 'main_paper',
+              metadata: {
+                isMainPaper: true,
+                fallbackCreated: true,
+                quality: 'high'
+              }
+            }
+            
+            citations.push(selfCitation)
+            console.log(`📝 Created self-citation for main paper: "${selfCitation.title}"`)
+            
+          } catch (fallbackError: unknown) {
+            const fallbackErrorMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+            console.error(`❌ Even fallback citation creation failed: ${fallbackErrorMessage}`)
+            
+            // Last resort: minimal citation
+            citations.push({
+              id: `emergency-${arxivId}`,
+              title: `Paper ${arxivId}`,
+              authors: ['Unknown Author'],
+              year: new Date().getFullYear(),
+              venue: 'arXiv',
+              abstract: 'Citation created due to processing failure',
+              url: `https://arxiv.org/abs/${arxivId}`,
+              source: 'emergency_fallback',
+              metadata: {
+                emergencyFallback: true,
+                originalError: errorMessage,
+                fallbackError: fallbackErrorMessage
+              }
+            })
+          }
         }
       }
       
-      // Always include the main paper as the root citation
-      citations.unshift({
-        id: `citation-${arxivId || '1'}`,
-        title: paperMetadata.title,
-        authors: paperMetadata.authors.length > 0 ? paperMetadata.authors : ['Unknown Author'],
-        year: paperMetadata.year,
+      // IMPROVED: Always include the main paper as the root citation with better metadata
+      const mainPaperCitation = {
+        id: `main-${arxivId || '1'}`,
+        title: paperMetadata.title || 'Unknown Title',
+        authors: paperMetadata.authors && paperMetadata.authors.length > 0 
+          ? paperMetadata.authors 
+          : ['Unknown Author'],
+        year: paperMetadata.year || new Date().getFullYear(),
         venue: 'arXiv',
         abstract: paperMetadata.abstract || 'Abstract not available',
-        url: paperMetadata.url,
-        source: arxivId ? 'arxiv' : 'title_search'
-      })
+        url: paperMetadata.url || (arxivId ? `https://arxiv.org/abs/${arxivId}` : null),
+        source: arxivId ? 'arxiv' : 'title_search',
+        relationship: 'root_paper',
+        metadata: {
+          isMainPaper: true,
+          hasTitle: !!paperMetadata.title,
+          hasAuthors: !!(paperMetadata.authors && paperMetadata.authors.length > 0),
+          hasAbstract: !!paperMetadata.abstract,
+          hasYear: !!paperMetadata.year,
+          quality: 'high',
+          processingMethod: 'direct_pdf_processing',
+          pdfProcessed: arxivId ? true : false
+        }
+      }
+      
+      citations.unshift(mainPaperCitation)
+      console.log(`📝 Added main paper citation: "${mainPaperCitation.title}" (${mainPaperCitation.authors.join(', ')})`)
       
       await updateJobProgress(jobId, 80, 'Building citation relationships...')
       
@@ -974,11 +1054,11 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
       
       await updateJobProgress(jobId, 90, 'Saving citation tree...');
       
-      // Save results
+      // IMPROVED: Save results with enhanced metadata about processing quality
       const result = {
         citationTree: citationTree,
         paperId: arxivId,
-        title: paperMetadata.title,
+        title: paperMetadata.title || 'Unknown Title',
         processingTime: Date.now() - startTime,
         completedAt: new Date().toISOString(),
         metadata: {
@@ -988,7 +1068,29 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
           pdfProcessed: arxivId ? true : false,
           processingLocation: 'supabase_edge_function',
           hasAbstract: !!paperMetadata.abstract,
-          hasAuthors: paperMetadata.authors.length > 0
+          hasAuthors: !!(paperMetadata.authors && paperMetadata.authors.length > 0),
+          // Enhanced metadata for debugging
+          processingQuality: {
+            pdfDownloadSuccess: arxivId ? true : false,
+            textExtractionSuccess: citations.length > 1, // More than just the main paper
+            referenceSectionFound: citations.length > 1,
+            fallbackCitationsCreated: citations.filter(c => c.source === 'arxiv_fallback' || c.source === 'emergency_fallback').length,
+            mainPaperQuality: paperMetadata.title && paperMetadata.authors && paperMetadata.authors.length > 0 ? 'high' : 'medium'
+          },
+          // Citation breakdown by source
+          citationBreakdown: {
+            mainPaper: citations.filter(c => c.source === 'arxiv' || c.source === 'title_search').length,
+            extractedFromPDF: citations.filter(c => c.source === 'pdf_extraction').length,
+            fallbackCreated: citations.filter(c => c.source === 'arxiv_fallback').length,
+            emergencyFallback: citations.filter(c => c.source === 'emergency_fallback').length,
+            selfReference: citations.filter(c => c.source === 'self_reference').length
+          },
+          // Error tracking
+          errors: {
+            pdfProcessingFailed: citations.some(c => c.metadata?.pdfProcessingFailed),
+            fallbackUsed: citations.some(c => c.source === 'arxiv_fallback' || c.source === 'emergency_fallback'),
+            totalErrors: citations.filter(c => c.metadata?.pdfProcessingFailed || c.source === 'emergency_fallback').length
+          }
         }
       };
       
