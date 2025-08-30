@@ -8,14 +8,23 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 // Helper function to update job progress
 async function updateJobProgress(jobId, progress, message) {
   try {
-    const { error } = await supabaseAdmin
-      .from('citation_jobs')
-      .update({
-        progress: progress,
-        status_message: message
-        // Removed 'last_updated' column that doesn't exist in schema
-      })
-      .eq('id', jobId);
+    // Note: progress and status_message columns don't exist in schema
+    // We'll just log to console for now
+    console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`);
+    
+    // Only update status if it's a significant change
+    if (progress === 100) {
+      const { error } = await supabaseAdmin
+        .from('citation_jobs')
+        .update({
+          status: 'complete'
+        })
+        .eq('id', jobId);
+      
+      if (error) {
+        console.warn(`⚠️ Failed to update job status for job ${jobId}:`, error.message);
+      }
+    }
     
     if (error) {
       console.warn(`⚠️ Failed to update progress for job ${jobId}:`, error.message);
