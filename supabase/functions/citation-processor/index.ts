@@ -181,71 +181,89 @@ async function enrichCitationsWithContext(citations: any[], pdfText: string): Pr
 
 async function searchArxivByTitle(title: string): Promise<string | null> {
   try {
-    console.log(`🔍 Searching arXiv for title: "${title}"`)
-    
-    // Try multiple search approaches for better compatibility
-    const searchQueries = [
-      `ti:"${encodeURIComponent(title)}"`,
-      `ti:"${encodeURIComponent(title.split(' ').slice(0, 5).join(' '))}"`, // First 5 words
-      `ti:"${encodeURIComponent(title.split(' ').slice(0, 3).join(' '))}"`  // First 3 words
-    ]
-    
-    for (const searchQuery of searchQueries) {
+    // Clean the title - remove line breaks, extra whitespace, and normalize (EXACTLY like your working code)
+    const cleanTitle = title
+      .replace(/\n/g, ' ')  // Replace line breaks with spaces
+      .replace(/\s+/g, ' ') // Normalize multiple spaces to single space
+      .trim();
+
+    console.log(`🔍 Original title: "${title}"`);
+    console.log(`🧹 Cleaned title: "${cleanTitle}"`);
+
+    // Try multiple search strategies (EXACTLY like your working code)
+    const searchStrategies = [
+      // 1. Exact title search
+      `ti:"${cleanTitle}"`,
+      // 2. All words search (more flexible)
+      `all:"${cleanTitle}"`,
+      // 3. Search without quotes (even more flexible)
+      `ti:${cleanTitle.replace(/[:"]/g, '')}`,
+      // 4. Key words in title (OR logic for flexibility)
+      `ti:(${cleanTitle.split(/\s+/).slice(0, 4).join(' OR ')})`,
+      // 5. Abstract search with key words
+      `abs:(${cleanTitle.split(/\s+/).slice(0, 4).join(' OR ')})`
+    ];
+
+    for (let i = 0; i < searchStrategies.length; i++) {
+      const searchQuery = searchStrategies[i];
+      const encodedQuery = encodeURIComponent(searchQuery);
+      // Use HTTP like your working code (not HTTPS)
+      const arxivSearchUrl = `http://export.arxiv.org/api/query?search_query=${encodedQuery}&start=0&max_results=10`;
+
+      console.log(`📡 ArXiv search strategy ${i + 1}: ${searchQuery}`);
+      console.log(`📡 ArXiv search URL: ${arxivSearchUrl}`);
+
       try {
-        console.log(`🔍 Trying search query: ${searchQuery}`)
+        const response = await fetch(arxivSearchUrl, {
+          signal: AbortSignal.timeout(15000) // 15 second timeout for each search (like your code)
+        });
         
-        // Use HTTPS instead of HTTP for better Supabase compatibility
-        const searchUrl = `https://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=10&sortBy=relevance&sortOrder=descending`
-        
-        console.log(`🔗 Search URL: ${searchUrl}`)
-        
-        const searchResponse = await fetch(searchUrl, {
-          signal: AbortSignal.timeout(30000), // 30 second timeout
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; CitationProcessor/1.0)'
+        if (!response.ok) {
+          console.error(`❌ ArXiv search failed: ${response.status}`);
+          continue; // Try next strategy
+        }
+
+        const xml = await response.text();
+        console.log(`📄 ArXiv search response received (${xml.length} chars)`);
+
+        // Extract entries from XML using your exact pattern
+        const entryMatches = xml.match(/<entry>(.*?)<\/entry>/gs);
+        if (!entryMatches || entryMatches.length === 0) {
+          console.log(`❌ No papers found with strategy ${i + 1}: "${searchQuery}"`);
+          continue; // Try next strategy
+        }
+
+        console.log(`📚 Found ${entryMatches.length} potential matches with strategy ${i + 1}`);
+
+        // Look for the best match (like your working code)
+        for (let j = 0; j < entryMatches.length; j++) {
+          const entry = entryMatches[j];
+          
+          // Extract arXiv ID from entry using your exact pattern
+          const idMatch = entry.match(/<id>http:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/);
+          if (idMatch) {
+            const arxivId = idMatch[1];
+            console.log(`✅ Found arXiv ID from strategy ${i + 1}: ${arxivId}`);
+            return arxivId;
           }
-        })
-        
-        if (!searchResponse.ok) {
-          console.warn(`⚠️ Search failed with status: ${searchResponse.status}`)
-          continue // Try next search query
         }
-        
-        const searchXml = await searchResponse.text()
-        console.log(`📄 Search response length: ${searchXml.length} characters`)
-        
-        // Extract arXiv ID from search results (multiple patterns)
-        const idMatch = searchXml.match(/<id>https?:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/)
-        if (idMatch) {
-          const arxivId = idMatch[1]
-          console.log(`✅ Found arXiv ID from search: ${arxivId}`)
-          return arxivId
-        }
-        
-        // Try alternative pattern
-        const altMatch = searchXml.match(/arxiv\.org\/abs\/(\d{4}\.\d{4,5})/)
-        if (altMatch) {
-          const arxivId = altMatch[1]
-          console.log(`✅ Found arXiv ID (alternative pattern): ${arxivId}`)
-          return arxivId
-        }
-        
-        console.log(`⚠️ No arXiv ID found in search results for: ${searchQuery}`)
-        
+
+        console.log(`⚠️ No arXiv ID found in entries for strategy ${i + 1}`);
+
       } catch (searchError: unknown) {
-        const errorMessage = searchError instanceof Error ? searchError.message : String(searchError)
-        console.warn(`⚠️ Search attempt failed for "${searchQuery}": ${errorMessage}`)
-        continue // Try next search query
+        const errorMessage = searchError instanceof Error ? searchError.message : String(searchError);
+        console.warn(`⚠️ Search attempt failed for strategy ${i + 1}: ${errorMessage}`);
+        continue; // Try next strategy
       }
     }
-    
-    console.log(`❌ All search attempts failed`)
-    return null
-    
+
+    console.log(`❌ All search strategies failed`);
+    return null;
+
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error)
-    console.error(`❌ ArXiv search failed: ${errorMessage}`)
-    return null
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.error(`❌ ArXiv search completely failed: ${errorMessage}`);
+    return null;
   }
 }
 
@@ -317,7 +335,7 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
         try {
           const metadataUrl = `http://export.arxiv.org/api/query?id_list=${arxivId}`;
           const metadataResponse = await fetch(metadataUrl, {
-            signal: AbortSignal.timeout(30000) // 30 second timeout for metadata
+            signal: AbortSignal.timeout(15000) // 15 second timeout for metadata (like your working code)
           });
           
           if (metadataResponse.ok) {
