@@ -34,7 +34,7 @@ async function extractTextFromPDF(pdfBuffer) {
 
 // Helper function to find and extract reference section
 // COMPLETELY NEW: Dynamic citation extraction with 3-phase approach
-function findRealReferenceSection(text) {
+export function findRealReferenceSection(text) {
   console.log('🔍 PHASE 1: Dynamic reference section detection...');
 
   // Step 1: Find all citation numbers in the document to know the range
@@ -1635,7 +1635,7 @@ async function searchForArxivId(title) {
 }
 
 // New proper citation tree building function following the workflow diagrams
-async function buildCitationTreeFromContent(paperInput) {
+export async function buildCitationTreeFromContent(paperInput) {
   console.log(`🌳 Building citation tree for: "${paperInput}"`);
 
   // Step 1: Extract or find arXiv ID
