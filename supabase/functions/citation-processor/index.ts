@@ -370,11 +370,51 @@ async function searchArxivByTitle(title: string): Promise<string | null> {
         for (let j = 0; j < entryMatches.length; j++) {
           const entry = entryMatches[j];
           
-          // Extract arXiv ID from entry using your exact pattern
-          const idMatch = entry.match(/<id>http:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/);
-          if (idMatch) {
-            const arxivId = idMatch[1];
-            console.log(`✅ Found arXiv ID from strategy ${i + 1}: ${arxivId}`);
+          console.log(`🔍 Examining entry ${j + 1}: ${entry.substring(0, 200)}...`);
+          
+          // Try multiple ID extraction patterns
+          let arxivId = null;
+          
+          // Pattern 1: Standard ID format
+          const idMatch1 = entry.match(/<id>http:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/);
+          if (idMatch1) {
+            arxivId = idMatch1[1];
+            console.log(`✅ Found arXiv ID (pattern 1): ${arxivId}`);
+          }
+          
+          // Pattern 2: Alternative ID format
+          if (!arxivId) {
+            const idMatch2 = entry.match(/<id>https:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/);
+            if (idMatch2) {
+              arxivId = idMatch2[1];
+              console.log(`✅ Found arXiv ID (pattern 2): ${arxivId}`);
+            }
+          }
+          
+          // Pattern 3: Just the ID number anywhere in the entry
+          if (!arxivId) {
+            const idMatch3 = entry.match(/(\d{4}\.\d{4,5})/);
+            if (idMatch3) {
+              arxivId = idMatch3[1];
+              console.log(`✅ Found arXiv ID (pattern 3): ${arxivId}`);
+            }
+          }
+          
+          // Pattern 4: Look for arXiv ID in title or other fields
+          if (!arxivId) {
+            const titleMatch = entry.match(/<title[^>]*>(.*?)<\/title>/);
+            if (titleMatch) {
+              const titleText = titleMatch[1];
+              const idInTitle = titleText.match(/(\d{4}\.\d{4,5})/);
+              if (idInTitle) {
+                arxivId = idInTitle[1];
+                console.log(`✅ Found arXiv ID in title: ${arxivId}`);
+              }
+            }
+          }
+          
+          if (arxivId) {
+            console.log(`🎯 Successfully extracted arXiv ID: ${arxivId} from strategy ${i + 1}`);
             return arxivId;
           }
         }
