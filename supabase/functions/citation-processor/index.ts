@@ -97,15 +97,23 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...')
     
     // Use your deployed Next.js API directly
-    const baseUrl = 'https://your-app.vercel.app' // TODO: Replace with your actual Vercel URL
+    const baseUrl = 'https://app.cicadus.com' // Your actual production domain
     const searchQuery = paperId || title
+    
+    // Ensure we have a meaningful search query
+    if (!searchQuery || searchQuery.trim() === '') {
+      throw new Error('No valid search query or paper ID provided')
+    }
+    
+    console.log(`🔍 Using search query: "${searchQuery}" (paperId: ${paperId}, title: "${title}")`)
     
     await updateJobProgress(jobId, 20, 'Preparing citation tree API call...')
     
     // Call your existing citation tree API - this will download PDF and extract citations
-    console.log(`🌐 Calling real citation tree API for: ${searchQuery}`)
+    console.log(`🌐 Calling real citation tree API for: "${searchQuery}"`)
+    console.log(`🔗 API URL: ${baseUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`)
     
-    await updateJobProgress(jobId, 30, 'Downloading PDF and extracting citations...')
+    await updateJobProgress(jobId, 30, `Downloading PDF and extracting citations for: "${searchQuery}"...`)
     
     try {
       // Call your existing citation tree API endpoint from app/api/citations/tree/route.js
@@ -167,6 +175,9 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
       await updateJobProgress(jobId, 40, 'Using fallback citation processing...');
       
       // Try to call your existing citation processing endpoint
+      console.log(`🔄 Fallback: Calling semantic API for: "${searchQuery}"`)
+      console.log(`🔗 Fallback API URL: ${baseUrl}/api/citations/semantic?id=${encodeURIComponent(searchQuery)}`)
+      
       const fallbackResponse = await fetch(`${baseUrl}/api/citations/semantic?id=${encodeURIComponent(searchQuery)}`, {
         method: 'GET',
         headers: {
@@ -410,3 +421,4 @@ serve(async (req: Request) => {
       )
   }
 })
+ 
