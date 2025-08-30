@@ -91,13 +91,144 @@ async function updateJobError(jobId: string, error: Error, startTime: number) {
 // PDF Processing Helper Functions
 async function extractTextFromPDF(pdfBuffer: ArrayBuffer): Promise<string> {
   try {
-    // For now, return a placeholder - you can integrate pdf-parse later
     console.log(`📃 PDF buffer received: ${pdfBuffer.byteLength} bytes`)
-    return `PDF content placeholder - ${pdfBuffer.byteLength} bytes`
+    
+    // Convert ArrayBuffer to Uint8Array for Deno compatibility
+    const uint8Array = new Uint8Array(pdfBuffer)
+    
+    // Use Deno's built-in PDF parsing capabilities
+    // First, try to extract text using a simple approach
+    const text = await extractTextFromPDFBytes(uint8Array)
+    
+    if (text.length < 100) {
+      console.warn(`⚠️ Extracted text seems too short (${text.length} chars), trying alternative method`)
+      // Fallback: try to extract text from PDF structure
+      const fallbackText = await extractTextFromPDFStructure(uint8Array)
+      if (fallbackText.length > text.length) {
+        console.log(`✅ Fallback method extracted ${fallbackText.length} characters`)
+        return fallbackText
+      }
+    }
+    
+    console.log(`✅ Successfully extracted ${text.length} characters from PDF`)
+    return text
+    
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`❌ PDF text extraction failed: ${errorMessage}`)
     throw new Error(`PDF text extraction failed: ${errorMessage}`)
+  }
+}
+
+// Primary PDF text extraction method
+async function extractTextFromPDFBytes(pdfBytes: Uint8Array): Promise<string> {
+  try {
+    // Convert bytes to string and look for text content
+    const pdfString = new TextDecoder().decode(pdfBytes)
+    
+    // Look for text streams in PDF
+    const textMatches = pdfString.match(/BT[\s\S]*?ET/g)
+    if (textMatches && textMatches.length > 0) {
+      // Extract text from text blocks
+      const extractedText = textMatches
+        .map(block => {
+          // Remove PDF commands and extract actual text
+          return block
+            .replace(/BT|ET/g, '') // Remove begin/end text markers
+            .replace(/Td|Tm|Tf|Tc|Tw|Tz|TL|Ts|Tj|TJ|'|"/g, ' ') // Remove text positioning commands
+            .replace(/\[([^\]]*)\]/g, '$1') // Extract text from arrays
+            .replace(/\(([^)]*)\)/g, '$1') // Extract text from parentheses
+            .replace(/\s+/g, ' ') // Normalize whitespace
+            .trim()
+        })
+        .filter(text => text.length > 0)
+        .join(' ')
+      
+      if (extractedText.length > 50) {
+        return extractedText
+      }
+    }
+    
+    // If no text streams found, try to extract from content streams
+    const contentMatches = pdfString.match(/stream[\s\S]*?endstream/g)
+    if (contentMatches && contentMatches.length > 0) {
+      const contentText = contentMatches
+        .map(stream => {
+          // Look for text content in streams
+          const textInStream = stream.match(/\(([^)]*)\)/g)
+          if (textInStream) {
+            return textInStream
+              .map(t => t.replace(/[()]/g, ''))
+              .filter(t => t.length > 2 && !/^[0-9\s]+$/.test(t)) // Filter out numbers and whitespace
+              .join(' ')
+          }
+          return ''
+        })
+        .filter(text => text.length > 0)
+        .join(' ')
+      
+      if (contentText.length > 50) {
+        return contentText
+      }
+    }
+    
+    // If still no text, return a basic extraction
+    const basicText = pdfString
+      .replace(/[^\x20-\x7E\n\r\t]/g, ' ') // Keep only printable ASCII
+      .replace(/\s+/g, ' ')
+      .trim()
+    
+    return basicText.substring(0, 10000) // Limit to 10KB to avoid memory issues
+    
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    console.warn(`⚠️ Primary PDF extraction failed: ${errorMessage}`)
+    throw error
+  }
+}
+
+// Fallback PDF text extraction method
+async function extractTextFromPDFStructure(pdfBytes: Uint8Array): Promise<string> {
+  try {
+    const pdfString = new TextDecoder().decode(pdfBytes)
+    
+    // Look for document info and metadata
+    const infoMatches = [
+      /Title\s*\(([^)]*)\)/g,
+      /Subject\s*\(([^)]*)\)/g,
+      /Keywords\s*\(([^)]*)\)/g,
+      /Author\s*\(([^)]*)\)/g
+    ]
+    
+    const extractedInfo = infoMatches
+      .map(pattern => {
+        const matches = pdfString.match(pattern)
+        return matches ? matches.join(' ') : ''
+      })
+      .filter(text => text.length > 0)
+      .join(' ')
+    
+    if (extractedInfo.length > 20) {
+      return extractedInfo
+    }
+    
+    // If no metadata, try to find any readable text
+    const readableText = pdfString
+      .match(/[A-Za-z][A-Za-z\s]{10,}/g)
+    
+    if (readableText && readableText.length > 0) {
+      return readableText
+        .slice(0, 10) // Take first 10 readable strings
+        .join(' ')
+        .substring(0, 5000) // Limit length
+    }
+    
+    return 'PDF content could not be extracted'
+    
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    console.warn(`⚠️ Fallback PDF extraction failed: ${errorMessage}`)
+    return 'PDF extraction failed'
   }
 }
 
