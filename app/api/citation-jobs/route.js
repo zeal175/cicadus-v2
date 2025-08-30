@@ -213,32 +213,94 @@ export async function GET(request) {
  * This will be enhanced to use your preferred queue system
  */
 async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null) {
-  // For now, use a simple API call to start processing
-  // In production, you might want to use a proper queue like Bull/BullMQ, AWS SQS, etc.
-  
-  // Use IPv4 localhost for internal calls to avoid connection issues
-  let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-  
-  // Ensure we use IPv4 localhost in development
-  if (baseUrl.includes('localhost')) {
-    baseUrl = baseUrl.replace('localhost', '127.0.0.1');
-  }
-  
-  // Call the background processor endpoint
-  const response = await fetch(`${baseUrl}/api/citation-jobs/process`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, // Service role for internal calls
-      'X-Internal-Request': 'true' // Mark as internal request to bypass auth middleware
-    },
-    body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
-  });
+  try {
+    // Simple logic: always use local processing for now to avoid confusion
+    // TODO: Implement proper production detection when deploying
+    const useLocalProcessing = true;
+    
+    console.log(`🔍 Using local processing: ${useLocalProcessing}`);
+    
+    if (!useLocalProcessing) {
+      // True production: try Edge Runtime first, then fall back to standard processing
+      console.log(`🚀 Triggering production background processing for job ${jobId}`);
+      
+      try {
+        // Option 1: Try Vercel's Edge Runtime for longer processing
+        const edgeUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process-edge`;
+        
+        const response = await fetch(edgeUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+            'X-Internal-Request': 'true'
+          },
+          body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+        });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Failed to trigger processing: ${response.status} ${response.statusText} - ${errorText}`);
-  }
+        if (response.ok) {
+          console.log(`✅ Edge Runtime processing started successfully for job ${jobId}`);
+          return response.json();
+        } else {
+          console.warn(`⚠️ Edge Runtime failed (${response.status}), falling back to standard processing`);
+          throw new Error(`Edge Runtime failed: ${response.status}`);
+        }
+      } catch (edgeError) {
+        console.log(`🔄 Edge Runtime failed, falling back to standard processing:`, edgeError.message);
+        
+        // Fallback to standard processing endpoint
+        const standardUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process`;
+        
+        const fallbackResponse = await fetch(standardUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+            'X-Internal-Request': 'true'
+          },
+          body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+        });
 
-  return response.json();
+        if (!fallbackResponse.ok) {
+          const errorText = await fallbackResponse.text();
+          throw new Error(`Fallback processing failed: ${fallbackResponse.status} ${fallbackResponse.statusText} - ${errorText}`);
+        }
+
+        console.log(`✅ Standard processing started successfully for job ${jobId}`);
+        return fallbackResponse.json();
+      }
+    } else {
+      // Local development or production build running locally
+      console.log(`🚀 Triggering local background processing for job ${jobId} (NODE_ENV: ${process.env.NODE_ENV}, URL: ${process.env.NEXT_PUBLIC_SITE_URL || 'not set'})`);
+      
+      // Use IPv4 localhost for internal calls to avoid connection issues
+      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+      
+      // Ensure we use IPv4 localhost in development
+      if (baseUrl.includes('localhost')) {
+        baseUrl = baseUrl.replace('localhost', '127.0.0.1');
+      }
+      
+      // Call the background processor endpoint
+      const response = await fetch(`${baseUrl}/api/citation-jobs/process`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+          'X-Internal-Request': 'true'
+        },
+        body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Failed to trigger processing: ${response.status} ${response.statusText} - ${errorText}`);
+      }
+
+      return response.json();
+    }
+  } catch (error) {
+    console.error(`❌ Failed to trigger background processing for job ${jobId}:`, error);
+    throw error;
+  }
 }

@@ -10,6 +10,12 @@
       },
       "app/api/research/edge/route.js": {
         "maxDuration": 30
+      },
+      "app/api/citation-jobs/process/route.js": {
+        "maxDuration": 60
+      },
+      "app/api/citation-jobs/process-edge/route.js": {
+        "maxDuration": 300
       }
     },
     "crons": [
