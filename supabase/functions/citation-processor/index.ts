@@ -179,6 +179,76 @@ async function enrichCitationsWithContext(citations: any[], pdfText: string): Pr
   }
 }
 
+async function searchArxivByTitle(title: string): Promise<string | null> {
+  try {
+    console.log(`🔍 Searching arXiv for title: "${title}"`)
+    
+    // Try multiple search approaches for better compatibility
+    const searchQueries = [
+      `ti:"${encodeURIComponent(title)}"`,
+      `ti:"${encodeURIComponent(title.split(' ').slice(0, 5).join(' '))}"`, // First 5 words
+      `ti:"${encodeURIComponent(title.split(' ').slice(0, 3).join(' '))}"`  // First 3 words
+    ]
+    
+    for (const searchQuery of searchQueries) {
+      try {
+        console.log(`🔍 Trying search query: ${searchQuery}`)
+        
+        // Use HTTPS instead of HTTP for better Supabase compatibility
+        const searchUrl = `https://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=10&sortBy=relevance&sortOrder=descending`
+        
+        console.log(`🔗 Search URL: ${searchUrl}`)
+        
+        const searchResponse = await fetch(searchUrl, {
+          signal: AbortSignal.timeout(30000), // 30 second timeout
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; CitationProcessor/1.0)'
+          }
+        })
+        
+        if (!searchResponse.ok) {
+          console.warn(`⚠️ Search failed with status: ${searchResponse.status}`)
+          continue // Try next search query
+        }
+        
+        const searchXml = await searchResponse.text()
+        console.log(`📄 Search response length: ${searchXml.length} characters`)
+        
+        // Extract arXiv ID from search results (multiple patterns)
+        const idMatch = searchXml.match(/<id>https?:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})<\/id>/)
+        if (idMatch) {
+          const arxivId = idMatch[1]
+          console.log(`✅ Found arXiv ID from search: ${arxivId}`)
+          return arxivId
+        }
+        
+        // Try alternative pattern
+        const altMatch = searchXml.match(/arxiv\.org\/abs\/(\d{4}\.\d{4,5})/)
+        if (altMatch) {
+          const arxivId = altMatch[1]
+          console.log(`✅ Found arXiv ID (alternative pattern): ${arxivId}`)
+          return arxivId
+        }
+        
+        console.log(`⚠️ No arXiv ID found in search results for: ${searchQuery}`)
+        
+      } catch (searchError: unknown) {
+        const errorMessage = searchError instanceof Error ? searchError.message : String(searchError)
+        console.warn(`⚠️ Search attempt failed for "${searchQuery}": ${errorMessage}`)
+        continue // Try next search query
+      }
+    }
+    
+    console.log(`❌ All search attempts failed`)
+    return null
+    
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    console.error(`❌ ArXiv search failed: ${errorMessage}`)
+    return null
+  }
+}
+
 // Process citation tree job using DIRECT PDF processing (no Vercel timeout issues)
 async function processCitationTreeJob(jobId: string, title: string, paperId?: string) {
   const startTime = Date.now()
@@ -221,8 +291,14 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
           console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
         } else {
           console.log(`🔍 No arXiv ID found, searching for paper: "${searchQuery}"`);
-          // For now, use the title as-is - you can implement arXiv search later
-          arxivId = null;
+          // Search arXiv by title to find the actual arXiv ID
+          arxivId = await searchArxivByTitle(searchQuery);
+          if (arxivId) {
+            console.log(`✅ Found arXiv ID from title search: ${arxivId}`);
+          } else {
+            console.log(`⚠️ Could not find arXiv ID for: "${searchQuery}"`);
+            arxivId = null;
+          }
         }
       }
       
