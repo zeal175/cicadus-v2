@@ -25,12 +25,6 @@ async function updateJobProgress(jobId, progress, message) {
         console.warn(`⚠️ Failed to update job status for job ${jobId}:`, error.message);
       }
     }
-    
-    if (error) {
-      console.warn(`⚠️ Failed to update progress for job ${jobId}:`, error.message);
-    } else {
-      console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`);
-    }
   } catch (error) {
     console.warn(`⚠️ Error updating job progress:`, error.message);
   }
@@ -266,9 +260,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     // Update progress
     await updateJobProgress(jobId, 20, 'Preparing citation tree generation...');
     
-    // Use configurable timeout from job config
-    const jobTimeout = getJobTimeout('citationTree');
-    console.log(`⏱️ Job timeout set to: ${jobTimeout}ms (${Math.round(jobTimeout/60000)} minutes)`);
+    // No timeout needed for direct processing - runs in background
+    console.log(`⏱️ Direct processing - no timeout limit`);
     
     // Update progress before processing
     await updateJobProgress(jobId, 30, 'Generating citation tree...');
@@ -288,8 +281,37 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       } else {
         // It's a paper title, we need to search for it first
         console.log(`🔍 Using paper title for citation tree: "${searchQuery}"`);
-        // For now, fall back to API method for paper titles since getCitationTreeFromCache expects ArXiv IDs
-        throw new Error('Paper title search not yet implemented in direct processing - falling back to API method');
+        
+        // DIRECT PROCESSING: Import and use the paper search logic directly
+        // This avoids the internal API call timeout issue
+        try {
+          const { getPaperResults } = await import('@/lib/paper_search/aggregator');
+          
+          // Search for papers with this title
+          console.log(`🔍 Searching for papers with title: "${searchQuery}"`);
+          const searchResults = await getPaperResults(searchQuery);
+          
+          if (!searchResults || searchResults.length === 0) {
+            throw new Error('No papers found for the given title');
+          }
+          
+          console.log(`✅ Found ${searchResults.length} papers for title search`);
+          
+          // Use the first result to build citation tree
+          const firstPaper = searchResults[0];
+          console.log(`🔍 Using first result for citation tree: "${firstPaper.title}"`);
+          
+          // Now get citation tree for this paper
+          citationTree = await getCitationTreeFromCache(firstPaper.id || firstPaper.arxivId);
+          
+          if (!citationTree) {
+            throw new Error('Failed to generate citation tree from search results');
+          }
+          
+        } catch (searchError) {
+          console.error(`❌ Paper search failed:`, searchError);
+          throw new Error(`Paper search failed: ${searchError.message}`);
+        }
       }
       
       if (!citationTree) {
@@ -352,103 +374,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
       console.log(`🎉 Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
       
-    } catch (importError) {
-      console.error(`❌ Failed to process citation tree directly:`, importError);
-      
-      // Fallback: Try to use the existing API but with proper error handling
-      console.log(`🔄 Falling back to API call method...`);
-      
-      // Use IPv4 localhost for internal calls to avoid connection issues
-      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-      
-      // Ensure we use IPv4 localhost in development
-      if (baseUrl.includes('localhost')) {
-        baseUrl = baseUrl.replace('localhost', '127.0.0.1');
-      }
-      
-      // Call the citation tree API with timeout
-      console.log(`🌐 Calling citation tree API: ${baseUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`);
-      
-      const citationResponse = await fetch(`${baseUrl}/api/citations/tree?search=${encodeURIComponent(searchQuery)}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Internal-Request': 'true'
-        },
-        signal: AbortSignal.timeout(jobTimeout),
-      });
-      
-      if (!citationResponse.ok) {
-        const errorData = await citationResponse.json().catch(() => ({}));
-        console.error(`❌ Citation tree API failed: ${citationResponse.status} - ${JSON.stringify(errorData)}`);
-        throw new Error(errorData.error || `Citation tree API failed with status ${citationResponse.status}`);
-      }
-      
-      // Update progress after successful API call
-      await updateJobProgress(jobId, 60, 'Citation tree API call successful, processing response...');
-      
-      console.log(`✅ Citation tree API response received successfully`);
-      const responseData = await citationResponse.json();
-      console.log(`📊 Response data keys: ${Object.keys(responseData).join(', ')}`);
-      
-      const { tree: citationTree } = responseData;
-      
-      if (!citationTree) {
-        throw new Error('No citation tree returned from API');
-      }
-
-      console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
-      
-      // Update progress with citation count
-      const citationCount = citationTree.children?.length || 0;
-      await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`);
-      
-      // Check if we need to chunk the job for very large citation trees
-      if (citationCount > JOB_CONFIG.limits.maxCitations) {
-        console.log(`⚠️ Large citation tree detected (${citationCount} citations), processing in chunks...`);
-        await updateJobProgress(jobId, 85, `Large citation tree detected, processing in chunks...`);
-        
-        // Process citations in chunks to avoid timeouts
-        const chunkedTree = await processLargeCitationTree(citationTree, jobId);
-        citationTree = chunkedTree;
-      }
-      
-      // Update progress before saving
-      await updateJobProgress(jobId, 90, 'Saving citation tree results...');
-      
-      // Save citation tree results
-      const finalResult = {
-        citationTree,
-        paperId,
-        title,
-        processingTime: Date.now() - startTime,
-        completedAt: new Date().toISOString(),
-        metadata: {
-          totalCitations: citationTree.children?.length || 0,
-          paperSource: paperId && paperId.match(/\d{4}\.\d{4,5}/) ? 'arxiv' : 'other',
-          processingMethod: 'api_fallback'
-        }
-      };
-
-      // Sanitize the result to prevent Unicode escape sequence errors
-      const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
-      console.log(`🧹 Sanitized citation data for storage`);
-      
-      const { error: finalUpdateError } = await supabaseAdmin
-        .from('citation_jobs')
-        .update({
-          status: 'complete',
-          result_json: sanitizedResult
-        })
-        .eq('id', jobId);
-
-      if (finalUpdateError) {
-        throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
-      }
-
-      // Final progress update
-      await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
-      console.log(`🎉 Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
+    } catch (processingError) {
+      console.error(`❌ Citation tree processing failed:`, processingError);
+      await updateJobError(jobId, processingError, startTime);
     }
 
   } catch (error) {

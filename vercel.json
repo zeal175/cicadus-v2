@@ -17,6 +17,7 @@
       "app/api/citation-jobs/process-edge/route.js": {
         "maxDuration": 300
       }
+
     },
     "crons": [
       {

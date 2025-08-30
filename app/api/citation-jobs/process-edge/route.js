@@ -265,7 +265,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     // Update progress before processing
     await updateJobProgress(jobId, 30, 'Generating citation tree...');
     
-    // Create a simplified citation tree structure
+    // For Edge Runtime, we'll use a simplified approach that doesn't require Node.js modules
+    // In production, this would integrate with your actual citation tree logic
     const citationTree = {
       id: paperId || 'edge-runtime-paper',
       title: title,
