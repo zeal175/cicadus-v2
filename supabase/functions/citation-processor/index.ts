@@ -263,31 +263,49 @@ function findRealReferenceSection(text: string): { section: string; startPos: nu
 
 function parseCitationsFromText(referenceSection: string): any[] {
   try {
-    // Simple citation parsing - you can enhance this with your existing logic
+    console.log(`🔍 Parsing citations from reference section (${referenceSection.length} characters)`)
+    
     const citations: any[] = []
     const lines = referenceSection.split('\n')
     
     let citationCount = 0
-    for (const line of lines) {
-      if (line.trim() && (line.includes('[') || line.includes('(') || /^\d+\./.test(line))) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim()
+      
+      // Skip empty lines and headers
+      if (!line || line.length < 10) continue
+      
+      // Check if this line looks like a citation
+      const isCitation = (
+        line.includes('[') || 
+        line.includes('(') || 
+        /^\d+\./.test(line) ||
+        /^\[?\d+\]?/.test(line) ||
+        /^\(?\d+\)?/.test(line) ||
+        /[A-Z][a-z]+,\s+[A-Z]/.test(line) || // Author, A.
+        /et\s+al\./i.test(line) || // et al.
+        /^\d{4}\./.test(line) || // Year at start
+        /\.\s*\d{4}/.test(line) // Year at end
+      )
+      
+      if (isCitation) {
         citationCount++
-        citations.push({
-          id: `extracted-${citationCount}`,
-          title: line.trim().substring(0, 100),
-          authors: ['Extracted Author'],
-          year: new Date().getFullYear(),
-          venue: 'Extracted Venue',
-          abstract: 'Extracted from PDF reference section',
-          url: null,
-          source: 'pdf_extraction'
-        })
         
-        if (citationCount >= 20) break // Limit to prevent excessive processing
+        // Extract citation components
+        const citation = extractCitationComponents(line, citationCount)
+        
+        if (citation.title && citation.title.length > 10) {
+          citations.push(citation)
+          console.log(`📝 Citation ${citationCount}: ${citation.title.substring(0, 60)}...`)
+        }
+        
+        if (citationCount >= 50) break // Limit to prevent excessive processing
       }
     }
     
-    console.log(`📚 Parsed ${citations.length} citations from reference section`)
+    console.log(`📚 Successfully parsed ${citations.length} citations from reference section`)
     return citations
+    
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`❌ Citation parsing failed: ${errorMessage}`)
@@ -295,18 +313,173 @@ function parseCitationsFromText(referenceSection: string): any[] {
   }
 }
 
+// Helper function to extract citation components
+function extractCitationComponents(line: string, citationNumber: number): any {
+  try {
+    // Remove citation markers
+    let cleanLine = line
+      .replace(/^\[?\d+\]?\s*/, '') // Remove [1] or 1. at start
+      .replace(/^\(?\d+\)?\s*/, '') // Remove (1) at start
+      .trim()
+    
+    // Extract year (look for 4-digit years)
+    const yearMatch = cleanLine.match(/(\d{4})/)
+    const year = yearMatch ? parseInt(yearMatch[1]) : new Date().getFullYear()
+    
+    // Extract authors (look for patterns like "Author, A." or "Author et al.")
+    const authors: string[] = []
+    const authorPatterns = [
+      /([A-Z][a-z]+,\s+[A-Z]\.?)/g, // Author, A.
+      /([A-Z][a-z]+\s+[A-Z][a-z]+)/g, // Author Author
+      /([A-Z][a-z]+)/g // Single author
+    ]
+    
+    for (const pattern of authorPatterns) {
+      const matches = cleanLine.match(pattern)
+      if (matches) {
+        authors.push(...matches.slice(0, 3)) // Limit to first 3 authors
+        break
+      }
+    }
+    
+    // Extract title (everything between authors and year, or first 100 chars)
+    let title = cleanLine
+      .replace(/et\s+al\./gi, '') // Remove "et al."
+      .replace(/\d{4}/, '') // Remove year
+      .replace(/[A-Z][a-z]+,\s*[A-Z]\.?/g, '') // Remove author patterns
+      .replace(/\s+/g, ' ') // Normalize whitespace
+      .trim()
+    
+    // If title is too short, use the original line
+    if (title.length < 10) {
+      title = cleanLine.substring(0, 100)
+    }
+    
+    // Extract venue (look for patterns like "Journal Name" or "Conference Name")
+    const venuePatterns = [
+      /in\s+([^,\.]+)/i, // "in Conference Name"
+      /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Journal|Conference|Proceedings|Workshop))/i
+    ]
+    
+    let venue = 'Extracted Venue'
+    for (const pattern of venuePatterns) {
+      const match = cleanLine.match(pattern)
+      if (match) {
+        venue = match[1].trim()
+        break
+      }
+    }
+    
+    return {
+      id: `extracted-${citationNumber}`,
+      title: title.substring(0, 200), // Limit title length
+      authors: authors.length > 0 ? authors : ['Extracted Author'],
+      year: year,
+      venue: venue,
+      abstract: 'Extracted from PDF reference section',
+      url: null,
+      source: 'pdf_extraction',
+      originalLine: line.substring(0, 100) // Keep original for debugging
+    }
+    
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    console.warn(`⚠️ Failed to extract citation components: ${errorMessage}`)
+    
+    // Fallback: return basic citation
+    return {
+      id: `extracted-${citationNumber}`,
+      title: line.substring(0, 100),
+      authors: ['Extracted Author'],
+      year: new Date().getFullYear(),
+      venue: 'Extracted Venue',
+      abstract: 'Extracted from PDF reference section',
+      url: null,
+      source: 'pdf_extraction_fallback'
+    }
+  }
+}
+
 async function enrichCitationsWithContext(citations: any[], pdfText: string): Promise<any[]> {
   try {
-    // Simple enrichment - you can enhance this with your AI analysis later
-    return citations.map((citation, index) => ({
-      ...citation,
-      context: `Citation ${index + 1} from PDF`,
-      confidence: 0.8
+    console.log(`✨ Enriching ${citations.length} citations with context and metadata`)
+    
+    const enrichedCitations = await Promise.all(citations.map(async (citation, index) => {
+      try {
+        // Calculate confidence based on citation quality
+        let confidence = 0.5 // Base confidence
+        
+        // Boost confidence for citations with good data
+        if (citation.title && citation.title.length > 20) confidence += 0.2
+        if (citation.authors && citation.authors.length > 0 && citation.authors[0] !== 'Extracted Author') confidence += 0.2
+        if (citation.year && citation.year > 1900 && citation.year <= new Date().getFullYear()) confidence += 0.1
+        if (citation.venue && citation.venue !== 'Extracted Venue') confidence += 0.1
+        
+        // Generate context based on citation position and content
+        let context = `Citation ${index + 1} from PDF reference section`
+        
+        // Try to find context in the PDF text around this citation
+        if (citation.originalLine && pdfText) {
+          const lineIndex = pdfText.indexOf(citation.originalLine)
+          if (lineIndex !== -1) {
+            // Extract surrounding context (100 chars before and after)
+            const contextStart = Math.max(0, lineIndex - 100)
+            const contextEnd = Math.min(pdfText.length, lineIndex + citation.originalLine.length + 100)
+            const surroundingText = pdfText.substring(contextStart, contextEnd)
+            
+            if (surroundingText.length > 50) {
+              context = `Found in context: ${surroundingText.substring(0, 100)}...`
+            }
+          }
+        }
+        
+        // Add metadata about extraction quality
+        const metadata = {
+          extractionQuality: confidence > 0.7 ? 'high' : confidence > 0.5 ? 'medium' : 'low',
+          hasTitle: !!citation.title && citation.title.length > 10,
+          hasAuthors: !!citation.authors && citation.authors.length > 0,
+          hasYear: !!citation.year && citation.year > 1900,
+          hasVenue: !!citation.venue && citation.venue !== 'Extracted Venue',
+          originalLineLength: citation.originalLine ? citation.originalLine.length : 0
+        }
+        
+        return {
+          ...citation,
+          context: context,
+          confidence: Math.min(1.0, confidence), // Cap at 1.0
+          metadata: metadata,
+          enrichedAt: new Date().toISOString()
+        }
+        
+      } catch (enrichmentError: unknown) {
+        const errorMessage = enrichmentError instanceof Error ? enrichmentError.message : String(enrichmentError)
+        console.warn(`⚠️ Failed to enrich citation ${index}: ${errorMessage}`)
+        
+        // Return citation with basic enrichment if detailed enrichment fails
+        return {
+          ...citation,
+          context: `Citation ${index + 1} from PDF (enrichment failed)`,
+          confidence: 0.3,
+          metadata: { extractionQuality: 'low', enrichmentFailed: true },
+          enrichedAt: new Date().toISOString()
+        }
+      }
     }))
+    
+    console.log(`✅ Successfully enriched ${enrichedCitations.length} citations`)
+    return enrichedCitations
+    
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`❌ Citation enrichment failed: ${errorMessage}`)
-    return citations
+    
+    // Return original citations if enrichment completely fails
+    return citations.map((citation, index) => ({
+      ...citation,
+      context: `Citation ${index + 1} from PDF (enrichment failed)`,
+      confidence: 0.3,
+      metadata: { extractionQuality: 'low', enrichmentFailed: true }
+    }))
   }
 }
 
