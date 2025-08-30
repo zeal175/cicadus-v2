@@ -337,6 +337,58 @@ function findCitationDenseArea(text: string, expectedMax: number): { section: st
   return null;
 }
 
+// Helper: Extract all citation numbers from document 
+function extractAllCitationNumbers(text: string): number[] {
+  const matches = text.match(/\[(\d+)\]/g) || [];
+  const numbers = matches.map(match => parseInt(match.replace(/[\[\]]/g, '')));
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+// Fallback: Find citation-dense areas with improved detection
+function findCitationDenseArea(text: string, expectedMax: number): { section: string; startPos: number; expectedCitations: number } | null {
+  console.log('🔍 Analyzing citation density across document...');
+
+  // IMPROVED: Start from the beginning and scan the entire document
+  // This ensures we don't miss the actual reference section at the start
+  const chunkSize = 5000;
+  let bestPosition = -1;
+  let maxDensity = 0;
+
+  // Scan from beginning to end, not just from 30% onwards
+  for (let i = 0; i < text.length - chunkSize; i += chunkSize / 2) {
+    const chunk = text.substring(i, i + chunkSize);
+    const citationCount = (chunk.match(/\[\d+\]/g) || []).length;
+    const density = citationCount / (chunkSize / 1000);
+
+    if (density > maxDensity) {
+      maxDensity = density;
+      bestPosition = i;
+    }
+  }
+
+  if (bestPosition !== -1 && maxDensity > 2) {
+    console.log(`📚 Found citation-dense area at ${bestPosition} (density: ${maxDensity.toFixed(2)})`);
+    
+    // IMPROVED: Check if this position is actually near the beginning (first 20% of document)
+    // If so, it's likely the real reference section
+    const isNearBeginning = bestPosition < text.length * 0.2;
+    if (isNearBeginning) {
+      console.log(`✅ Citation-dense area is near document beginning (${bestPosition} < ${Math.floor(text.length * 0.2)}), likely the real reference section`);
+    } else {
+      console.log(`⚠️ Citation-dense area found in middle of document (${bestPosition} > ${Math.floor(text.length * 0.2)}), may not be the reference section`);
+    }
+    
+    return {
+      section: text.substring(bestPosition),
+      startPos: bestPosition,
+      expectedCitations: expectedMax
+    };
+  }
+
+  console.log('❌ No suitable reference section found');
+  return null;
+}
+
 function parseCitationsFromText(referenceSection: string): any[] {
   try {
     console.log(`🔍 Parsing citations from reference section (${referenceSection.length} characters)`)
