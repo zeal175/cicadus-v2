@@ -234,6 +234,7 @@ async function extractTextFromPDFStructure(pdfBytes: Uint8Array): Promise<string
 
 function findRealReferenceSection(text: string): { section: string; startPos: number; expectedCitations: number } | null {
   try {
+    console.log(`🔍 Searching for reference section in ${text.length} characters of text`)
     // Simple reference section detection - you can enhance this with your existing logic
     const referencePatterns = [
       /(?:\n|^)\s*(?:REFERENCES?|Bibliography|BIBLIOGRAPHY)\s*(?:\n|$)/i,
