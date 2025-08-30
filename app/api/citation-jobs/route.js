@@ -214,10 +214,16 @@ export async function GET(request) {
  */
 async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null) {
   try {
-    // Simple logic: always use local processing for now to avoid confusion
-    // TODO: Implement proper production detection when deploying
-    const useLocalProcessing = true;
+    // Proper environment detection: check if we're actually running in production
+    const isProductionBuild = process.env.NODE_ENV === 'production';
+    const isProductionRuntime = process.env.NEXT_PUBLIC_SITE_URL && 
+                               !process.env.NEXT_PUBLIC_SITE_URL.includes('localhost') && 
+                               !process.env.NEXT_PUBLIC_SITE_URL.includes('127.0.0.1');
     
+    const useLocalProcessing = !isProductionBuild || !isProductionRuntime;
+    
+    console.log(`🔍 Environment: NODE_ENV=${process.env.NODE_ENV}, URL=${process.env.NEXT_PUBLIC_SITE_URL || 'not set'}`);
+    console.log(`🔍 Detection: isProductionBuild=${isProductionBuild}, isProductionRuntime=${isProductionRuntime}`);
     console.log(`🔍 Using local processing: ${useLocalProcessing}`);
     
     if (!useLocalProcessing) {
