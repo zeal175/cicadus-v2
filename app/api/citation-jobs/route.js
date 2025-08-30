@@ -227,12 +227,13 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
     console.log(`🔍 Using local processing: ${useLocalProcessing}`);
     
     if (!useLocalProcessing) {
-      // True production: try Edge Runtime first, then fall back to standard processing
+      // True production: try Supabase Edge Function first, then fall back to standard processing
       console.log(`🚀 Triggering production background processing for job ${jobId}`);
       
       try {
-        // Option 1: Try Vercel's Edge Runtime for longer processing
-        const edgeUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process-edge`;
+        // Option 1: Try Supabase Edge Function for longer processing
+        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://dxslgzjsshnudffipukj.supabase.co';
+        const edgeUrl = `${supabaseUrl}/functions/v1/citation-processor`;
         
         const response = await fetch(edgeUrl, {
           method: 'POST',
@@ -245,14 +246,14 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
         });
 
         if (response.ok) {
-          console.log(`✅ Edge Runtime processing started successfully for job ${jobId}`);
+          console.log(`✅ Supabase Edge Function processing started successfully for job ${jobId}`);
           return response.json();
         } else {
-          console.warn(`⚠️ Edge Runtime failed (${response.status}), falling back to standard processing`);
-          throw new Error(`Edge Runtime failed: ${response.status}`);
+          console.warn(`⚠️ Supabase Edge Function failed (${response.status}), falling back to standard processing`);
+          throw new Error(`Supabase Edge Function failed: ${response.status}`);
         }
       } catch (edgeError) {
-        console.log(`🔄 Edge Runtime failed, falling back to standard processing:`, edgeError.message);
+        console.log(`🔄 Supabase Edge Function failed, falling back to standard processing:`, edgeError.message);
         
         // Fallback to standard processing endpoint
         const standardUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process`;
