@@ -5,7 +5,6 @@ import {
   normalizePaperId,
   getPaperMetadataFromCache,
   savePaperMetadataToCache,
-  saveCitationTreeToCache,
 } from "@/lib/paper_search/paperMetadataCache";
 
 export async function GET(request) {
@@ -21,14 +20,8 @@ export async function GET(request) {
     const cleanId = normalizePaperId(rawId);
     const depth = parseInt(searchParams.get("depth") || "1");
     
-    // Check cache first (unless force refresh is requested)
-    if (!forceRefresh) {
-      const cachedTree = await getPaperMetadataFromCache(cleanId);
-      if (cachedTree) {
-        console.log("🔄 Using cached citation tree for:", cleanId);
-        return NextResponse.json(cachedTree);
-      }
-    }
+    // Force refresh - no cache checks
+    console.log("🔄 Force refresh requested - bypassing cache for:", cleanId);
 
     console.log(`🔍 Building citation tree with relationship analysis for ${cleanId} (depth: ${depth})`);
     const relationshipEnrichedTree = await buildCitationTree(cleanId, depth);
@@ -39,8 +32,7 @@ export async function GET(request) {
 
     console.log(`✅ Tree built with ${relationshipEnrichedTree.children.length} citations and analyzed relationships`);
     
-    // Save to cache (this is already done in buildCitationTree, but keeping for safety)
-    await saveCitationTreeToCache(cleanId, relationshipEnrichedTree);
+    // No cache saving - force refresh always
 
     return NextResponse.json(relationshipEnrichedTree);
 

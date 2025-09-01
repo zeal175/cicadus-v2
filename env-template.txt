@@ -1,0 +1,25 @@
+# Citation Tree Timeout Configuration
+# Copy this to .env.local and adjust values as needed
+
+# Job Processing Timeouts (in milliseconds)
+JOB_TIMEOUT_MS=1800000          # 30 minutes for large citation trees
+RESEARCH_JOB_TIMEOUT=600000      # 10 minutes for research jobs
+CHAT_JOB_TIMEOUT=300000          # 5 minutes for chat jobs
+DEFAULT_JOB_TIMEOUT=600000       # 10 minutes default
+
+# Processing Limits
+MAX_CITATIONS=500                # Maximum citations to process
+MAX_RETRIES=3                    # Maximum retry attempts
+MAX_CONCURRENT_JOBS=5            # Maximum concurrent jobs
+
+# Router Timeouts (in milliseconds)
+ROUTER_TIMEOUT_MS=30000          # 30 seconds for job submission
+
+# Frontend Polling (keep these as baseline)
+POLL_INTERVAL_MS=8000            # 8 seconds between polls
+BASE_MAX_POLLS=37                # Base maximum polls
+BASE_EXTRA_POLLS=5               # Base extra polls
+
+# Adaptive Polling Multipliers
+CITATION_POLL_MULTIPLIER=0.2     # 1 poll per 5 citations
+EXTRA_POLL_MULTIPLIER=0.02      # 1 extra poll per 50 citations

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getCitationTreeFromCache, normalizePaperId } from '@/lib/paper_search/paperMetadataCache'
+import { normalizePaperId } from '@/lib/paper_search/paperMetadataCache'
 import { GoogleGenerativeAI } from "@google/generative-ai"
 import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
@@ -1888,13 +1888,13 @@ export async function GET(request) {
         
         if (cloudRunResponse.ok) {
           const result = await cloudRunResponse.json();
-          return NextResponse.json(result, {
-            headers: {
-              'Content-Type': 'application/json',
-              'Cache-Control': 'public, max-age=3600',
-              'X-Service': 'Cloud Run'
-            }
-          });
+                  return NextResponse.json(result, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            'X-Service': 'Cloud Run'
+          }
+        });
         } else {
           console.log('⚠️ Cloud Run service failed, falling back to local processing');
         }
@@ -1926,7 +1926,7 @@ export async function GET(request) {
         return NextResponse.json({ tree }, {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'public, max-age=3600'
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
           }
         });
       } catch (searchError) {
@@ -1955,7 +1955,7 @@ export async function GET(request) {
         return NextResponse.json({ tree }, {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'public, max-age=3600'
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
           }
         });
       } catch (searchError) {
@@ -1975,19 +1975,8 @@ export async function GET(request) {
 
     console.log(`🔍 Processing request for arXiv ID: ${cleanId}`);
 
-    // Check cache unless force refresh is requested
-    if (!forceRefresh) {
-      const cachedTree = await getCitationTreeFromCache(cleanId);
-      if (cachedTree) {
-        console.log("✅ Found cached citation tree, returning immediately");
-        return NextResponse.json({ tree: cachedTree }, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'public, max-age=3600'
-          }
-        });
-      }
-    }
+    // Force refresh - no cache checks
+    console.log("🔄 Force refresh requested - bypassing cache");
 
     // Build citation tree using proper workflow
     console.log("🌳 Building citation tree...");
@@ -2022,12 +2011,12 @@ export async function GET(request) {
     }
 
     // Return the tree
-    return NextResponse.json({ tree }, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=3600'
-      }
-    });
+            return NextResponse.json({ tree }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
 
   } catch (err) {
     console.error("❌ Error in citation tree API:", err);

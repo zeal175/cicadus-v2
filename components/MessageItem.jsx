@@ -237,10 +237,14 @@ const PaperAccordion = ({ paper, userQuery }) => {
   };
 
   const pollCitationJob = async (jobId) => {
-    const pollInterval = 30000; // 8 seconds (KEEP - magic number)
+    const pollInterval = 8000; // 8 seconds (KEEP - magic number)
     let pollCount = 0;
-    const maxPolls = 20; // KEEP - sweet spot
+    const maxPolls = 37; // KEEP - sweet spot
     let isInExtraPolls = false;
+    
+    // Adaptive polling for large citation trees
+    let adaptiveMaxPolls = maxPolls;
+    let adaptiveExtraPolls = 5;
 
     const poll = async () => {
       try {
@@ -256,6 +260,16 @@ const PaperAccordion = ({ paper, userQuery }) => {
         console.log(`📊 Job status:`, jobStatus);
         console.log(`📊 Job status type:`, typeof jobStatus.status);
         console.log(`📊 Job result structure:`, jobStatus.result);
+        
+        // Adaptive polling based on job progress and citation count
+        if (jobStatus.progress?.citationCount) {
+          const citations = jobStatus.progress.citationCount;
+          if (citations > 200) {
+            adaptiveMaxPolls = Math.max(maxPolls, Math.ceil(citations / 5)); // 1 poll per 5 citations
+            adaptiveExtraPolls = Math.max(5, Math.ceil(citations / 50)); // Extra polls for large trees
+            console.log(`🔄 Adaptive polling: ${citations} citations → ${adaptiveMaxPolls} max polls, ${adaptiveExtraPolls} extra polls`);
+          }
+        }
 
         switch (jobStatus.status) {
           case 'complete':
@@ -291,9 +305,9 @@ const PaperAccordion = ({ paper, userQuery }) => {
           case 'pending':
           case 'processing':
             // Job still in progress, continue polling
-            if (pollCount >= maxPolls && !isInExtraPolls) {
+            if (pollCount >= adaptiveMaxPolls && !isInExtraPolls) {
               // SOFT TIMEOUT: Give it breathing room to finish
-              console.log('⚠️ Max polls reached, giving 5 extra chances to complete...');
+              console.log(`⚠️ Max polls reached (${adaptiveMaxPolls}), giving ${adaptiveExtraPolls} extra chances to complete...`);
               isInExtraPolls = true;
               pollCount = 0; // Reset counter for extra polls
               
@@ -302,9 +316,9 @@ const PaperAccordion = ({ paper, userQuery }) => {
               return;
             }
             
-            if (isInExtraPolls && pollCount >= 5) {
+            if (isInExtraPolls && pollCount >= adaptiveExtraPolls) {
               // Only now give up after extra polls
-              console.log('❌ Giving up after 5 extra polls');
+              console.log(`❌ Giving up after ${adaptiveExtraPolls} extra polls`);
               setIsLoadingTree(false);
               return;
             }
@@ -315,16 +329,16 @@ const PaperAccordion = ({ paper, userQuery }) => {
 
           default:
             console.warn(`⚠️ Unknown job status: ${jobStatus.status}`);
-            if (pollCount >= maxPolls && !isInExtraPolls) {
+            if (pollCount >= adaptiveMaxPolls && !isInExtraPolls) {
               // Same soft timeout logic for unknown status
-              console.log('⚠️ Max polls reached for unknown status, giving 5 extra chances...');
+              console.log(`⚠️ Max polls reached (${adaptiveMaxPolls}) for unknown status, giving ${adaptiveExtraPolls} extra chances...`);
               isInExtraPolls = true;
               pollCount = 0;
               pollingTimeoutRef.current = setTimeout(poll, pollInterval);
               return;
             }
             
-            if (isInExtraPolls && pollCount >= 5) {
+            if (isInExtraPolls && pollCount >= adaptiveExtraPolls) {
               setIsLoadingTree(false);
               return;
             }
@@ -335,17 +349,17 @@ const PaperAccordion = ({ paper, userQuery }) => {
         console.error(`❌ Error polling citation job ${jobId}:`, error);
         pollCount++;
         
-        if (pollCount >= maxPolls && !isInExtraPolls) {
+        if (pollCount >= adaptiveMaxPolls && !isInExtraPolls) {
           // Soft timeout for errors too
-          console.log('⚠️ Max polls reached with errors, giving 5 extra chances...');
+          console.log(`⚠️ Max polls reached (${adaptiveMaxPolls}) with errors, giving ${adaptiveExtraPolls} extra chances...`);
           isInExtraPolls = true;
           pollCount = 0;
           pollingTimeoutRef.current = setTimeout(poll, pollInterval);
           return;
         }
         
-        if (isInExtraPolls && pollCount >= 5) {
-          console.error("❌ Giving up after 5 extra polls with errors");
+        if (isInExtraPolls && pollCount >= adaptiveExtraPolls) {
+          console.error(`❌ Giving up after ${adaptiveExtraPolls} extra polls with errors`);
           setIsLoadingTree(false);
           return;
         }

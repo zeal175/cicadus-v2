@@ -7,7 +7,6 @@ import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { generateClarificationQuestion } from "@/lib/failsafeHandler";
 import { getApiBaseUrl } from "@/lib/config";
 import { 
-  saveCitationTreeToCache,
   getPaperMetadataFromCache,
   savePaperMetadataToCache,
 } from '@/lib/paper_search/paperMetadataCache';
@@ -163,7 +162,7 @@ export async function POST(request) {
             title: paperTitle,
             paperId: paperTitle // Use title as paperId for now
           })
-        }, 15000);
+        }, 30000); // Increased from 15s to 30s for large citation trees
 
         console.log("[DEBUG] ✅ Citation-jobs response received");
         console.log("[DEBUG] 📊 Response status:", triggerRes.status);
@@ -232,7 +231,7 @@ export async function POST(request) {
             jobType: "research",
             title: researchQuery
           })
-        }, 15000);
+        }, 30000); // Increased from 15s to 30s for large research jobs
 
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));
