@@ -237,9 +237,9 @@ const PaperAccordion = ({ paper, userQuery }) => {
   };
 
   const pollCitationJob = async (jobId) => {
-    const pollInterval = 8000; // 8 seconds (KEEP - magic number)
+    const pollInterval = 30000; // 8 seconds (KEEP - magic number)
     let pollCount = 0;
-    const maxPolls = 37; // KEEP - sweet spot
+    const maxPolls = 20; // KEEP - sweet spot
     let isInExtraPolls = false;
 
     const poll = async () => {
