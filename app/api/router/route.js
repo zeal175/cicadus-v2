@@ -136,10 +136,20 @@ export async function POST(request) {
     // 🌳 Citation Tree Mode
     if (intent === "citation_tree") {
       try {
-        console.log("[DEBUG] Proceeding to citation tree processing");
+        console.log("[DEBUG] 🚀 Citation tree processing started");
+        console.log("[DEBUG] 📝 Paper title:", paperTitle);
+        console.log("[DEBUG] 🌐 Base URL:", baseUrl);
         
         // Forward the user's cookies to maintain authentication
         const cookieHeader = request.headers.get('cookie') || '';
+        console.log("[DEBUG] 🍪 Cookie header length:", cookieHeader.length);
+        
+        console.log("[DEBUG] 📤 About to call citation-jobs endpoint...");
+        console.log("[DEBUG] 📋 Request payload:", {
+          jobType: "citation_tree",
+          title: paperTitle,
+          paperId: paperTitle
+        });
         
         const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
           method: "POST",
@@ -155,6 +165,10 @@ export async function POST(request) {
           })
         }, 15000);
 
+        console.log("[DEBUG] ✅ Citation-jobs response received");
+        console.log("[DEBUG] 📊 Response status:", triggerRes.status);
+        console.log("[DEBUG] 📊 Response ok:", triggerRes.ok);
+
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));
           console.error("❌ Citation tree job submission failed:", errBody);
@@ -167,8 +181,12 @@ export async function POST(request) {
           }, { status: 502 });
         }
 
+        console.log("[DEBUG] 📥 Parsing response JSON...");
         const jobData = await triggerRes.json();
+        console.log("[DEBUG] 📋 Job data received:", jobData);
+        console.log("[DEBUG] 🆔 Job ID:", jobData.jobId);
         
+        console.log("[DEBUG] 🎯 Returning success response to frontend");
         return NextResponse.json({
           role: "assistant", 
           content: "",
@@ -181,6 +199,8 @@ export async function POST(request) {
         
       } catch (error) {
         console.error("❌ Citation tree mode error:", error);
+        console.error("❌ Error stack:", error.stack);
+        console.error("❌ Error message:", error.message);
         return NextResponse.json({
           role: "assistant",
           content: "I'm having trouble generating citation trees right now. Please try again later.",
