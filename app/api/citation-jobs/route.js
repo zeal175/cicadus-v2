@@ -227,55 +227,29 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
     console.log(`🔍 Using local processing: ${useLocalProcessing}`);
     
     if (!useLocalProcessing) {
-      // True production: try Supabase Edge Function first, then fall back to standard processing
+      // True production: use standard processing directly (skip edge function)
       console.log(`🚀 Triggering production background processing for job ${jobId}`);
       
-      try {
-        // Option 1: Try Supabase Edge Function for longer processing
-        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://dxslgzjsshnudffipukj.supabase.co';
-        const edgeUrl = `${supabaseUrl}/functions/v1/citation-processor`;
-        
-        const response = await fetch(edgeUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-            'X-Internal-Request': 'true'
-          },
-          body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
-        });
+      // Go directly to standard processing endpoint
+      const standardUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process`;
+      
+      const response = await fetch(standardUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+          'X-Internal-Request': 'true'
+        },
+        body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+      });
 
-        if (response.ok) {
-          console.log(`✅ Supabase Edge Function processing started successfully for job ${jobId}`);
-          return response.json();
-        } else {
-          console.warn(`⚠️ Supabase Edge Function failed (${response.status}), falling back to standard processing`);
-          throw new Error(`Supabase Edge Function failed: ${response.status}`);
-        }
-      } catch (edgeError) {
-        console.log(`🔄 Supabase Edge Function failed, falling back to standard processing:`, edgeError.message);
-        
-        // Fallback to standard processing endpoint
-        const standardUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process`;
-        
-        const fallbackResponse = await fetch(standardUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-            'X-Internal-Request': 'true'
-          },
-          body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
-        });
-
-        if (!fallbackResponse.ok) {
-          const errorText = await fallbackResponse.text();
-          throw new Error(`Fallback processing failed: ${fallbackResponse.status} ${fallbackResponse.statusText} - ${errorText}`);
-        }
-
-        console.log(`✅ Standard processing started successfully for job ${jobId}`);
-        return fallbackResponse.json();
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Standard processing failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
+
+      console.log(`✅ Standard processing started successfully for job ${jobId}`);
+      return response.json();
     } else {
       // Local development or production build running locally
       console.log(`🚀 Triggering local background processing for job ${jobId} (NODE_ENV: ${process.env.NODE_ENV}, URL: ${process.env.NEXT_PUBLIC_SITE_URL || 'not set'})`);
