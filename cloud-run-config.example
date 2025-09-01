@@ -1,0 +1,22 @@
+# Cloud Run Integration Configuration
+# Copy these to your .env.local file
+
+# Enable Cloud Run integration
+USE_CLOUD_RUN=true
+
+# Cloud Run service URL
+CITATION_TREE_SERVICE_URL=https://citation-tree-service-gow2jtdvnq-uc.a.run.app
+
+# Gemini API Key (for enhanced AI analysis)
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# How to use:
+# 1. Copy these variables to your .env.local file
+# 2. Set USE_CLOUD_RUN=true to enable Cloud Run
+# 3. Set your actual Gemini API key
+# 4. Restart your Next.js development server
+
+# Testing:
+# - Your frontend will automatically use Cloud Run when USE_CLOUD_RUN=true
+# - If Cloud Run fails, it will fall back to local processing
+# - Check browser network tab to see which service is being called

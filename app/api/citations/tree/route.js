@@ -5,6 +5,10 @@ import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
 import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
 
+// Cloud Run Integration - Check if we should use Cloud Run service
+const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
+const CLOUD_RUN_URL = process.env.CITATION_TREE_SERVICE_URL || 'https://citation-tree-service-gow2jtdvnq-uc.a.run.app';
+
 // Helper function to extract text from PDF (full implementation)
 async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
@@ -1858,6 +1862,42 @@ export async function buildCitationTreeFromContent(paperInput) {
 
 export async function GET(request) {
   try {
+    // Cloud Run Integration - Redirect to Cloud Run service if enabled
+    if (USE_CLOUD_RUN) {
+      console.log('🚀 Redirecting to Cloud Run service:', CLOUD_RUN_URL);
+      
+      try {
+        // Forward the request to Cloud Run
+        const cloudRunResponse = await fetch(`${CLOUD_RUN_URL}/api/citations/tree`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            paperInput: {
+              type: 'arxiv_search',
+              title: searchParams.get("search") || searchParams.get("id")
+            }
+          })
+        });
+        
+        if (cloudRunResponse.ok) {
+          const result = await cloudRunResponse.json();
+          return NextResponse.json(result, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'public, max-age=3600',
+              'X-Service': 'Cloud Run'
+            }
+          });
+        } else {
+          console.log('⚠️ Cloud Run service failed, falling back to local processing');
+        }
+      } catch (cloudRunError) {
+        console.log('⚠️ Cloud Run service error, falling back to local processing:', cloudRunError.message);
+      }
+    }
+    
     // Parse URL parameters
     const { searchParams } = new URL(request.url);
     const paperId = searchParams.get("id");
