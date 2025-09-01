@@ -254,10 +254,14 @@ const PaperAccordion = ({ paper, userQuery }) => {
 
         const jobStatus = await statusResponse.json();
         console.log(`📊 Job status:`, jobStatus);
+        console.log(`📊 Job status type:`, typeof jobStatus.status);
+        console.log(`📊 Job result structure:`, jobStatus.result);
 
         switch (jobStatus.status) {
           case 'complete':
             // Job completed successfully
+            console.log("📊 Job completed, checking result structure:", jobStatus);
+            
             if (jobStatus.result?.citationTree) {
               console.log("✅ Citation tree job completed:", jobStatus.result.citationTree);
               setCitationTreeData(jobStatus.result.citationTree);
@@ -273,6 +277,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
               }));
             } else {
               console.error("❌ Job completed but no citation tree data found");
+              console.error("❌ Result structure:", jobStatus.result);
             }
             setIsLoadingTree(false);
             return; // Stop polling
@@ -288,7 +293,7 @@ const PaperAccordion = ({ paper, userQuery }) => {
             // Job still in progress, continue polling
             if (pollCount >= maxPolls && !isInExtraPolls) {
               // SOFT TIMEOUT: Give it breathing room to finish
-              console.log('⚠️ Max polls reached, giving 3 extra chances to complete...');
+              console.log('⚠️ Max polls reached, giving 5 extra chances to complete...');
               isInExtraPolls = true;
               pollCount = 0; // Reset counter for extra polls
               
@@ -312,14 +317,14 @@ const PaperAccordion = ({ paper, userQuery }) => {
             console.warn(`⚠️ Unknown job status: ${jobStatus.status}`);
             if (pollCount >= maxPolls && !isInExtraPolls) {
               // Same soft timeout logic for unknown status
-              console.log('⚠️ Max polls reached for unknown status, giving 3 extra chances...');
+              console.log('⚠️ Max polls reached for unknown status, giving 5 extra chances...');
               isInExtraPolls = true;
               pollCount = 0;
               pollingTimeoutRef.current = setTimeout(poll, pollInterval);
               return;
             }
             
-            if (isInExtraPolls && pollCount >= 3) {
+            if (isInExtraPolls && pollCount >= 5) {
               setIsLoadingTree(false);
               return;
             }
@@ -332,15 +337,15 @@ const PaperAccordion = ({ paper, userQuery }) => {
         
         if (pollCount >= maxPolls && !isInExtraPolls) {
           // Soft timeout for errors too
-          console.log('⚠️ Max polls reached with errors, giving 3 extra chances...');
+          console.log('⚠️ Max polls reached with errors, giving 5 extra chances...');
           isInExtraPolls = true;
           pollCount = 0;
           pollingTimeoutRef.current = setTimeout(poll, pollInterval);
           return;
         }
         
-        if (isInExtraPolls && pollCount >= 3) {
-          console.error("❌ Giving up after 3 extra polls with errors");
+        if (isInExtraPolls && pollCount >= 5) {
+          console.error("❌ Giving up after 5 extra polls with errors");
           setIsLoadingTree(false);
           return;
         }
