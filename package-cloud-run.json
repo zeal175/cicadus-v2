@@ -1,0 +1,34 @@
+{
+  "name": "citation-tree-service",
+  "version": "1.0.0",
+  "description": "Standalone citation tree generation service for Cloud Run",
+  "main": "citation-tree-service.js",
+  "type": "module",
+  "scripts": {
+    "start": "node citation-tree-service.js",
+    "dev": "nodemon citation-tree-service.js",
+    "build": "echo 'No build step needed for Node.js'",
+    "test": "echo 'No tests configured yet'"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "express": "^4.21.2",
+    "cors": "^2.8.5",
+    "pdf-parse": "^1.1.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.10"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "citation-tree",
+    "academic",
+    "research",
+    "pdf-processing",
+    "cloud-run"
+  ],
+  "author": "Cicadus Team",
+  "license": "MIT"
+}
