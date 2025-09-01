@@ -237,14 +237,15 @@ const PaperAccordion = ({ paper, userQuery }) => {
   };
 
   const pollCitationJob = async (jobId) => {
-    const pollInterval = 30000; // 8 seconds
+    const pollInterval = 8000; // 8 seconds (KEEP - magic number)
     let pollCount = 0;
-    const maxPolls = 20; // Maximum ~5 minutes of polling (37 * 8 seconds = 296 seconds)
+    const maxPolls = 37; // KEEP - sweet spot
+    let isInExtraPolls = false;
 
     const poll = async () => {
       try {
         pollCount++;
-        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}/${maxPolls}`);
+        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}/${maxPolls}${isInExtraPolls ? ' (EXTRA POLL)' : ''}`);
 
         const statusResponse = await fetch(`/api/citation-jobs/status/${jobId}`);
         if (!statusResponse.ok) {
@@ -285,10 +286,22 @@ const PaperAccordion = ({ paper, userQuery }) => {
           case 'pending':
           case 'processing':
             // Job still in progress, continue polling
-            if (pollCount >= maxPolls) {
-              console.error("⏰ Citation tree job polling timeout");
+            if (pollCount >= maxPolls && !isInExtraPolls) {
+              // SOFT TIMEOUT: Give it breathing room to finish
+              console.log('⚠️ Max polls reached, giving 3 extra chances to complete...');
+              isInExtraPolls = true;
+              pollCount = 0; // Reset counter for extra polls
+              
+              // Schedule next poll immediately
+              pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+              return;
+            }
+            
+            if (isInExtraPolls && pollCount >= 5) {
+              // Only now give up after extra polls
+              console.log('❌ Giving up after 5 extra polls');
               setIsLoadingTree(false);
-              return; // Stop polling due to timeout
+              return;
             }
             
             // Schedule next poll
@@ -297,18 +310,37 @@ const PaperAccordion = ({ paper, userQuery }) => {
 
           default:
             console.warn(`⚠️ Unknown job status: ${jobStatus.status}`);
-            if (pollCount >= maxPolls) {
+            if (pollCount >= maxPolls && !isInExtraPolls) {
+              // Same soft timeout logic for unknown status
+              console.log('⚠️ Max polls reached for unknown status, giving 3 extra chances...');
+              isInExtraPolls = true;
+              pollCount = 0;
+              pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+              return;
+            }
+            
+            if (isInExtraPolls && pollCount >= 3) {
               setIsLoadingTree(false);
               return;
             }
+            
             pollingTimeoutRef.current = setTimeout(poll, pollInterval);
         }
       } catch (error) {
         console.error(`❌ Error polling citation job ${jobId}:`, error);
         pollCount++;
         
-        if (pollCount >= maxPolls) {
-          console.error("⏰ Citation tree job polling failed after maximum attempts");
+        if (pollCount >= maxPolls && !isInExtraPolls) {
+          // Soft timeout for errors too
+          console.log('⚠️ Max polls reached with errors, giving 3 extra chances...');
+          isInExtraPolls = true;
+          pollCount = 0;
+          pollingTimeoutRef.current = setTimeout(poll, pollInterval);
+          return;
+        }
+        
+        if (isInExtraPolls && pollCount >= 3) {
+          console.error("❌ Giving up after 3 extra polls with errors");
           setIsLoadingTree(false);
           return;
         }
