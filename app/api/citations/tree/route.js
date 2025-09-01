@@ -1862,6 +1862,11 @@ export async function buildCitationTreeFromContent(paperInput) {
 
 export async function GET(request) {
   try {
+    // Parse URL parameters
+     const { searchParams } = new URL(request.url);
+     const paperId = searchParams.get("id");
+     const forceRefresh = searchParams.get("refresh") === "true";
+     const searchQuery = searchParams.get("search");
     // Cloud Run Integration - Redirect to Cloud Run service if enabled
     if (USE_CLOUD_RUN) {
       console.log('🚀 Redirecting to Cloud Run service:', CLOUD_RUN_URL);
@@ -1898,11 +1903,7 @@ export async function GET(request) {
       }
     }
     
-    // Parse URL parameters
-    const { searchParams } = new URL(request.url);
-    const paperId = searchParams.get("id");
-    const forceRefresh = searchParams.get("refresh") === "true";
-    const searchQuery = searchParams.get("search");
+   
 
     // Validate input
     if (!paperId && !searchQuery) {
