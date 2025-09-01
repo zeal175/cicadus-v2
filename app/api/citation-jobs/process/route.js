@@ -278,16 +278,34 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // It's an ArXiv ID, try cache first, then generate if needed
         console.log(`🔍 Using ArXiv ID for citation tree: ${searchQuery}`);
+        console.log(`🔍 Checking cache for ArXiv ID: ${searchQuery}`);
+        
         citationTree = await getCitationTreeFromCache(searchQuery);
         
-        // If no cached tree, generate one
-        if (!citationTree) {
+        if (citationTree) {
+          console.log(`✅ Found cached citation tree for ArXiv ID: ${searchQuery} with ${citationTree.children?.length || 0} citations`);
+        } else {
           console.log(`📝 No cached tree found, generating new citation tree for ArXiv ID: ${searchQuery}`);
+          console.log(`🚀 Starting citation tree generation for ArXiv ID...`);
+          
           try {
+            console.log(`📋 Calling buildCitationTreeFromContent with ArXiv ID: ${searchQuery}`);
+            const startTime = Date.now();
+            
             citationTree = await buildCitationTreeFromContent(searchQuery);
-            console.log(`✅ Successfully generated citation tree for ArXiv ID: ${searchQuery}`);
+            
+            const endTime = Date.now();
+            console.log(`✅ Citation tree generation completed for ArXiv ID in ${endTime - startTime}ms`);
+            console.log(`📊 Generated tree has ${citationTree?.children?.length || 0} citations`);
+            
           } catch (genError) {
             console.error(`❌ Failed to generate citation tree for ArXiv ID: ${searchQuery}:`, genError);
+            console.error(`❌ Error details:`, {
+              errorType: genError.constructor.name,
+              errorMessage: genError.message,
+              errorStack: genError.stack,
+              arxivId: searchQuery
+            });
             throw new Error(`Citation tree generation failed: ${genError.message}`);
           }
         }
@@ -298,33 +316,74 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
         // DIRECT PROCESSING: Import and use the paper search logic directly
         // This avoids the internal API call timeout issue
         try {
+          console.log(`📦 Importing paper search modules...`);
           const { getPaperResults } = await import('@/lib/paper_search/aggregator');
+          console.log(`✅ Paper search modules imported successfully`);
           
           // Search for papers with this title
           console.log(`🔍 Searching for papers with title: "${searchQuery}"`);
+          console.log(`🔍 Search query length: ${searchQuery.length}`);
+          console.log(`🔍 Search query contains newlines: ${searchQuery.includes('\n')}`);
+          console.log(`🔍 Search query contains colons: ${searchQuery.includes(':')}`);
+          
+          const searchStartTime = Date.now();
           const searchResults = await getPaperResults(searchQuery);
+          const searchEndTime = Date.now();
+          
+          console.log(`✅ Paper search completed in ${searchEndTime - searchStartTime}ms`);
           
           if (!searchResults || searchResults.length === 0) {
+            console.log(`❌ No papers found for title: "${searchQuery}"`);
             throw new Error('No papers found for the given title');
           }
           
           console.log(`✅ Found ${searchResults.length} papers for title search`);
+          console.log(`📋 Search results:`, searchResults.map(p => ({
+            id: p.id,
+            arxivId: p.arxivId,
+            title: p.title?.substring(0, 100) + '...',
+            author: p.author?.substring(0, 50) + '...'
+          })));
           
           // Use the first result to build citation tree
           const firstPaper = searchResults[0];
           console.log(`🔍 Using first result for citation tree: "${firstPaper.title}"`);
+          console.log(`🔍 Paper details:`, {
+            id: firstPaper.id,
+            arxivId: firstPaper.arxivId,
+            title: firstPaper.title,
+            author: firstPaper.author,
+            year: firstPaper.year
+          });
           
           // Try to get citation tree from cache first
+          console.log(`🔍 Checking cache for paper ID: ${firstPaper.id || firstPaper.arxivId}`);
           citationTree = await getCitationTreeFromCache(firstPaper.id || firstPaper.arxivId);
           
-          // If no cached tree, generate one using the paper title
-          if (!citationTree) {
+          if (citationTree) {
+            console.log(`✅ Found cached citation tree with ${citationTree.children?.length || 0} citations`);
+          } else {
             console.log(`📝 No cached tree found, generating new citation tree for paper: "${firstPaper.title}"`);
+            console.log(`🚀 Starting citation tree generation...`);
+            
             try {
+              console.log(`📋 Calling buildCitationTreeFromContent with title: "${firstPaper.title}"`);
+              const startTime = Date.now();
+              
               citationTree = await buildCitationTreeFromContent(firstPaper.title);
-              console.log(`✅ Successfully generated citation tree for paper: "${firstPaper.title}"`);
+              
+              const endTime = Date.now();
+              console.log(`✅ Citation tree generation completed in ${endTime - startTime}ms`);
+              console.log(`📊 Generated tree has ${citationTree?.children?.length || 0} citations`);
+              
             } catch (genError) {
               console.error(`❌ Failed to generate citation tree for paper: "${firstPaper.title}":`, genError);
+              console.error(`❌ Error details:`, {
+                errorType: genError.constructor.name,
+                errorMessage: genError.message,
+                errorStack: genError.stack,
+                paperTitle: firstPaper.title
+              });
               throw new Error(`Citation tree generation failed: ${genError.message}`);
             }
           }
