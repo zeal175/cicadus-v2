@@ -1184,10 +1184,26 @@ async function processCitationsSequentially(textChunks, arxivId, title) {
   console.log(`📚 Extracted ${allCitations.length} citations from chunks`);
 
   // Now process citations sequentially with intelligent classification
-  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
+  // Create unique job ID for this processing session
+  const jobId = `citation_tree_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY, jobId);
+  
+  // CRITICAL: Validate citations array before processing
+  if (!Array.isArray(allCitations)) {
+    console.error(`❌ [CRITICAL] allCitations is not an array: ${typeof allCitations}`);
+    throw new Error('Citation processing failed - invalid citations array');
+  }
+  
+  console.log(`🔒 [ISOLATION] Processing ${allCitations.length} citations for job: ${jobId}`);
+  console.log(`🔒 [ISOLATION] Citations array type: ${Array.isArray(allCitations) ? 'Array' : typeof allCitations}`);
+  
   const processedCitations = await processor.processCitationsSequentially(allCitations);
 
-  console.log(`✅ Sequential processing complete: ${processedCitations.length} citations processed`);
+  console.log(`✅ [JOB ${jobId}] Sequential processing complete: ${processedCitations.length} citations processed`);
+  
+  // Cleanup processor state
+  processor.resetJobState();
+  
   return processedCitations;
 }
 

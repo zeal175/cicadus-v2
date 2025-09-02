@@ -245,10 +245,10 @@ async function processResearchJobInBackground(jobId, title) {
  */
 async function processCitationTreeJobInBackground(jobId, title, paperId) {
   const startTime = Date.now();
-  console.log(`📊 Processing citation tree job ${jobId} - Started at ${new Date().toISOString()}`);
+  console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
   try {
-    console.log(`🌳 Building citation tree for paper: "${title}" (ID: ${paperId})`);
+    console.log(`🌳 [JOB ${jobId}] Building citation tree for paper: "${title}" (ID: ${paperId})`);
     
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
@@ -258,13 +258,13 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     
     // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
     const searchQuery = paperId || title;
-    console.log(`🔍 Using search query: ${searchQuery}`);
+    console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
     
     // Update progress
     await updateJobProgress(jobId, 20, 'Preparing citation tree generation...');
     
     // No timeout needed for direct processing - runs in background
-    console.log(`⏱️ Direct processing - no timeout limit`);
+    console.log(`⏱️ [JOB ${jobId}] Direct processing - no timeout limit`);
     
     // Update progress before processing
     await updateJobProgress(jobId, 30, 'Generating citation tree...');
@@ -280,23 +280,23 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       let citationTree;
       if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // Force refresh - no cache checks for ArXiv ID
-        console.log(`🔍 Using ArXiv ID for citation tree: ${searchQuery}`);
+        console.log(`🔍 [JOB ${jobId}] Using ArXiv ID for citation tree: ${searchQuery}`);
         console.log(`🔄 Force refresh requested - bypassing cache for ArXiv ID: ${searchQuery}`);
         console.log(`🚀 Starting citation tree generation for ArXiv ID...`);
         
         try {
-          console.log(`📋 Calling buildCitationTreeFromContent with ArXiv ID: ${searchQuery}`);
+          console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with ArXiv ID: ${searchQuery}`);
           const startTime = Date.now();
           
           citationTree = await buildCitationTreeFromContent(searchQuery);
           
           const endTime = Date.now();
-          console.log(`✅ Citation tree generation completed for ArXiv ID in ${endTime - startTime}ms`);
-          console.log(`📊 Generated tree has ${citationTree?.children?.length || 0} citations`);
+          console.log(`✅ [JOB ${jobId}] Citation tree generation completed for ArXiv ID in ${endTime - startTime}ms`);
+          console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
           
         } catch (genError) {
-          console.error(`❌ Failed to generate citation tree for ArXiv ID: ${searchQuery}:`, genError);
-          console.error(`❌ Error details:`, {
+          console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for ArXiv ID: ${searchQuery}:`, genError);
+          console.error(`❌ [JOB ${jobId}] Error details:`, {
             errorType: genError.constructor.name,
             errorMessage: genError.message,
             errorStack: genError.stack,
@@ -306,34 +306,34 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
         }
       } else {
         // It's a paper title, we need to search for it first
-        console.log(`🔍 Using paper title for citation tree: "${searchQuery}"`);
+        console.log(`🔍 [JOB ${jobId}] Using paper title for citation tree: "${searchQuery}"`);
         
         // DIRECT PROCESSING: Import and use the paper search logic directly
         // This avoids the internal API call timeout issue
         try {
-          console.log(`📦 Importing paper search modules...`);
+          console.log(`📦 [JOB ${jobId}] Importing paper search modules...`);
           const { getPaperResults } = await import('@/lib/paper_search/aggregator');
-          console.log(`✅ Paper search modules imported successfully`);
+          console.log(`✅ [JOB ${jobId}] Paper search modules imported successfully`);
           
           // Search for papers with this title
-          console.log(`🔍 Searching for papers with title: "${searchQuery}"`);
-          console.log(`🔍 Search query length: ${searchQuery.length}`);
-          console.log(`🔍 Search query contains newlines: ${searchQuery.includes('\n')}`);
-          console.log(`🔍 Search query contains colons: ${searchQuery.includes(':')}`);
+          console.log(`🔍 [JOB ${jobId}] Searching for papers with title: "${searchQuery}"`);
+          console.log(`🔍 [JOB ${jobId}] Search query length: ${searchQuery.length}`);
+          console.log(`🔍 [JOB ${jobId}] Search query contains newlines: ${searchQuery.includes('\n')}`);
+          console.log(`🔍 [JOB ${jobId}] Search query contains colons: ${searchQuery.includes(':')}`);
           
           const searchStartTime = Date.now();
           const searchResults = await getPaperResults(searchQuery);
           const searchEndTime = Date.now();
           
-          console.log(`✅ Paper search completed in ${searchEndTime - searchStartTime}ms`);
+          console.log(`✅ [JOB ${jobId}] Paper search completed in ${searchEndTime - searchStartTime}ms`);
           
           if (!searchResults || searchResults.length === 0) {
-            console.log(`❌ No papers found for title: "${searchQuery}"`);
+            console.log(`❌ [JOB ${jobId}] No papers found for title: "${searchQuery}"`);
             throw new Error('No papers found for the given title');
           }
           
-          console.log(`✅ Found ${searchResults.length} papers for title search`);
-          console.log(`📋 Search results:`, searchResults.map(p => ({
+          console.log(`✅ [JOB ${jobId}] Found ${searchResults.length} papers for title search`);
+          console.log(`📋 [JOB ${jobId}] Search results:`, searchResults.map(p => ({
             id: p.id,
             arxivId: p.arxivId,
             title: p.title?.substring(0, 100) + '...',
@@ -342,8 +342,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           
           // Use the first result to build citation tree
           const firstPaper = searchResults[0];
-          console.log(`🔍 Using first result for citation tree: "${firstPaper.title}"`);
-          console.log(`🔍 Paper details:`, {
+          console.log(`🔍 [JOB ${jobId}] Using first result for citation tree: "${firstPaper.title}"`);
+          console.log(`🔍 [JOB ${jobId}] Paper details:`, {
             id: firstPaper.id,
             arxivId: firstPaper.arxivId,
             title: firstPaper.title,
@@ -356,18 +356,18 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
         console.log(`🚀 Starting citation tree generation...`);
         
         try {
-          console.log(`📋 Calling buildCitationTreeFromContent with title: "${firstPaper.title}"`);
+          console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with title: "${firstPaper.title}"`);
           const startTime = Date.now();
           
           citationTree = await buildCitationTreeFromContent(firstPaper.title);
           
           const endTime = Date.now();
-          console.log(`✅ Citation tree generation completed in ${endTime - startTime}ms`);
-          console.log(`📊 Generated tree has ${citationTree?.children?.length || 0} citations`);
+          console.log(`✅ [JOB ${jobId}] Citation tree generation completed in ${endTime - startTime}ms`);
+          console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
           
         } catch (genError) {
-          console.error(`❌ Failed to generate citation tree for paper: "${firstPaper.title}":`, genError);
-          console.error(`❌ Error details:`, {
+          console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for paper: "${firstPaper.title}":`, genError);
+          console.error(`❌ [JOB ${jobId}] Error details:`, {
             errorType: genError.constructor.name,
             errorMessage: genError.message,
             errorStack: genError.stack,
@@ -381,8 +381,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           }
           
         } catch (searchError) {
-          console.error(`❌ Paper search failed:`, searchError);
-          console.error(`🔍 Search error details:`, {
+          console.error(`❌ [JOB ${jobId}] Paper search failed:`, searchError);
+          console.error(`🔍 [JOB ${jobId}] Search error details:`, {
             searchQuery,
             errorType: searchError.constructor.name,
             errorMessage: searchError.message,
@@ -399,7 +399,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       // Update progress after successful generation
       await updateJobProgress(jobId, 60, 'Citation tree generated successfully, processing citations...');
       
-      console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
+      console.log(`✅ [JOB ${jobId}] Citation tree generated with ${citationTree.children?.length || 0} citations`);
       
       // Update progress with citation count
       const citationCount = citationTree.children?.length || 0;
@@ -450,15 +450,15 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
 
       // Final progress update
       await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
-      console.log(`🎉 Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
+      console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
       
     } catch (processingError) {
-      console.error(`❌ Citation tree processing failed:`, processingError);
+      console.error(`❌ [JOB ${jobId}] Citation tree processing failed:`, processingError);
       await updateJobError(jobId, processingError, startTime);
     }
 
   } catch (error) {
-    console.error(`❌ Citation tree job ${jobId} failed:`, error);
+    console.error(`❌ [JOB ${jobId}] Citation tree job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }
 }
