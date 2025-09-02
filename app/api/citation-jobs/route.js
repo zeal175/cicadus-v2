@@ -214,74 +214,46 @@ export async function GET(request) {
  */
 async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null) {
   try {
-    // Proper environment detection: check if we're actually running in production
-    const isProductionBuild = process.env.NODE_ENV === 'production';
-    const isProductionRuntime = process.env.NEXT_PUBLIC_SITE_URL && 
-                               !process.env.NEXT_PUBLIC_SITE_URL.includes('localhost') && 
-                               !process.env.NEXT_PUBLIC_SITE_URL.includes('127.0.0.1');
+    console.log(`🚀 Starting direct background processing for job ${jobId}`);
     
-    const useLocalProcessing = !isProductionBuild || !isProductionRuntime;
+    // IMPORTANT: Process directly instead of making internal API calls
+    // This avoids the circular dependency and timeout issues
     
-    console.log(`🔍 Environment: NODE_ENV=${process.env.NODE_ENV}, URL=${process.env.NEXT_PUBLIC_SITE_URL || 'not set'}`);
-    console.log(`🔍 Detection: isProductionBuild=${isProductionBuild}, isProductionRuntime=${isProductionRuntime}`);
-    console.log(`🔍 Using local processing: ${useLocalProcessing}`);
-    
-    if (!useLocalProcessing) {
-      // True production: use standard processing directly (skip edge function)
-      console.log(`🚀 Triggering production background processing for job ${jobId}`);
+    if (jobType === 'research') {
+      // Import and run the research processing directly
+      const { processResearchJobInBackground } = await import('./process/route.js');
       
-      // Go directly to standard processing endpoint
-      const standardUrl = `${process.env.NEXT_PUBLIC_SITE_URL}/api/citation-jobs/process`;
-      
-      const response = await fetch(standardUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-          'X-Internal-Request': 'true'
-        },
-        body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+      // Use setImmediate to ensure it runs after the response is sent
+      setImmediate(() => {
+        processResearchJobInBackground(jobId, title).catch(error => {
+          console.error(`Research job processing failed for job ${jobId}:`, error);
+        });
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Standard processing failed: ${response.status} ${response.statusText} - ${errorText}`);
-      }
-
-      console.log(`✅ Standard processing started successfully for job ${jobId}`);
-      return response.json();
-    } else {
-      // Local development or production build running locally
-      console.log(`🚀 Triggering local background processing for job ${jobId} (NODE_ENV: ${process.env.NODE_ENV}, URL: ${process.env.NEXT_PUBLIC_SITE_URL || 'not set'})`);
       
-      // Use IPv4 localhost for internal calls to avoid connection issues
-      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+    } else if (jobType === 'citation_tree') {
+      const { processCitationTreeJobInBackground } = await import('./process/route.js');
       
-      // Ensure we use IPv4 localhost in development
-      if (baseUrl.includes('localhost')) {
-        baseUrl = baseUrl.replace('localhost', '127.0.0.1');
-      }
-      
-      // Call the background processor endpoint
-      const response = await fetch(`${baseUrl}/api/citation-jobs/process`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-          'X-Internal-Request': 'true'
-        },
-        body: JSON.stringify({ jobId, jobType, title, paperId, messagePayload })
+      setImmediate(() => {
+        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+          console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+        });
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to trigger processing: ${response.status} ${response.statusText} - ${errorText}`);
-      }
-
-      return response.json();
+      
+    } else if (jobType === 'chat') {
+      const { processChatJobInBackground } = await import('./process/route.js');
+      
+      setImmediate(() => {
+        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+          console.error(`Chat job processing failed for job ${jobId}:`, error);
+        });
+      });
     }
+    
+    console.log(`✅ Direct background processing started for job ${jobId}`);
+    return { message: "Direct processing started", jobId };
+    
   } catch (error) {
-    console.error(`❌ Failed to trigger background processing for job ${jobId}:`, error);
+    console.error(`❌ Failed to start background processing for job ${jobId}:`, error);
     throw error;
   }
 }

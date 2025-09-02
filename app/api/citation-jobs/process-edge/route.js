@@ -145,19 +145,22 @@ export async function POST(request) {
     console.log(`✅ Job status updated to processing`);
 
     // Start processing in the background (don't await)
-    if (jobType === 'research') {
-      processResearchJobInBackground(jobId, title).catch(error => {
-        console.error(`Research job processing failed for job ${jobId}:`, error);
-      });
-    } else if (jobType === 'citation_tree') {
-      processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
-        console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-      });
-    } else if (jobType === 'chat') {
-      processChatJobInBackground(jobId, title, messagePayload).catch(error => {
-        console.error(`Chat job processing failed for job ${jobId}:`, error);
-      });
-    }
+    // Use setImmediate to ensure it runs after the response is sent
+    setImmediate(() => {
+      if (jobType === 'research') {
+        processResearchJobInBackground(jobId, title).catch(error => {
+          console.error(`Research job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'citation_tree') {
+        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+          console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'chat') {
+        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+          console.error(`Chat job processing failed for job ${jobId}:`, error);
+        });
+      }
+    });
 
     console.log(`✅ Background processing started successfully`);
 
@@ -476,3 +479,6 @@ async function updateJobError(jobId, error, startTime) {
     console.error(`Failed to update job ${jobId} with error status:`, errorUpdateError);
   }
 }
+
+// Export the processing functions so they can be imported directly
+export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground };

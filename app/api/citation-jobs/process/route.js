@@ -5,12 +5,12 @@ import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-// Helper function to update job progress with metadata
-async function updateJobProgress(jobId, progress, message, metadata = {}) {
+// Helper function to update job progress
+async function updateJobProgress(jobId, progress, message) {
   try {
     // Note: progress and status_message columns don't exist in schema
     // We'll just log to console for now
-    console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`, metadata);
+    console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`);
     
     // Only update status if it's a significant change
     if (progress === 100) {
@@ -49,12 +49,7 @@ async function processLargeCitationTree(citationTree, jobId) {
     const chunk = chunks[i];
     const progress = 85 + Math.floor((i / chunks.length) * 10); // Progress from 85% to 95%
     
-    await updateJobProgress(jobId, progress, `Processing chunk ${i + 1}/${chunks.length} (${chunk.length} citations)...`, {
-      citationCount: citations.length,
-      currentChunk: i + 1,
-      totalChunks: chunks.length,
-      chunkSize: chunk.length
-    });
+    await updateJobProgress(jobId, progress, `Processing chunk ${i + 1}/${chunks.length} (${chunk.length} citations)...`);
     
     // Process each chunk with basic analysis to avoid timeouts
     const processedChunk = chunk.map(citation => ({
@@ -163,19 +158,22 @@ export async function POST(request) {
     }
 
     // Start processing in the background (don't await)
-    if (jobType === 'research') {
-      processResearchJobInBackground(jobId, title).catch(error => {
-        console.error(`Research job processing failed for job ${jobId}:`, error);
-      });
-    } else if (jobType === 'citation_tree') {
-      processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
-        console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-      });
-    } else if (jobType === 'chat') {
-      processChatJobInBackground(jobId, title, messagePayload).catch(error => {
-        console.error(`Chat job processing failed for job ${jobId}:`, error);
-      });
-    }
+    // Use setImmediate to ensure it runs after the response is sent
+    setImmediate(() => {
+      if (jobType === 'research') {
+        processResearchJobInBackground(jobId, title).catch(error => {
+          console.error(`Research job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'citation_tree') {
+        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+          console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'chat') {
+        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+          console.error(`Chat job processing failed for job ${jobId}:`, error);
+        });
+      }
+    });
 
     return NextResponse.json({ 
       message: "Background processing started", 
@@ -403,15 +401,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       
       console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
       
-      // Update progress with citation count and metadata for adaptive polling
+      // Update progress with citation count
       const citationCount = citationTree.children?.length || 0;
-      await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`, {
-        citationCount,
-        estimatedTime: Math.ceil(citationCount / 5) * 2.5, // 2.5s per batch
-        complexity: citationCount > 500 ? 'very_high' : 
-                    citationCount > 200 ? 'high' : 
-                    citationCount > 100 ? 'medium' : 'low'
-      });
+      await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`);
       
       // Check if we need to chunk the job for very large citation trees
       if (citationCount > JOB_CONFIG.limits.maxCitations) {
@@ -678,5 +670,8 @@ async function updateJobError(jobId, error, startTime) {
     console.error(`Failed to update job ${jobId} with error status:`, errorUpdateError);
   }
 }
+
+// Export the processing functions so they can be imported directly
+export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground };
 
 

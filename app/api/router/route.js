@@ -162,7 +162,7 @@ export async function POST(request) {
             title: paperTitle,
             paperId: paperTitle // Use title as paperId for now
           })
-        }, 30000); // Increased from 15s to 30s for large citation trees
+        }, 15000);
 
         console.log("[DEBUG] ✅ Citation-jobs response received");
         console.log("[DEBUG] 📊 Response status:", triggerRes.status);
@@ -231,7 +231,7 @@ export async function POST(request) {
             jobType: "research",
             title: researchQuery
           })
-        }, 30000); // Increased from 15s to 30s for large research jobs
+        }, 15000);
 
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));

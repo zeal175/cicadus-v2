@@ -24,6 +24,8 @@ const nextConfig = {
   // Add environment variables for runtime access
   env: {
     NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
   },
   // Ensure proper URL handling in production
   trailingSlash: false,
