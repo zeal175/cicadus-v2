@@ -48,6 +48,11 @@ const formatCitation = (paper, format) => {
     
     return null
   }
+
+  // Function to determine if this is a PDF upload
+  const isPDFUpload = (paper) => {
+    return paper.uploadType === 'pdf_upload' || paper.filename || paper.id?.startsWith('pdf_')
+  }
   
   const arxivId = extractArxivId(paper)
   
@@ -133,18 +138,31 @@ const formatCitation = (paper, format) => {
     day: 'numeric' 
   })
 
+  // Determine source and URL based on paper type
+  const isPDF = isPDFUpload(paper)
+  const source = isPDF ? (paper.venue || 'Unpublished manuscript') : 'arXiv'
+  const sourceUrl = isPDF ? (paper.url || '#') : (arxivId ? `https://arxiv.org/abs/${arxivId}` : `https://arxiv.org/abs/${year}.xxxxx`)
+  const referenceId = isPDF ? (paper.doi || paper.filename || paper.id) : (arxivId || `${year}.xxxxx`)
+
   switch (format) {
     case 'MLA':
       // MLA 9th edition: Author. Title. Container, Date, Access date. URL.
-      const mlaUrl = arxivId ? `https://arxiv.org/abs/${arxivId}` : (paper.url || `https://arxiv.org/abs/${year}.xxxxx`)
-      return `${formattedAuthors}. <i>${title}</i>. arXiv, ${year}, Accessed ${currentDate}. ${mlaUrl}.`
+      if (isPDF) {
+        return `${formattedAuthors}. <i>${title}</i>. ${source}, ${year}, Accessed ${currentDate}. ${sourceUrl}.`
+      } else {
+        return `${formattedAuthors}. <i>${title}</i>. arXiv, ${year}, Accessed ${currentDate}. ${sourceUrl}.`
+      }
     
     case 'APA':
       // APA 7th edition: Author, A. A. (Year). Title in sentence case. Source. URL
       const sentenceCaseTitle = title.charAt(0).toUpperCase() + title.slice(1).toLowerCase()
-      const arxivReference = arxivId ? `arXiv:${arxivId}` : `${year}.xxxxx`
-      const arxivUrl = arxivId ? `https://arxiv.org/abs/${arxivId}` : (paper.url || `https://arxiv.org/abs/${year}.xxxxx`)
-      return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>arXiv preprint</i> ${arxivReference}. ${arxivUrl}`
+      if (isPDF) {
+        const pdfReference = paper.doi ? `DOI: ${paper.doi}` : (paper.filename || 'Unpublished manuscript')
+        return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>${source}</i> ${pdfReference}. ${sourceUrl}`
+      } else {
+        const arxivReference = arxivId ? `arXiv:${arxivId}` : `${year}.xxxxx`
+        return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>arXiv preprint</i> ${arxivReference}. ${sourceUrl}`
+      }
     
     case 'Chicago':
       // Chicago 17th edition: First Last. "Title." Source. Accessed Date. URL.
@@ -153,14 +171,26 @@ const formatCitation = (paper, format) => {
         month: 'long', 
         day: 'numeric' 
       })
-      const chicagoUrl = arxivId ? `https://arxiv.org/abs/${arxivId}` : (paper.url || `https://arxiv.org/abs/${year}.xxxxx`)
-      return `${formattedAuthors}. "${title}." <i>arXiv</i>. Accessed ${chicagoDate}. ${chicagoUrl}.`
+      if (isPDF) {
+        return `${formattedAuthors}. "${title}." <i>${source}</i>. Accessed ${chicagoDate}. ${sourceUrl}.`
+      } else {
+        return `${formattedAuthors}. "${title}." <i>arXiv</i>. Accessed ${chicagoDate}. ${sourceUrl}.`
+      }
     
     case 'BibTeX':
-      // Standard BibTeX format for arXiv papers
+      // Standard BibTeX format
       const key = (authors[0] ? authors[0].split(' ').pop().toLowerCase() : 'unknown') + year + 'hash'
-      const eprintValue = arxivId || `${year}.xxxxx`
-      return `@misc{${key},
+      if (isPDF) {
+        return `@misc{${key},
+  title={${title}},
+  author={${formattedAuthors}},
+  year={${year}},
+  note={${source}},
+  url={${sourceUrl}}${paper.doi ? `,\n  doi={${paper.doi}}` : ''}
+}`
+      } else {
+        const eprintValue = arxivId || `${year}.xxxxx`
+        return `@misc{${key},
   title={${title}},
   author={${formattedAuthors}},
   year={${year}},
@@ -169,6 +199,7 @@ const formatCitation = (paper, format) => {
   archivePrefix={arXiv},
   primaryClass={cs.CL}
 }`
+      }
     
     default:
       return `${formattedAuthors} (${year}). ${title}.`

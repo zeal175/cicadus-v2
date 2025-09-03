@@ -36,6 +36,7 @@ import {
   Plus,
   FileText,
   Clock,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -47,6 +48,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { TreeNodeHorizontal } from "@/components/citationTree/treeNodeHorizontal";
 import NoteTakingPanel from "@/components/notes/NoteTakingPanel";
+import PDFUpload from "@/components/PDFUpload";
 
 
 export function ChatForm() {
@@ -78,6 +80,7 @@ export function ChatForm() {
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
   const [showNotesPanel, setShowNotesPanel] = useState(false);
+  const [showPDFUpload, setShowPDFUpload] = useState(false);
 
 
   const { user, loading: authLoading, signOut } = useAuth();
@@ -1360,6 +1363,14 @@ export function ChatForm() {
                         >
                           <PaperclipIcon className="h-5 w-5 text-gray-400" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowPDFUpload(true)}
+                          className="p-1 hover:bg-gray-800 rounded-md"
+                          title="Upload PDF for Citation Tree"
+                        >
+                          <Upload className="h-5 w-5 text-gray-400" />
+                        </button>
 
                       </div>
                       <div className="flex items-center gap-1">
@@ -1559,6 +1570,14 @@ export function ChatForm() {
                         >
                           <PaperclipIcon className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowPDFUpload(true)}
+                          className="p-2 lg:p-1.5 border border-transparent hover:text-lime-500 rounded-md transition-colors"
+                          title="Upload PDF for Citation Tree"
+                        >
+                          <Upload className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
+                        </button>
 
                       </div>
                       <div className="flex items-center gap-1">
@@ -1628,6 +1647,41 @@ export function ChatForm() {
           </div>
         )}
 
+        {/* PDF Upload Modal */}
+        {showPDFUpload && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white dark:bg-gray-900 rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
+                    Upload PDF for Citation Tree
+                  </h2>
+                  <button
+                    onClick={() => setShowPDFUpload(false)}
+                    className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <PDFUpload
+                  onTreeGenerated={(tree) => {
+                    console.log('🌳 Citation tree generated from PDF:', tree);
+                    setShowPDFUpload(false);
+                    
+                    // Show the citation tree
+                    window.dispatchEvent(new CustomEvent('showCitationTree', {
+                      detail: {
+                        id: tree.id,
+                        tree: tree,
+                        type: 'tree'
+                      }
+                    }));
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
       </div>
     </TooltipProvider>

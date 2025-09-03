@@ -36,6 +36,267 @@ async function extractTextFromPDF(pdfBuffer) {
   }
 }
 
+// NEW: Extract metadata from PDF text
+function extractMetadataFromPDFText(text, filename) {
+  console.log(`🔍 Extracting metadata from PDF text...`);
+  
+  const metadata = {
+    title: '',
+    authors: [],
+    abstract: '',
+    year: null,
+    keywords: [],
+    doi: null,
+    venue: ''
+  };
+
+  try {
+    // Extract title - look for patterns in the first few lines
+    const lines = text.split('\n').slice(0, 30); // First 30 lines
+    console.log(`🔍 Analyzing first ${lines.length} lines for title...`);
+    
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const cleanLine = line.trim();
+      
+      // Skip empty lines
+      if (!cleanLine) continue;
+      
+      console.log(`📄 Line ${i + 1}: "${cleanLine}"`);
+      
+      // Look for title patterns - more flexible matching
+      if (cleanLine.length > 15 && cleanLine.length < 300) {
+        // Check if it looks like a title
+        const nonTitleWords = ['abstract', 'introduction', 'method', 'result', 'conclusion', 'reference', 'figure', 'table', 'author', 'email', 'university', 'department'];
+        const hasNonTitleWords = nonTitleWords.some(word => cleanLine.toLowerCase().includes(word));
+        
+        // Title should start with capital letter and not contain email patterns
+        const isEmailPattern = /@/.test(cleanLine);
+        const isAuthorPattern = /university|department|college|institute/i.test(cleanLine);
+        const isAbstractPattern = /^abstract/i.test(cleanLine);
+        const isNumberPattern = /^\d+\.\d+/.test(cleanLine); // Skip arXiv IDs like "2508.21803v1"
+        
+        if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && /^[A-Z]/.test(cleanLine)) {
+          // Additional check: title should have multiple words
+          const wordCount = cleanLine.split(/\s+/).length;
+          if (wordCount >= 3) {
+            metadata.title = cleanLine;
+            console.log(`📝 Extracted title: ${metadata.title}`);
+            break;
+          }
+        }
+      }
+    }
+
+    // Fallback: If no title found, try a more aggressive approach
+    if (!metadata.title) {
+      console.log(`🔍 No title found with standard patterns, trying fallback approach...`);
+      for (let i = 0; i < Math.min(lines.length, 10); i++) {
+        const line = lines[i].trim();
+        if (line.length > 20 && line.length < 200 && /^[A-Z]/.test(line)) {
+          // Skip obvious non-titles
+          if (!line.includes('@') && !line.includes('University') && !line.includes('Abstract') && !/^\d+\.\d+/.test(line)) {
+            const wordCount = line.split(/\s+/).length;
+            if (wordCount >= 4) { // More words for fallback
+              metadata.title = line;
+              console.log(`📝 Fallback title found: ${metadata.title}`);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Extract authors - look for author patterns in the first part of the document
+    console.log(`🔍 Looking for authors in first 50 lines...`);
+    const authorLines = text.split('\n').slice(0, 50);
+    
+    // Look for author patterns - more comprehensive approach
+    for (let i = 0; i < authorLines.length; i++) {
+      const line = authorLines[i].trim();
+      
+      // Skip empty lines
+      if (!line) continue;
+      
+      // Look for lines that might contain author names
+      // Pattern 1: Full names with email addresses - improved pattern
+      const emailPattern = /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*\([^)]*@[^)]*\)/g;
+      const emailMatches = [...line.matchAll(emailPattern)];
+      for (const match of emailMatches) {
+        const authorName = match[1].trim();
+        // Better validation - should have at least first and last name
+        const nameParts = authorName.split(/\s+/);
+        if (nameParts.length >= 2 && authorName.length > 5 && authorName.length < 50) {
+          metadata.authors.push(authorName);
+          console.log(`📝 Found author with email: ${authorName}`);
+        }
+      }
+      
+      // Pattern 2: Names followed by university/affiliation - improved pattern
+      const affiliationPattern = /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*[,\s]*[A-Z][a-z]+\s+University/gi;
+      const affiliationMatches = [...line.matchAll(affiliationPattern)];
+      for (const match of affiliationMatches) {
+        const authorName = match[1].trim();
+        const nameParts = authorName.split(/\s+/);
+        if (nameParts.length >= 2 && authorName.length > 5 && authorName.length < 50) {
+          metadata.authors.push(authorName);
+          console.log(`📝 Found author with affiliation: ${authorName}`);
+        }
+      }
+      
+      // Pattern 3: Simple name patterns (First Last format)
+      const namePattern = /^([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\s*$/;
+      const nameMatch = line.match(namePattern);
+      if (nameMatch && !line.includes('@') && !line.includes('University') && !line.includes('Abstract')) {
+        const authorName = nameMatch[1].trim();
+        if (authorName.length > 2 && authorName.length < 50) {
+          metadata.authors.push(authorName);
+          console.log(`📝 Found author name: ${authorName}`);
+        }
+      }
+      
+      // Pattern 4: Comma-separated names
+      const commaPattern = /([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)(?:\s*,\s*([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*))*/g;
+      const commaMatches = [...line.matchAll(commaPattern)];
+      for (const match of commaMatches) {
+        const authors = match[0].split(',').map(author => author.trim());
+        for (const author of authors) {
+          if (author.length > 2 && author.length < 50 && !author.includes('@') && !author.includes('University')) {
+            metadata.authors.push(author);
+            console.log(`📝 Found author in comma list: ${author}`);
+          }
+        }
+      }
+    }
+
+    // Remove duplicates and clean up authors
+    metadata.authors = [...new Set(metadata.authors)]
+      .filter(author => {
+        // Additional filtering
+        const hasNumbers = /\d/.test(author);
+        const isTooShort = author.length < 5; // Increased minimum length
+        const isTooLong = author.length > 50;
+        const hasSpecialChars = /[^\w\s\.]/.test(author); // Allow periods for initials
+        const isCommonWord = ['edu', 'com', 'org', 'net', 'university', 'department', 'college'].includes(author.toLowerCase());
+        const hasAtLeastTwoWords = author.split(/\s+/).length >= 2;
+        
+        return !hasNumbers && !isTooShort && !isTooLong && !hasSpecialChars && !isCommonWord && hasAtLeastTwoWords;
+      })
+      .slice(0, 10); // Limit to 10 authors
+
+    console.log(`📝 Extracted ${metadata.authors.length} authors: ${metadata.authors.join(', ')}`);
+
+    // Extract abstract - look for abstract section
+    console.log(`🔍 Looking for abstract section...`);
+    const abstractPatterns = [
+      /(?:^|\n)\s*abstract\s*[:\-]?\s*\n([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i,
+      /(?:^|\n)\s*abstract\s*[:\-]?\s*([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i,
+      /abstract\s*[:\-]?\s*([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i
+    ];
+
+    for (const pattern of abstractPatterns) {
+      const match = text.match(pattern);
+      if (match && match[1]) {
+        let abstract = match[1]
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        // Clean up the abstract
+        abstract = abstract.replace(/^abstract\s*[:\-]?\s*/i, ''); // Remove "Abstract:" prefix
+        abstract = abstract.replace(/\n\s*\n/g, ' '); // Replace multiple newlines with space
+        
+        if (abstract.length > 50) { // Only use if it's substantial
+          metadata.abstract = abstract.substring(0, 1000); // Limit abstract length
+          console.log(`📝 Extracted abstract (${metadata.abstract.length} chars): ${metadata.abstract.substring(0, 100)}...`);
+          break;
+        }
+      }
+    }
+
+    // Fallback: If no abstract found, try a more aggressive approach
+    if (!metadata.abstract) {
+      console.log(`🔍 No abstract found with standard patterns, trying fallback approach...`);
+      // Look for any substantial text block that might be an abstract
+      const textBlocks = text.split(/\n\s*\n/);
+      for (const block of textBlocks) {
+        const cleanBlock = block.trim();
+        if (cleanBlock.length > 100 && cleanBlock.length < 2000) {
+          // Check if it looks like an abstract (contains common abstract words)
+          const abstractWords = ['paper', 'study', 'research', 'method', 'result', 'conclusion', 'approach', 'system', 'model', 'algorithm'];
+          const hasAbstractWords = abstractWords.some(word => cleanBlock.toLowerCase().includes(word));
+          
+          if (hasAbstractWords && !cleanBlock.includes('@') && !cleanBlock.includes('University')) {
+            metadata.abstract = cleanBlock.substring(0, 1000);
+            console.log(`📝 Fallback abstract found: ${metadata.abstract.substring(0, 100)}...`);
+            break;
+          }
+        }
+      }
+    }
+
+    // Extract year - look for publication year patterns
+    const yearPatterns = [
+      /(?:^|\n)\s*(\d{4})\s*(?:$|\n)/g,
+      /(?:^|\n)\s*(\d{4})\s*[,\-]/g,
+      /(?:^|\n)\s*(\d{4})\s*[a-zA-Z]/g
+    ];
+
+    for (const pattern of yearPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const year = parseInt(match[1]);
+        if (year >= 1900 && year <= new Date().getFullYear() + 1) {
+          metadata.year = year;
+          console.log(`📝 Extracted year: ${metadata.year}`);
+          break;
+        }
+      }
+      if (metadata.year) break;
+    }
+
+    // Extract DOI if present
+    const doiMatch = text.match(/(?:doi|DOI):\s*([^\s\n]+)/i);
+    if (doiMatch) {
+      metadata.doi = doiMatch[1];
+      console.log(`📝 Extracted DOI: ${metadata.doi}`);
+    }
+
+    // Extract venue/journal
+    const venuePatterns = [
+      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*,\s*\d{4}/g,
+      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\(\d{4}\)/g,
+      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\d{4}/g
+    ];
+
+    for (const pattern of venuePatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const venue = match[1].trim();
+        if (venue.length > 5 && venue.length < 100) {
+          metadata.venue = venue;
+          console.log(`📝 Extracted venue: ${metadata.venue}`);
+          break;
+        }
+      }
+      if (metadata.venue) break;
+    }
+
+    console.log(`✅ Metadata extraction complete:`, {
+      title: metadata.title ? 'Found' : 'Not found',
+      authors: metadata.authors.length,
+      abstract: metadata.abstract ? 'Found' : 'Not found',
+      year: metadata.year || 'Not found',
+      doi: metadata.doi || 'Not found',
+      venue: metadata.venue || 'Not found'
+    });
+
+  } catch (error) {
+    console.error(`❌ Error extracting metadata: ${error.message}`);
+  }
+
+  return metadata;
+}
+
 // Helper function to find and extract reference section
 // COMPLETELY NEW: Dynamic citation extraction with 3-phase approach
 export function findRealReferenceSection(text) {
@@ -1658,43 +1919,76 @@ async function searchForArxivId(title) {
 export async function buildCitationTreeFromContent(paperInput) {
   console.log(`🌳 Building citation tree for: "${paperInput}"`);
 
-  // Step 1: Extract or find arXiv ID
+  // Step 1: Handle different input types
   let arxivId = null;
   let title = paperInput;
+  let paperMetadata = {};
+  let pdfBuffer = null;
 
-  if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
-    arxivId = paperInput;
-    console.log(`✅ Using provided arXiv ID: ${arxivId}`);
-  } else {
-    const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
-    if (arxivMatch) {
-      arxivId = arxivMatch[1];
-      console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
+  // Check if this is a PDF upload
+  if (typeof paperInput === 'object' && paperInput.type === 'pdf_upload') {
+    console.log(`📄 Processing PDF upload: ${paperInput.title}`);
+    // Use filename as fallback title, but we'll extract the real title from PDF content
+    title = paperInput.title;
+    paperMetadata = {
+      title: paperInput.title, // This will be overridden by extracted title
+      filename: paperInput.filename,
+      size: paperInput.size,
+      type: 'pdf_upload',
+      authors: [],
+      abstract: '',
+      year: null
+    };
+    
+    // Convert base64 content back to buffer
+    try {
+      pdfBuffer = Buffer.from(paperInput.content, 'base64');
+      console.log(`📄 PDF buffer created: ${pdfBuffer.length} bytes`);
+    } catch (error) {
+      throw new Error(`Failed to process PDF content: ${error.message}`);
+    }
+  } else if (typeof paperInput === 'string') {
+    // Handle string input (arXiv ID or search query)
+    if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
+      arxivId = paperInput;
+      console.log(`✅ Using provided arXiv ID: ${arxivId}`);
     } else {
-      console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
-      arxivId = await searchForArxivId(paperInput);
-      if (arxivId) {
-        console.log(`✅ Found arXiv ID from search: ${arxivId}`);
+      const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
+      if (arxivMatch) {
+        arxivId = arxivMatch[1];
+        console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
       } else {
-        throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
+        console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
+        arxivId = await searchForArxivId(paperInput);
+        if (arxivId) {
+          console.log(`✅ Found arXiv ID from search: ${arxivId}`);
+        } else {
+          throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
+        }
       }
     }
+  } else {
+    throw new Error('Invalid input type. Expected string (arXiv ID/search) or PDF upload object.');
   }
 
-  if (!arxivId) {
+  // For PDF uploads, skip arXiv ID requirement
+  if (!pdfBuffer && !arxivId) {
     throw new Error('No valid arXiv ID found for citation tree generation');
   }
 
-  // Step 2: Get paper metadata from arXiv
-  console.log(`📄 Fetching metadata for arXiv:${arxivId}...`);
-  const metadataUrl = `http://export.arxiv.org/api/query?id_list=${arxivId}`;
+  // Step 2: Get paper metadata from arXiv (skip for PDF uploads)
+  if (arxivId) {
+    console.log(`📄 Fetching metadata for arXiv:${arxivId}...`);
+    const metadataUrl = `http://export.arxiv.org/api/query?id_list=${arxivId}`;
 
-  let paperMetadata = {
-    title: title,
-    abstract: '',
-    authors: [],
-    url: `https://arxiv.org/abs/${arxivId}`
-  };
+    // Initialize metadata for arXiv papers
+    paperMetadata = {
+      title: title,
+      abstract: '',
+      authors: [],
+      url: `https://arxiv.org/abs/${arxivId}`,
+      arxivId: arxivId
+    };
 
   try {
     const metadataResponse = await fetch(metadataUrl, {
@@ -1752,19 +2046,23 @@ export async function buildCitationTreeFromContent(paperInput) {
   } catch (metadataError) {
     console.warn(`⚠️ Could not fetch metadata: ${metadataError.message}`);
   }
-
-  // Step 3: Fetch PDF from arXiv
-  console.log(`📄 Fetching PDF for arXiv:${arxivId}...`);
-  const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
-  console.log(`🔗 PDF Download Link: ${pdfUrl}`);
-
-  const pdfResponse = await fetch(pdfUrl);
-  if (!pdfResponse.ok) {
-    throw new Error(`Failed to fetch PDF: ${pdfResponse.status}`);
   }
 
-  const pdfBuffer = await pdfResponse.arrayBuffer();
-  console.log(`📄 PDF downloaded (${pdfBuffer.byteLength} bytes) from ${pdfUrl}`);
+  // Step 3: Fetch PDF from arXiv (skip if already have PDF buffer from upload)
+  if (!pdfBuffer && arxivId) {
+    console.log(`📄 Fetching PDF for arXiv:${arxivId}...`);
+    const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
+    console.log(`🔗 PDF Download Link: ${pdfUrl}`);
+
+    const pdfResponse = await fetch(pdfUrl);
+    if (!pdfResponse.ok) {
+      throw new Error(`Failed to fetch PDF: ${pdfResponse.status}`);
+    }
+
+    const downloadedPdfBuffer = await pdfResponse.arrayBuffer();
+    pdfBuffer = Buffer.from(downloadedPdfBuffer);
+    console.log(`📄 PDF downloaded (${pdfBuffer.length} bytes) from ${pdfUrl}`);
+  }
 
   // Step 4: Extract Raw Text from PDF
   console.log(`📃 Extracting raw text from PDF...`);
@@ -1772,6 +2070,34 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   if (!rawText || rawText.length === 0) {
     throw new Error('No text could be extracted from the PDF');
+  }
+
+  // Step 4.5: Extract metadata from PDF text (for PDF uploads)
+  if (paperMetadata.type === 'pdf_upload') {
+    console.log(`🔍 Extracting metadata from PDF text...`);
+    const extractedMetadata = extractMetadataFromPDFText(rawText, paperMetadata.filename);
+    
+    // Merge extracted metadata with existing metadata
+    paperMetadata = {
+      ...paperMetadata,
+      title: extractedMetadata.title || paperMetadata.title,
+      authors: extractedMetadata.authors.length > 0 ? extractedMetadata.authors : paperMetadata.authors,
+      abstract: extractedMetadata.abstract || paperMetadata.abstract,
+      year: extractedMetadata.year || paperMetadata.year,
+      doi: extractedMetadata.doi,
+      venue: extractedMetadata.venue
+    };
+    
+    // Update title if we found a better one
+    if (extractedMetadata.title && extractedMetadata.title !== paperMetadata.title) {
+      title = extractedMetadata.title;
+      paperMetadata.title = extractedMetadata.title; // Also update the metadata object
+      console.log(`📝 Updated title from PDF: ${title}`);
+      console.log(`📝 Original filename title: ${paperInput.title}`);
+      console.log(`📝 Extracted title: ${extractedMetadata.title}`);
+    } else {
+      console.log(`⚠️ No title extracted from PDF, using filename: ${title}`);
+    }
   }
 
   // Step 4.5: PHASE 1 - Find real reference section 
@@ -1830,12 +2156,15 @@ export async function buildCitationTreeFromContent(paperInput) {
   console.log(`✅ Sequential relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
 
   // Step 10: Create final citation tree structure
+  // Generate unique ID for the citation tree
+  const treeId = arxivId || `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  
   const citationTree = {
-    id: arxivId,
+    id: treeId,
     title: title,
-    arxivId: arxivId,
-    url: `https://arxiv.org/abs/${arxivId}`,
-    pdfUrl: pdfUrl,
+    arxivId: arxivId || null,
+    url: arxivId ? `https://arxiv.org/abs/${arxivId}` : null,
+    pdfUrl: arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : null,
     children: citationsWithRelationships,
     generatedAt: new Date().toISOString(),
     type: 'citation_tree',
@@ -1843,12 +2172,15 @@ export async function buildCitationTreeFromContent(paperInput) {
     authors: paperMetadata.authors || [],
     abstract: paperMetadata.abstract || '',
     year: paperMetadata.year || null,
+    // PDF upload specific metadata
+    filename: paperMetadata.filename || null,
+    uploadType: paperMetadata.type || 'arxiv',
     metadata: {
       totalCitations: citationsWithRelationships.length,
       expectedCitations: referenceData.expectedCitations,
       hasReferenceSection: !!referenceData.section,
       referenceSectionLength: referenceData.section ? referenceData.section.length : 0,
-      pdfSize: pdfBuffer.byteLength,
+      pdfSize: pdfBuffer.length,
       chunksProcessed: textChunks.length,
       rawTextLength: rawText.length,
       // Include paper metadata in metadata section as well
@@ -1874,6 +2206,116 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
   return citationTree;
+}
+
+// NEW: Handle PDF upload requests
+export async function POST(request) {
+  try {
+    console.log('📄 PDF Upload request received');
+    
+    // Parse the request body
+    const contentType = request.headers.get('content-type');
+    
+    if (contentType?.includes('multipart/form-data')) {
+      // Handle file upload
+      const formData = await request.formData();
+      const file = formData.get('pdf');
+      const title = formData.get('title') || 'Uploaded PDF';
+      
+      if (!file) {
+        return NextResponse.json({
+          error: 'No PDF file provided'
+        }, { status: 400 });
+      }
+      
+      // Validate file type
+      if (file.type !== 'application/pdf') {
+        return NextResponse.json({
+          error: 'File must be a PDF'
+        }, { status: 400 });
+      }
+      
+      // Validate file size (max 50MB)
+      const maxSize = 50 * 1024 * 1024; // 50MB
+      if (file.size > maxSize) {
+        return NextResponse.json({
+          error: 'File size must be less than 50MB'
+        }, { status: 400 });
+      }
+      
+      console.log(`📄 Processing uploaded PDF: ${file.name} (${file.size} bytes)`);
+      
+      // Convert file to buffer
+      const arrayBuffer = await file.arrayBuffer();
+      const pdfBuffer = Buffer.from(arrayBuffer);
+      
+      // Create paper input object for processing
+      const paperInput = {
+        type: 'pdf_upload',
+        title: title,
+        filename: file.name,
+        content: pdfBuffer.toString('base64'),
+        size: file.size
+      };
+      
+      // Process the PDF using existing workflow
+      console.log('🌳 Building citation tree from uploaded PDF...');
+      const tree = await buildCitationTreeFromContent(paperInput);
+      
+      return NextResponse.json({ tree }, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store, no-cache, must-revalidate'
+        }
+      });
+      
+    } else if (contentType?.includes('application/json')) {
+      // Handle JSON request (for direct PDF content)
+      const body = await request.json();
+      
+      if (!body.pdfContent || !body.title) {
+        return NextResponse.json({
+          error: 'Missing required fields: pdfContent and title'
+        }, { status: 400 });
+      }
+      
+      console.log(`📄 Processing PDF from JSON: ${body.title}`);
+      
+      // Create paper input object
+      const paperInput = {
+        type: 'pdf_upload',
+        title: body.title,
+        content: body.pdfContent, // Should be base64 encoded
+        filename: body.filename || 'uploaded.pdf'
+      };
+      
+      // Process the PDF
+      const tree = await buildCitationTreeFromContent(paperInput);
+      
+      return NextResponse.json({ tree }, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store, no-cache, must-revalidate'
+        }
+      });
+    } else {
+      return NextResponse.json({
+        error: 'Unsupported content type. Use multipart/form-data or application/json'
+      }, { status: 400 });
+    }
+    
+  } catch (error) {
+    console.error('❌ PDF upload processing error:', error);
+    return NextResponse.json({
+      error: 'Failed to process PDF upload',
+      details: error.message
+    }, { 
+      status: 500,
+      headers: {
+        'Content-Type': 'application/json'
+      }
+    });
+  }
 }
 
 export async function GET(request) {
