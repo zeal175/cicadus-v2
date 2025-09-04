@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react"
 import * as d3 from "d3"
 
-export default function CitationForceGraph({ data, width = 800, height = 600, onNodeClick }) {
+export default function CitationForceGraph({ data, width = 800, height = 600, onNodeClick, zoomLevel = 100 }) {
   const svgRef = useRef(null)
   const containerRef = useRef(null)
   const simulationRef = useRef(null)
@@ -277,16 +277,23 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
         .attr("stroke-opacity", 0.7)
     }
 
+    // Calculate zoom-adjusted parameters
+    const zoomFactor = zoomLevel / 100
+    const baseDistance = dimensions.width < 600 ? 100 : 140
+    const adjustedDistance = baseDistance * (1 + (1 - zoomFactor) * 0.5) // Increase distance when zoomed out
+    const adjustedCharge = -250 * (1 + (1 - zoomFactor) * 0.3) // Increase repulsion when zoomed out
+    const adjustedCollisionRadius = 30 * (1 + (1 - zoomFactor) * 0.2) // Increase collision radius when zoomed out
+
     // Optimized force simulation
     const simulation = d3.forceSimulation(nodes)
       .force("link", d3.forceLink(links).id(d => d.id)
-        .distance(dimensions.width < 600 ? 100 : 140)
+        .distance(adjustedDistance)
         .strength(0.6))
       .force("charge", d3.forceManyBody()
-        .strength(-250)
-        .distanceMax(150))
+        .strength(adjustedCharge)
+        .distanceMax(150 * (1 + (1 - zoomFactor) * 0.3)))
       .force("center", d3.forceCenter(centerX, centerY).strength(0.3))
-      .force("collision", d3.forceCollide().radius(30).strength(0.7))
+      .force("collision", d3.forceCollide().radius(adjustedCollisionRadius).strength(0.7))
       .alphaDecay(0.02) // Faster settling
       .velocityDecay(0.5) // More damping
       .alpha(0.3)
@@ -318,7 +325,7 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
         simulationRef.current.stop()
       }
     }
-  }, [data, dimensions.width, dimensions.height, onNodeClick, getRelationshipColor, dragstarted, dragged, dragended, ticked])
+  }, [data, dimensions.width, dimensions.height, onNodeClick, getRelationshipColor, dragstarted, dragged, dragended, ticked, zoomLevel])
 
   return (
     <div ref={containerRef} className="w-full h-full relative bg-[#1e1e1e]">

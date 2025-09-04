@@ -40,6 +40,13 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
   
   // Notes functionality state
   const [showNotesPanel, setShowNotesPanel] = useState(false)
+  
+  // Paper overview state
+  const [paperOverview, setPaperOverview] = useState(null)
+  const [overviewLoading, setOverviewLoading] = useState(false)
+  const [showDetailedOverview, setShowDetailedOverview] = useState(false)
+  const [aiRecommendation, setAiRecommendation] = useState(null)
+  const [recommendationLoading, setRecommendationLoading] = useState(false)
 
   // Memoize process node function to prevent recreation
   const processNode = useCallback((node, isParent = false, index = 0) => {
@@ -146,14 +153,235 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     }
   }, [rawTreeData, processData])
 
+  // Generate paper overview based on citation categories and topics
+  const generatePaperOverview = useCallback((data) => {
+    if (!data || !data.children) return null
+
+    const children = data.children || []
+    
+    // Count citation categories
+    const categoryCounts = {}
+    const topics = new Set()
+    
+    children.forEach(child => {
+      const relationship = child.relationship
+      if (relationship && relationship.type) {
+        const category = relationship.type.toLowerCase()
+        categoryCounts[category] = (categoryCounts[category] || 0) + 1
+      }
+    })
+    
+    // Extract topics from paper content (abstract, title, etc.)
+    const paperContent = [
+      data.title || '',
+      data.abstract || '',
+      // Add any other paper metadata that might contain topic information
+    ].join(' ').toLowerCase()
+    
+    // Enhanced topic keywords with more comprehensive coverage
+    const topicKeywords = [
+      // AI/ML Core
+      'machine learning', 'deep learning', 'neural networks', 'ai', 'artificial intelligence',
+      'natural language processing', 'nlp', 'computer vision', 'reinforcement learning',
+      'data mining', 'statistics', 'optimization', 'algorithms', 'classification',
+      'regression', 'clustering', 'feature extraction', 'dimensionality reduction',
+      'supervised learning', 'unsupervised learning', 'semi-supervised learning',
+      'transfer learning', 'federated learning', 'adversarial', 'generative models',
+      'transformer', 'attention mechanism', 'cnn', 'rnn', 'lstm', 'gan', 'bert',
+      'gpt', 'llm', 'large language model', 'multimodal', 'embeddings', 'vector',
+      'similarity', 'recommendation', 'search', 'ranking', 'information retrieval',
+      'knowledge graph', 'ontology', 'semantic', 'sentiment analysis', 'text mining',
+      'image processing', 'object detection', 'segmentation', 'recognition',
+      
+      // Technology & Systems
+      'robotics', 'autonomous', 'planning', 'control', 'navigation', 'manipulation',
+      'blockchain', 'cryptocurrency', 'distributed', 'consensus', 'smart contracts',
+      'cybersecurity', 'privacy', 'encryption', 'authentication', 'authorization',
+      'cloud computing', 'edge computing', 'distributed systems', 'microservices',
+      'databases', 'nosql', 'sql', 'data warehouse', 'etl', 'analytics', 'visualization',
+      'business intelligence', 'dashboard', 'reporting', 'kpi', 'metrics',
+      
+      // Legal & Regulatory
+      'legal', 'law', 'regulation', 'compliance', 'intellectual property', 'patent',
+      'competition', 'antitrust', 'frand', 'standard essential patent', 'sep',
+      'telecommunications', '5g', 'iot', 'internet of things', 'wireless', 'mobile',
+      
+      // Business & Economics
+      'economics', 'market', 'business', 'finance', 'investment', 'valuation',
+      'pricing', 'monetization', 'revenue', 'profit', 'cost', 'efficiency',
+      
+      // Healthcare & Life Sciences
+      'healthcare', 'medical', 'clinical', 'pharmaceutical', 'drug', 'therapy',
+      'biomedical', 'genomics', 'proteomics', 'bioinformatics', 'drug discovery',
+      
+      // Education & Learning
+      'education', 'learning', 'pedagogy', 'curriculum', 'assessment', 'evaluation',
+      'e-learning', 'online learning', 'adaptive learning', 'personalized learning',
+      
+      // Environment & Sustainability
+      'environment', 'sustainability', 'climate', 'energy', 'renewable', 'carbon',
+      'green technology', 'clean energy', 'carbon footprint', 'environmental impact',
+      
+      // Social Sciences
+      'social', 'society', 'community', 'demographics', 'psychology', 'behavior',
+      'social media', 'social networks', 'human behavior', 'user experience',
+      
+      // Governance & Policy
+      'ethics', 'morality', 'governance', 'policy', 'public', 'government',
+      'regulatory', 'compliance', 'standards', 'frameworks', 'guidelines',
+      
+      // Domain-Specific Terms
+      'audio', 'sound', 'speech', 'music', 'acoustic', 'audio processing',
+      'video', 'multimedia', 'streaming', 'compression', 'encoding',
+      'sensor', 'iot', 'wearable', 'mobile', 'ubiquitous', 'pervasive',
+      'quantum', 'quantum computing', 'quantum machine learning', 'quantum algorithms',
+      'bioinformatics', 'computational biology', 'systems biology', 'synthetic biology'
+    ]
+    
+    // Extract topics from paper content
+    topicKeywords.forEach(keyword => {
+      if (paperContent.includes(keyword)) {
+        topics.add(keyword)
+      }
+    })
+    
+    // Also extract topics from citation descriptions for additional context
+    children.forEach(child => {
+      const relationship = child.relationship
+      if (relationship && relationship.description) {
+        const description = relationship.description.toLowerCase()
+        topicKeywords.forEach(keyword => {
+          if (description.includes(keyword)) {
+            topics.add(keyword)
+          }
+        })
+      }
+    })
+    
+    // Determine paper type based on category distribution
+    const totalCitations = children.length
+    const backgroundCount = categoryCounts.background || 0
+    const methodologyCount = categoryCounts.methodology || 0
+    const applicationCount = categoryCounts.application || 0
+    const critiqueCount = categoryCounts.critique || 0
+    const comparisonCount = categoryCounts.comparison || 0
+    
+    let paperType = 'General'
+    let paperFocus = []
+    
+    if (methodologyCount / totalCitations > 0.4) {
+      paperType = 'Methodology-heavy'
+      paperFocus.push('methodology')
+    }
+    if (backgroundCount / totalCitations > 0.3) {
+      paperType = 'Background-heavy'
+      paperFocus.push('background')
+    }
+    if (applicationCount / totalCitations > 0.3) {
+      paperType = 'Application-heavy'
+      paperFocus.push('application')
+    }
+    if (critiqueCount / totalCitations > 0.3) {
+      paperType = 'Critique-heavy'
+      paperFocus.push('critique')
+    }
+    if (comparisonCount / totalCitations > 0.3) {
+      paperType = 'Comparison-heavy'
+      paperFocus.push('comparison')
+    }
+    
+    // If multiple focuses, create combined description
+    if (paperFocus.length > 1) {
+      paperType = `${paperFocus.join(' + ')}-heavy`
+    }
+    
+    return {
+      paperType,
+      categoryCounts,
+      totalCitations,
+      topics: Array.from(topics).slice(0, 12), // Top 12 topics from paper content
+      focusAreas: paperFocus
+    }
+  }, [])
+
+  // Generate AI-powered paper recommendation using Gemini
+  const generateSpecificRecommendation = useCallback(async (overview, data) => {
+    if (!overview || !data) return "Unable to generate recommendation."
+
+    try {
+      // Prepare paper content for AI analysis
+      const paperContent = {
+        title: data.title || '',
+        abstract: data.abstract || '',
+        topics: overview.topics.slice(0, 8),
+        focusAreas: overview.focusAreas,
+        citationCount: overview.totalCitations,
+        categories: overview.categoryCounts
+      }
+
+      // Call Gemini API for intelligent recommendation
+      const response = await fetch('/api/generate-paper-recommendation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(paperContent)
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to generate AI recommendation')
+      }
+
+      const result = await response.json()
+      return {
+        recommendation: <span dangerouslySetInnerHTML={{ __html: result.recommendation }} />,
+        conclusion: result.conclusion ? <span dangerouslySetInnerHTML={{ __html: result.conclusion }} /> : null
+      }
+    } catch (error) {
+      console.error('Error generating AI recommendation:', error)
+      // Fallback to simple recommendation
+      return `This paper covers <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${overview.focusAreas[0] || 'research'}</span>. If you're interested in <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 3).join(', ')}</span>, this paper offers valuable insights.`
+    }
+  }, [])
+
+  // Generate AI recommendation
+  const generateAiRecommendation = useCallback(async (overview, data) => {
+    if (!overview || !data) return
+
+    setRecommendationLoading(true)
+    try {
+      const result = await generateSpecificRecommendation(overview, data)
+      if (typeof result === 'object' && result.recommendation) {
+        setAiRecommendation(result.recommendation)
+      } else {
+        // Fallback case
+        setAiRecommendation(result)
+      }
+    } catch (error) {
+      console.error('Error generating AI recommendation:', error)
+      setAiRecommendation(null)
+    } finally {
+      setRecommendationLoading(false)
+    }
+  }, [generateSpecificRecommendation])
+
   // Update data when processed data changes
   useEffect(() => {
     if (processedData) {
       setData(processedData)
       setSelectedPaper(processedData.nodes[0]) // Select parent node
       setLoading(false)
+      
+      // Generate paper overview
+      const overview = generatePaperOverview(processedData)
+      setPaperOverview(overview)
+      
+      // Generate AI recommendation
+      if (overview && processedData) {
+        generateAiRecommendation(overview, processedData)
+      }
     }
-  }, [processedData])
+  }, [processedData, generatePaperOverview, generateAiRecommendation])
 
   const fetchData = useCallback(async (forceRefresh = false) => {
     if (!citationId) return
@@ -369,6 +597,18 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       )}
       ref={containerRef}
     >
+      <style jsx>{`
+        @keyframes fadeInUp {
+          from {
+            opacity: 0;
+            transform: translateY(20px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+      `}</style>
       {/* Back Button */}
       {backButton && backButton.show && !showNotesPanel && (
         <div className="absolute top-4 left-4 z-50">
@@ -393,6 +633,124 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
           {data?.title || "Untitled"}
         </div>
       </div>
+
+      {/* Paper Overview */}
+      {paperOverview && (
+        <div className={cn(
+          "absolute top-16 z-20 transition-all duration-300 max-w-2xl",
+          showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
+        )}>
+          <div className="bg-[#2a2a2a] rounded-lg px-4 py-3 text-white shadow-lg border border-[#404040]">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <div className="w-2 h-2 bg-[#7AB627] rounded-full"></div>
+                <span className="text-sm font-medium text-[#7AB627]">Paper Overview</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowDetailedOverview(!showDetailedOverview)}
+                className="text-white/60 hover:text-white hover:bg-[#404040] p-1 h-6 w-6 transition-all duration-200 ease-in-out transform hover:scale-110"
+              >
+                <span className="transition-transform duration-200 ease-in-out">
+                  {showDetailedOverview ? '−' : '+'}
+                </span>
+              </Button>
+            </div>
+            
+            {/* Paper Type */}
+            <div className="mb-3 transition-all duration-300 ease-in-out">
+              <span className="text-sm text-white/80 transition-opacity duration-300">This is a </span>
+              <span className="text-sm font-semibold text-[#7AB627] transition-all duration-300 ease-in-out">{paperOverview.paperType}</span>
+              <span className="text-sm text-white/80 transition-opacity duration-300"> paper with {paperOverview.totalCitations} citations</span>
+            </div>
+            
+            {/* Detailed Overview */}
+            <div className={cn(
+              "overflow-hidden transition-all duration-300 ease-in-out",
+              showDetailedOverview ? "max-h-[800px] opacity-100" : "max-h-0 opacity-0"
+            )}>
+              <div className="mt-3 pt-3 border-t border-[#404040]">
+                {/* Key Topics */}
+                {paperOverview.topics.length > 0 && (
+                  <div className="mb-3 transition-all duration-500 ease-out">
+                    <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Key Topics:</div>
+                    <div className="flex flex-wrap gap-1">
+                      {paperOverview.topics.map((topic, index) => (
+                        <span 
+                          key={index}
+                          className="px-2 py-1 bg-[#404040] rounded text-xs text-white/90 hover:bg-[#505050] transition-all duration-200 ease-in-out cursor-default transform hover:scale-105"
+                          title={topic}
+                          style={{
+                            animationDelay: `${index * 50}ms`,
+                            animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                          }}
+                        >
+                          {topic}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                
+                {/* Category Breakdown */}
+                <div className="mb-3 transition-all duration-500 ease-out">
+                  <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Citation Categories:</div>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(paperOverview.categoryCounts).map(([category, count], index) => (
+                      <div 
+                        key={category} 
+                        className="flex items-center gap-1 transition-all duration-300 ease-in-out transform hover:scale-105"
+                        style={{
+                          animationDelay: `${(index + paperOverview.topics.length) * 50}ms`,
+                          animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                        }}
+                      >
+                        <div className={cn(
+                          "w-2 h-2 rounded-full transition-all duration-200",
+                          category === 'background' && "bg-blue-400",
+                          category === 'methodology' && "bg-green-400",
+                          category === 'application' && "bg-purple-400",
+                          category === 'critique' && "bg-red-400",
+                          category === 'comparison' && "bg-yellow-400",
+                          !['background', 'methodology', 'application', 'critique', 'comparison'].includes(category) && "bg-gray-400"
+                        )}></div>
+                        <span className="text-white/80 capitalize text-xs">{category}: {count}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                
+                {/* Enhanced Paper Recommendation */}
+                <div 
+                  className="mt-3 p-3 bg-[#000]/10 border border-[#7AB627]/30 rounded transition-all duration-500 ease-out transform hover:scale-[1.02]"
+                  style={{
+                    animationDelay: `${(Object.keys(paperOverview.categoryCounts).length + paperOverview.topics.length) * 50}ms`,
+                    animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                  }}
+                >
+                  <div className="text-xs text-[#7AB627] font-medium mb-2 transition-opacity duration-300">Paper Recommendation:</div>
+                  <div className="text-xs text-white/80 transition-all duration-300">
+                    {recommendationLoading ? (
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 border border-[#7AB627] border-t-transparent rounded-full animate-spin"></div>
+                        <span className="transition-opacity duration-300">Generating AI recommendation...</span>
+                      </div>
+                    ) : aiRecommendation ? (
+                      <div className="transition-all duration-300 ease-in-out">
+                        {aiRecommendation}
+                      </div>
+                    ) : (
+                      <span className="text-white/60 transition-opacity duration-300">Unable to generate recommendation</span>
+                    )}
+                  </div>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Controls */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
@@ -455,7 +813,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
             key={`graph-view-${refreshKey}`}
             data={data}
             onNodeClick={handleNodeClick}
-            zoomLevel={zoomLevel}
+            zoomLevel={showDetailedOverview ? Math.max(zoomLevel * 0.7, 50) : zoomLevel}
           />
         ) : (
           <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>

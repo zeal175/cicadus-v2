@@ -395,11 +395,59 @@ function countValidCitationsInSection(text) {
   return validCount;
 }
 
-// Helper: Extract all citation numbers from document 
+// ENHANCED: Extract all citation numbers from document (all formats)
 function extractAllCitationNumbers(text) {
-  const matches = text.match(/\[(\d+)\]/g) || [];
-  const numbers = matches.map(match => parseInt(match.replace(/[\[\]]/g, '')));
-  return [...new Set(numbers)].sort((a, b) => a - b);
+  const allNumbers = new Set();
+  
+  // Extract numbers from bracket format [1], [2], [3]
+  const bracketMatches = text.match(/\[(\d+)\]/g) || [];
+  bracketMatches.forEach(match => {
+    const num = parseInt(match.replace(/[\[\]]/g, ''));
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // Extract numbers from parenthesis format (1), (2), (3) - but exclude years
+  const parenMatches = text.match(/\((\d+)\)/g) || [];
+  parenMatches.forEach(match => {
+    const num = parseInt(match.replace(/[()]/g, ''));
+    // Only include numbers that are likely citations (1-100) not years (1900+)
+    if (!isNaN(num) && num > 0 && num <= 100) allNumbers.add(num);
+  });
+  
+  // Extract numbers from author-year format (Smith 2020) - but exclude years as they're not citation numbers
+  // Years in author-year format are not citation numbers, they're publication years
+  // We should not add years to the citation numbers set
+  
+  // Extract numbers from legal citation formats
+  const legalMatches = text.match(/(\d+)\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)/g) || [];
+  legalMatches.forEach(match => {
+    const num = parseInt(match.match(/^(\d+)/)[1]);
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // Extract numbers from superscript citation formats (Author^1, Smith^23)
+  const superscriptMatches = text.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\^(\d{1,3})/g) || [];
+  superscriptMatches.forEach(match => {
+    const num = parseInt(match.match(/\^(\d{1,3})/)[1]);
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // Convert to array and sort
+  const validNumbers = Array.from(allNumbers).filter(num => !isNaN(num) && num > 0);
+  
+  // Additional filtering: Remove numbers that are likely years or other non-citation numbers
+  const filteredNumbers = validNumbers.filter(num => {
+    // Exclude years (1900-2024) unless they appear in bracket format [2020]
+    if (num >= 1900 && num <= 2024) {
+      // Only keep if it appears in bracket format (likely a citation number)
+      const bracketPattern = new RegExp(`\\[${num}\\]`, 'g');
+      return bracketPattern.test(text);
+    }
+    // Keep all other numbers
+    return true;
+  });
+  
+  return filteredNumbers.sort((a, b) => a - b);
 }
 
 // Fallback: Find citation-dense areas with improved detection
@@ -447,25 +495,368 @@ function findCitationDenseArea(text, expectedMax) {
   return null;
 }
 
-// Helper function to count potential citations in text
-function countPotentialCitations(text) {
-  const citationPatterns = [
-    /\[\d+\]/g,                    // [1], [2], [123]
-    /\[\d+,\s*\d+\]/g,            // [1, 2], [3, 4]
-    /\[\d+-\d+\]/g,               // [1-3], [5-8]
-    /\(\w+\s+\d{4}\)/g,           // (Smith 2020)
-    /\(\w+\s+et\s+al\.\s+\d{4}\)/g, // (Smith et al. 2020)
+// ENHANCED: Fallback function to extract citations from main text when no reference section exists
+// This handles papers with scattered citations like the one in the image
+function extractCitationsFromMainText(text) {
+  console.log('🔄 FALLBACK: Extracting citations from main text (no reference section found)...');
+  console.log('📄 This handles papers with scattered citations throughout the text');
+  
+  // Get all citation patterns
+  const citationPatterns = getAllCitationPatterns();
+  
+  // Count total citations in the document
+  let totalCitations = 0;
+  const foundCitations = new Set();
+  const citationDetails = [];
+  
+  citationPatterns.forEach((pattern, index) => {
+    const matches = text.match(pattern);
+    if (matches) {
+      totalCitations += matches.length;
+      matches.forEach(match => {
+        foundCitations.add(match);
+        citationDetails.push({
+          marker: match,
+          pattern: pattern.source,
+          index: index
+        });
+      });
+    }
+  });
+  
+  console.log(`📊 Found ${totalCitations} total citation markers in main text`);
+  console.log(`📋 Unique citation markers: ${foundCitations.size}`);
+  
+  // Log some examples of found citations
+  const exampleCitations = Array.from(foundCitations).slice(0, 10);
+  console.log(`📝 Example citations found: ${exampleCitations.join(', ')}`);
+  
+  if (totalCitations === 0) {
+    console.log('❌ No citations found in main text either');
+    return null;
+  }
+  
+  // Extract citation numbers for processing
+  const citationNumbers = extractAllCitationNumbers(text);
+  const maxCitationNumber = citationNumbers.length > 0 ? Math.max(...citationNumbers) : 0;
+  
+  const minCitationNumber = citationNumbers.length > 0 ? Math.min(...citationNumbers) : 0;
+  console.log(`🔢 Citation numbers found: [${minCitationNumber}] to [${maxCitationNumber}] (Total: ${citationNumbers.length} unique)`);
+  
+  // Check for page-based reference sections (like in the image)
+  const pageBasedReferences = detectPageBasedReferences(text);
+  if (pageBasedReferences.length > 0) {
+    console.log(`📄 Found ${pageBasedReferences.length} page-based reference sections`);
+  }
+  
+  // Return a mock reference section that contains the main text
+  // This allows the existing processing pipeline to work
+  return {
+    section: text, // Use the entire text as the "reference section"
+    startPos: 0,
+    expectedCitations: maxCitationNumber,
+    isMainTextFallback: true, // Flag to indicate this is a fallback
+    scatteredCitations: true, // Flag to indicate scattered citations
+    citationDetails: citationDetails, // Store citation details for better processing
+    pageBasedReferences: pageBasedReferences // Store page-based references
+  };
+}
+
+// NEW: Detect page-based reference sections (like in the image)
+function detectPageBasedReferences(text) {
+  console.log('🔍 Detecting page-based reference sections...');
+  
+  const pageBasedReferences = [];
+  
+  // Look for patterns like the ones in the image:
+  // "44 Raju KD, Interface Between Competition Law..."
+  // "45https://www.lakshmisri.com/Media/Uploads/Documents/..."
+  // "46 Raju KD, Interface Between Competition Law..."
+  
+  const pageReferencePatterns = [
+    // Pattern 1: Number followed by author name and title
+    /(\d+)\s+([A-Z][a-z]+\s+[A-Z][a-z]+(?:,\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z])\s+(\d+)\s*\((\d{4})\)\.?/g,
+    
+    // Pattern 2: Number followed by URL
+    /(\d+)(https?:\/\/[^\s]+)/g,
+    
+    // Pattern 3: Number followed by simple reference
+    /(\d+)\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z])\s+(\d+)\s*\((\d{4})\)\.?/g,
+    
+    // Pattern 4: Number followed by author and journal
+    /(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z])\s+(\d+)\s*\((\d{4})\)\.?/g
   ];
+  
+  pageReferencePatterns.forEach((pattern, index) => {
+    const matches = [...text.matchAll(pattern)];
+    matches.forEach(match => {
+      pageBasedReferences.push({
+        number: match[1],
+        fullText: match[0],
+        pattern: `page_reference_${index}`,
+        position: match.index
+      });
+    });
+  });
+  
+  // Sort by citation number
+  pageBasedReferences.sort((a, b) => parseInt(a.number) - parseInt(b.number));
+  
+  console.log(`📄 Found ${pageBasedReferences.length} page-based references`);
+  if (pageBasedReferences.length > 0) {
+    console.log(`📝 Example page references: ${pageBasedReferences.slice(0, 3).map(r => r.number).join(', ')}`);
+  }
+  
+  return pageBasedReferences;
+}
+
+// COMPREHENSIVE CITATION MARKER DETECTION SYSTEM
+// This system supports all major academic citation formats for maximum compatibility
+
+// Get all possible citation patterns used in academic papers
+function getAllCitationPatterns() {
+  return [
+    // 1. NUMBERED BRACKET FORMATS (Most Common in Academic Papers)
+    /\[\d+\]/g,                           // [1], [2], [123]
+    /\[\d+,\s*\d+\]/g,                    // [1, 2], [3, 4]
+    /\[\d+,\s*\d+,\s*\d+\]/g,             // [1, 2, 3]
+    /\[\d+-\d+\]/g,                       // [1-3], [5-8]
+    /\[\d+,\s*\d+-\d+\]/g,                // [1, 2-4]
+    /\[\d+-\d+,\s*\d+\]/g,                // [1-3, 5]
+    /\[\d+-\d+,\s*\d+-\d+\]/g,            // [1-3, 5-7]
+    /\[\d+,\s*\d+,\s*\d+,\s*\d+\]/g,      // [1, 2, 3, 4]
+    /\[\d+,\s*\d+,\s*\d+-\d+\]/g,         // [1, 2, 3-5]
+    /\[\d+-\d+,\s*\d+,\s*\d+\]/g,         // [1-3, 4, 5]
+    
+    // 2. AUTHOR-YEAR FORMATS (APA, Chicago, Harvard, etc.)
+    /\(\w+\s+\d{4}\)/g,                    // (Smith 2020)
+    /\(\w+\s+et\s+al\.\s+\d{4}\)/g,        // (Smith et al. 2020)
+    /\(\w+\s+&\s+\w+\s+\d{4}\)/g,          // (Smith & Jones 2020)
+    /\(\w+\s+and\s+\w+\s+\d{4}\)/g,        // (Smith and Jones 2020)
+    /\(\w+\s+\d{4}[a-z]?\)/g,             // (Smith 2020a), (Smith 2020b)
+    /\(\w+\s+et\s+al\.\s+\d{4}[a-z]?\)/g, // (Smith et al. 2020a)
+    /\(\w+\s+&\s+\w+\s+\d{4}[a-z]?\)/g,   // (Smith & Jones 2020a)
+    /\(\w+\s+and\s+\w+\s+\d{4}[a-z]?\)/g, // (Smith and Jones 2020a)
+    
+    // 3. MULTIPLE AUTHOR-YEAR FORMATS
+    /\(\w+\s+\d{4};\s*\w+\s+\d{4}\)/g,     // (Smith 2020; Jones 2021)
+    /\(\w+\s+et\s+al\.\s+\d{4};\s*\w+\s+\d{4}\)/g, // (Smith et al. 2020; Jones 2021)
+    /\(\w+\s+\d{4},\s*\d{4}\)/g,           // (Smith 2020, 2021)
+    /\(\w+\s+et\s+al\.\s+\d{4},\s*\d{4}\)/g, // (Smith et al. 2020, 2021)
+    /\(\w+\s+\d{4};\s*\w+\s+\d{4};\s*\w+\s+\d{4}\)/g, // (Smith 2020; Jones 2021; Brown 2022)
+    
+    // 4. FOOTNOTE FORMATS
+    /\(\d+\)/g,                           // (1), (2), (3)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2), (3, 4)
+    /\(\d+-\d+\)/g,                       // (1-3), (5-8)
+    /\(\d+,\s*\d+-\d+\)/g,                // (1, 2-4)
+    /\(\d+-\d+,\s*\d+\)/g,                // (1-3, 5)
+    /\(\d+,\s*\d+,\s*\d+\)/g,             // (1, 2, 3)
+    
+    // 5. SUPERSCRIPT FORMATS
+    /^\d+$/gm,                            // 1, 2, 3 (standalone numbers)
+    /\s\d+\s/g,                           // 1 , 2 , 3 (spaced numbers)
+    
+    // 6. ALPHANUMERIC FORMATS
+    /\[[A-Z]\d+\]/g,                      // [A1], [B2], [C3]
+    /\[[A-Z]\d+,\s*[A-Z]\d+\]/g,          // [A1, B2]
+    /\[[A-Z]\d+-\d+\]/g,                  // [A1-3]
+    /\[[A-Z]\d+,\s*[A-Z]\d+-\d+\]/g,      // [A1, B2-4]
+    
+    // 7. ROMAN NUMERAL FORMATS
+    /\[[ivxlcdm]+\]/gi,                   // [i], [ii], [iii], [iv]
+    /\[[ivxlcdm]+,\s*[ivxlcdm]+\]/gi,     // [i, ii], [iii, iv]
+    /\[[ivxlcdm]+-[ivxlcdm]+\]/gi,        // [i-iii], [iv-vi]
+    
+    // 8. COMBINED FORMATS
+    /\[\d+[a-z]\]/g,                      // [1a], [2b], [3c]
+    /\[\d+[a-z],\s*\d+[a-z]\]/g,          // [1a, 2b]
+    /\[\d+[a-z]-\d+[a-z]\]/g,             // [1a-3c]
+    
+    // 9. SPECIAL FORMATS
+    /\[\*\d+\]/g,                         // [*1], [*2] (special markers)
+    /\[\d+\*\]/g,                         // [1*], [2*] (special markers)
+    /\[\d+\+\]/g,                         // [1+], [2+] (special markers)
+    /\[\+\d+\]/g,                         // [+1], [+2] (special markers)
+    
+    // 10. INLINE CITATION FORMATS WITH PAGE NUMBERS
+    /\(\w+\s+\d{4},\s*p\.\s*\d+\)/g,      // (Smith 2020, p. 123)
+    /\(\w+\s+\d{4},\s*pp\.\s*\d+-\d+\)/g, // (Smith 2020, pp. 123-125)
+    /\(\w+\s+\d{4},\s*para\.\s*\d+\)/g,   // (Smith 2020, para. 5)
+    /\(\w+\s+\d{4},\s*section\s*\d+\)/g,  // (Smith 2020, section 3)
+    /\(\w+\s+\d{4},\s*\d+\)/g,            // (Smith 2020, 123)
+    /\(\w+\s+\d{4},\s*\d+-\d+\)/g,        // (Smith 2020, 123-125)
+    /\(\w+\s+\d{4},\s*\d+,\s*\d+\)/g,     // (Smith 2020, 123, 125)
+    
+    // 11. CHAPTER/SECTION FORMATS
+    /\(\w+\s+\d{4},\s*ch\.\s*\d+\)/g,     // (Smith 2020, ch. 3)
+    /\(\w+\s+\d{4},\s*chapter\s*\d+\)/g,  // (Smith 2020, chapter 3)
+    /\(\w+\s+\d{4},\s*vol\.\s*\d+\)/g,    // (Smith 2020, vol. 2)
+    /\(\w+\s+\d{4},\s*volume\s*\d+\)/g,   // (Smith 2020, volume 2)
+    
+    // 12. URL AND DOI FORMATS
+    /\(\w+\s+\d{4},\s*retrieved\s+from\s+https?:\/\/[^\s)]+\)/gi, // (Smith 2020, retrieved from http://...)
+    /\(\w+\s+\d{4},\s*doi:\s*[^\s)]+\)/gi, // (Smith 2020, doi: 10.1000/123)
+    
+    // 13. MULTIPLE YEAR FORMATS
+    /\(\w+\s+\d{4}[a-z]?,\s*\d{4}[a-z]?\)/g, // (Smith 2020a, 2021b)
+    /\(\w+\s+et\s+al\.\s+\d{4}[a-z]?,\s*\d{4}[a-z]?\)/g, // (Smith et al. 2020a, 2021b)
+    
+    // 14. COMPLEX MULTIPLE CITATIONS
+    /\(\w+\s+et\s+al\.\s+\d{4};\s*\w+\s+et\s+al\.\s+\d{4}\)/g, // (Smith et al. 2020; Jones et al. 2021)
+    
+    // 15. CUSTOM FORMATS
+    /\[\d+[a-z]\d+\]/g,                   // [1a2], [2b3] (custom formats)
+    /\[\d+[a-z]\d+[a-z]\]/g,              // [1a2b], [2c3d] (custom formats)
+    
+    // 16. SPACED FORMATS
+    /\[\s*\d+\s*\]/g,                     // [ 1 ], [ 2 ] (spaced brackets)
+    /\[\s*\d+,\s*\d+\s*\]/g,              // [ 1 , 2 ] (spaced brackets with comma)
+    /\[\s*\d+-\d+\s*\]/g,                 // [ 1 - 3 ] (spaced brackets with dash)
+    
+    // 17. PARENTHESIS WITH SPACES
+    /\(\s*\d+\s*\)/g,                     // ( 1 ), ( 2 ) (spaced parentheses)
+    /\(\s*\d+,\s*\d+\s*\)/g,              // ( 1 , 2 ) (spaced parentheses with comma)
+    /\(\s*\d+-\d+\s*\)/g,                 // ( 1 - 3 ) (spaced parentheses with dash)
+    
+    // 18. MIXED FORMATS
+    /\[\d+\]\s*\(\w+\s+\d{4}\)/g,          // [1] (Smith 2020) (mixed formats)
+    /\(\w+\s+\d{4}\)\s*\[\d+\]/g,         // (Smith 2020) [1] (mixed formats)
+    
+    // 19. SPECIAL ACADEMIC FORMATS
+    /\(\w+\s+\d{4},\s*as\s+cited\s+in\s+\w+\s+\d{4}\)/g, // (Smith 2020, as cited in Jones 2021)
+    /\(\w+\s+\d{4},\s*in\s+\w+\s+\d{4}\)/g, // (Smith 2020, in Jones 2021)
+    /\(\w+\s+\d{4},\s*quoted\s+in\s+\w+\s+\d{4}\)/g, // (Smith 2020, quoted in Jones 2021)
+    
+    // 20. IEEE FORMATS
+    /\[\d+\]/g,                           // [1] (IEEE standard)
+    /\[\d+,\s*\d+\]/g,                    // [1, 2] (IEEE multiple)
+    /\[\d+-\d+\]/g,                       // [1-3] (IEEE range)
+    
+    // 21. NATURE/SCIENCE FORMATS
+    /\(\d+\)/g,                           // (1) (Nature/Science style)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (Nature/Science multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (Nature/Science range)
+    
+    // 22. VANCCOUVER FORMATS
+    /\(\d+\)/g,                           // (1) (Vancouver style)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (Vancouver multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (Vancouver range)
+    
+    // 23. CHICAGO FORMATS
+    /\(\w+\s+\d{4}\)/g,                   // (Smith 2020) (Chicago author-date)
+    /\(\w+\s+et\s+al\.\s+\d{4}\)/g,        // (Smith et al. 2020) (Chicago author-date)
+    /\(\d+\)/g,                           // (1) (Chicago notes)
+    
+    // 24. MLA FORMATS
+    /\(\w+\s+\d{4}\)/g,                   // (Smith 2020) (MLA)
+    /\(\w+\s+et\s+al\.\s+\d{4}\)/g,        // (Smith et al. 2020) (MLA)
+    
+    // 25. HARVARD FORMATS
+    /\(\w+\s+\d{4}\)/g,                   // (Smith 2020) (Harvard)
+    /\(\w+\s+et\s+al\.\s+\d{4}\)/g,        // (Smith et al. 2020) (Harvard)
+    
+    // 26. TURABIAN FORMATS
+    /\(\w+\s+\d{4}\)/g,                   // (Smith 2020) (Turabian)
+    /\(\w+\s+et\s+al\.\s+\d{4}\)/g,        // (Smith et al. 2020) (Turabian)
+    
+    // 27. ACS FORMATS
+    /\(\d+\)/g,                           // (1) (ACS)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (ACS multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (ACS range)
+    
+    // 28. AMA FORMATS
+    /\(\d+\)/g,                           // (1) (AMA)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (AMA multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (AMA range)
+    
+    // 29. NLM FORMATS
+    /\(\d+\)/g,                           // (1) (NLM)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (NLM multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (NLM range)
+    
+    // 30. CSE FORMATS
+    /\(\d+\)/g,                           // (1) (CSE)
+    /\(\d+,\s*\d+\)/g,                    // (1, 2) (CSE multiple)
+    /\(\d+-\d+\)/g,                       // (1-3) (CSE range)
+    
+    // 31. LEGAL CITATION FORMATS
+    /Supra\./gi,                          // Supra. (legal citation)
+    /Ibid\./gi,                           // Ibid. (legal citation)
+    /Ibid/gi,                             // Ibid (legal citation without period)
+    /Supra/gi,                            // Supra (legal citation without period)
+    
+    // 32. LEGAL JOURNAL FORMATS
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // "9 JOURNAL OF LEGAL STUDIES AND RESEARCH 451 (2023)"
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+-\d+\s*\(\d{4}\)\.?/g, // "9 JOURNAL OF LEGAL STUDIES AND RESEARCH 451-460 (2023)"
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+,\s*\d+\s*\(\d{4}\)\.?/g, // "9 JOURNAL OF LEGAL STUDIES AND RESEARCH 451, 460 (2023)"
+    
+    // 33. LEGAL CASE CITATION FORMATS
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // Case citations
+    /[A-Z][a-z]+\s+v\.\s+[A-Z][a-z]+\s+\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // "Smith v. Jones 123 F.3d 456 (2023)"
+    
+    // 34. LEGAL STATUTE CITATION FORMATS
+    /\d+\s+U\.S\.C\.\s+\d+\s*\(\d{4}\)\.?/g, // "42 U.S.C. 1983 (2023)"
+    /\d+\s+U\.S\.C\.A\.\s+\d+\s*\(\d{4}\)\.?/g, // "42 U.S.C.A. 1983 (2023)"
+    /\d+\s+F\.R\.C\.P\.\s+\d+\s*\(\d{4}\)\.?/g, // "Rule 12 F.R.C.P. (2023)"
+    
+    // 35. LEGAL REGULATION CITATION FORMATS
+    /\d+\s+C\.F\.R\.\s+\d+\.\d+\s*\(\d{4}\)\.?/g, // "45 C.F.R. 164.502 (2023)"
+    /\d+\s+Fed\.\s+Reg\.\s+\d+\s*\(\d{4}\)\.?/g, // "45 Fed. Reg. 12345 (2023)"
+    
+    // 36. LEGAL TREATISE CITATION FORMATS
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // Treatise citations
+    /[A-Z][a-z]+\s+[A-Z][a-z]+,\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // "Smith Jones, LEGAL TREATISE 123 (2023)"
+    
+    // 37. LEGAL RESTATEMENT CITATION FORMATS
+    /Restatement\s+\(\w+\)\s+\w+\s+\d+\s*\(\d{4}\)\.?/g, // "Restatement (Second) Torts 123 (2023)"
+    /Restatement\s+\(\w+\)\s+\w+\s+\d+\.\d+\s*\(\d{4}\)\.?/g, // "Restatement (Second) Torts 123.4 (2023)"
+    
+    // 38. LEGAL UNIFORM LAW CITATION FORMATS
+    /Uniform\s+[A-Z][A-Z\s]+[A-Z]\s+Act\s+\d+\s*\(\d{4}\)\.?/g, // "Uniform Commercial Code Act 123 (2023)"
+    /U\.C\.C\.\s+\d+\s*\(\d{4}\)\.?/g, // "U.C.C. 123 (2023)"
+    
+    // 39. LEGAL CONSTITUTIONAL CITATION FORMATS
+    /U\.S\.\s+Const\.\s+art\.\s+\d+,\s*§\s*\d+\s*\(\d{4}\)\.?/g, // "U.S. Const. art. I, § 8 (2023)"
+    /U\.S\.\s+Const\.\s+amend\.\s+\d+\s*\(\d{4}\)\.?/g, // "U.S. Const. amend. I (2023)"
+    
+    // 40. LEGAL ADMINISTRATIVE CITATION FORMATS
+    /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // Administrative citations
+    /[A-Z][a-z]+\s+[A-Z][a-z]+,\s+\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)\.?/g, // "Smith Jones, 123 ADMINISTRATIVE LAW 456 (2023)"
+    
+    // 41. SUPERSCRIPT CITATION FORMATS
+    /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\^(\d{1,3})/g, // Author^1, Author Name^23
+  ];
+}
+
+// ENHANCED: Updated function to use comprehensive citation patterns
+function countPotentialCitations(text) {
+  const citationPatterns = getAllCitationPatterns();
 
   let totalCount = 0;
-  citationPatterns.forEach(pattern => {
+  const patternCounts = {};
+  
+  citationPatterns.forEach((pattern, index) => {
     const matches = text.match(pattern);
     if (matches) {
       totalCount += matches.length;
+      patternCounts[index] = matches.length;
     }
   });
-
-  console.log(`🔢 Found approximately ${totalCount} citation markers in text`);
+  
+  // Log detailed breakdown for debugging
+  const activePatterns = Object.keys(patternCounts).length;
+  console.log(`🔢 Found ${totalCount} citation markers using ${activePatterns} different patterns`);
+  
+  // Log top patterns for debugging
+  const topPatterns = Object.entries(patternCounts)
+    .sort(([,a], [,b]) => b - a)
+    .slice(0, 5);
+  
+  if (topPatterns.length > 0) {
+    console.log(`📊 Top citation patterns: ${topPatterns.map(([idx, count]) => `Pattern ${idx}: ${count}`).join(', ')}`);
+  }
+  
   return totalCount;
 }
 
@@ -703,10 +1094,19 @@ function extractAllCitationsFromReference(referenceData) {
     return [];
   }
 
+  // More intelligent estimation of expected citations
+  const actualCitationNumbers = extractAllCitationNumbers(referenceData.section);
+  const realisticMaxCitation = Math.max(...actualCitationNumbers.filter(num => num <= 1000), 0); // Cap at 1000 to avoid year inflation
+  
   console.log(`🔍 PHASE 2: Comprehensive citation extraction`);
-  console.log(`📄 Reference section: ${referenceData.section.length} chars, expecting ~${referenceData.expectedCitations} citations`);
+  console.log(`📄 Reference section: ${referenceData.section.length} chars`);
+  console.log(`📄 Original expectation: ${referenceData.expectedCitations} citations`);
+  console.log(`📄 Realistic expectation: ${realisticMaxCitation} citations (based on actual citation numbers found)`);
   console.log(`📄 Section starts at position: ${referenceData.startPos} in document`);
   console.log(`📄 Section preview: "${referenceData.section.substring(0, 300)}..."`);
+  
+  // Use the more realistic expectation
+  const effectiveExpectedCitations = Math.min(realisticMaxCitation, referenceData.expectedCitations);
   
   // IMPROVED: Validate that we're actually at the beginning of the reference section
   const startsWithFirstCitation = /^\s*\[1\]|^\s*1\.\s*\[1\]|^\s*1\.\s*[A-Z]/.test(referenceData.section.trim());
@@ -720,17 +1120,31 @@ function extractAllCitationsFromReference(referenceData) {
   const allCitations = [];
 
   // Extract citations sequentially by number to ensure we get them all
-  for (let i = 1; i <= referenceData.expectedCitations; i++) {
+  // Use a more intelligent approach: stop after finding 10 consecutive missing citations
+  let consecutiveMisses = 0;
+  const maxConsecutiveMisses = 10;
+  
+  for (let i = 1; i <= effectiveExpectedCitations && consecutiveMisses < maxConsecutiveMisses; i++) {
     const citation = extractSingleCitationByNumber(referenceData.section, i);
     if (citation) {
       allCitations.push(citation);
+      consecutiveMisses = 0; // Reset consecutive misses counter
       console.log(`📝 [${i}] "${citation.title.substring(0, 50)}..." by ${citation.authors[0] || 'Unknown'}`);
     } else {
-      console.log(`❌ [${i}] Not found or invalid`);
+      consecutiveMisses++;
+      if (consecutiveMisses <= 5) { // Only log first 5 misses to reduce noise
+        console.log(`❌ [${i}] Not found or invalid`);
+      } else if (consecutiveMisses === 6) {
+        console.log(`⚠️ [${i}] Not found - stopping detailed logging after 5 consecutive misses`);
+      }
     }
   }
+  
+  if (consecutiveMisses >= maxConsecutiveMisses) {
+    console.log(`🛑 Stopped extraction after ${maxConsecutiveMisses} consecutive missing citations`);
+  }
 
-  console.log(`📊 EXTRACTION COMPLETE: Found ${allCitations.length}/${referenceData.expectedCitations} citations (${Date.now() - startTime}ms)`);
+  console.log(`📊 EXTRACTION COMPLETE: Found ${allCitations.length}/${effectiveExpectedCitations} citations (${Date.now() - startTime}ms)`);
   return allCitations;
 }
 
@@ -979,24 +1393,94 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
   return citationsWithContext;
 }
 
-// Find citation contexts in text - ENHANCED to extract FULL SENTENCES
+// ENHANCED: Comprehensive citation context extraction for all formats
 function findCitationContextsInText(text, citationNumber) {
   const contexts = [];
   
-  // ENHANCED: Extract the FULL SENTENCE containing the citation marker
-  const fullSentencePattern = new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi');
-  
-  // Also handle multiple citations in brackets like [1, 2, 3]
-  const multiCitationPattern = new RegExp(`([^.]*\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi');
-  
-  // Handle author-year citations like (Smith 2020)
-  const authorYearPattern = new RegExp(`([^.]*\\([^)]*\\d{4}[^)]*\\)[^.]*\\.)`, 'gi');
-  
-  const patterns = [
-    { pattern: fullSentencePattern, type: 'full_sentence', priority: 1.0 },
-    { pattern: multiCitationPattern, type: 'multi_citation', priority: 0.9 },
-    { pattern: authorYearPattern, type: 'author_year', priority: 0.8 }
+  // Get all possible citation patterns for this specific citation number
+  const citationPatterns = [
+    // Bracket formats
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Parenthesis formats
+    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Author-year formats (if citationNumber is a year)
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Alphanumeric formats
+    new RegExp(`([^.]*\\[[A-Z]${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[[A-Z]${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Roman numeral formats
+    new RegExp(`([^.]*\\[[ivxlcdm]*${citationNumber}[ivxlcdm]*\\][^.]*\\.)`, 'gi'),
+    
+    // Combined formats
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z][^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Special formats
+    new RegExp(`([^.]*\\[\\*${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}\\*\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[\\+${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}\\+\\][^.]*\\.)`, 'gi'),
+    
+    // Spaced formats
+    new RegExp(`([^.]*\\[\\s*${citationNumber}\\s*\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\(\\s*${citationNumber}\\s*\\)[^.]*\\.)`, 'gi'),
+    
+    // Mixed formats
+    new RegExp(`([^.]*\\[${citationNumber}\\]\\s*\\([^)]+\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]+\\)\\s*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    
+    // Custom formats
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+[a-z]\\][^.]*\\.)`, 'gi'),
+    
+    // Page number formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*p\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*pp\\.\\s*\\d+-\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Chapter/Section formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*ch\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*chapter\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*vol\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // DOI/URL formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*doi:[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*retrieved\\s+from[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Multiple citation formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*;[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Special academic formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*as\\s+cited\\s+in[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*in[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*quoted\\s+in[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Legal citation formats
+    new RegExp(`([^.]*Supra[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*Ibid[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+[A-Z][A-Z\\s]+[A-Z]\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*[A-Z][a-z]+\\s+v\\.\\s+[A-Z][a-z]+\\s+\\d+\\s+[A-Z][A-Z\\s]+[A-Z]\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+U\\.S\\.C\\.\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+C\\.F\\.R\\.\\s+\\d+\\.\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*Restatement\\s+\\(\\w+\\)\\s+\\w+\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*U\\.S\\.\\s+Const\\.\\s+art\\.\\s+\\d+,\\s*§\\s*\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    
+    // Superscript citation formats
+    new RegExp(`([^.]*[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\^\\d{1,3}[^.]*\\.)`, 'gi'),
   ];
+  
+  const patterns = citationPatterns.map((pattern, index) => ({
+    pattern,
+    type: `comprehensive_pattern_${index}`,
+    priority: 1.0 - (index * 0.02) // Slight priority decrease for later patterns
+  }));
 
   for (const { pattern, type, priority } of patterns) {
     let match;
@@ -1026,7 +1510,7 @@ function findCitationContextsInText(text, citationNumber) {
     )
     .sort((a, b) => b.confidence - a.confidence);
 
-  console.log(`📝 [${citationNumber}] Found ${uniqueContexts.length} full sentence contexts`);
+  console.log(`📝 [${citationNumber}] Found ${uniqueContexts.length} contexts using comprehensive patterns`);
   
   return uniqueContexts.slice(0, 3); // Return top 3 contexts
 }
@@ -1058,23 +1542,96 @@ function cleanSentence(sentence) {
     .trim();
 }
 
-// NEW: Find exact citation marker context with full sentence
+// ENHANCED: Find exact citation marker context with comprehensive pattern support
 function findExactCitationMarkerContext(paperBody, citationNumber) {
-  // Look for the exact citation marker [N] with full sentence context
-  const patterns = [
-    // Pattern 1: Full sentence containing [N]
+  // Use the same comprehensive patterns as findCitationContextsInText
+  const citationPatterns = [
+    // Bracket formats
     new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
-    // Pattern 2: Full sentence containing [N, M, ...] 
     new RegExp(`([^.]*\\[[^\\]]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
-    // Pattern 3: Full sentence containing (Author Year) format
-    new RegExp(`([^.]*\\([^)]*\\d{4}[^)]*\\)[^.]*\\.)`, 'gi'),
-    // Pattern 4: Handle cases where citation might be at sentence boundary
+    
+    // Parenthesis formats
+    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Author-year formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Alphanumeric formats
+    new RegExp(`([^.]*\\[[A-Z]${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[[A-Z]${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Roman numeral formats
+    new RegExp(`([^.]*\\[[ivxlcdm]*${citationNumber}[ivxlcdm]*\\][^.]*\\.)`, 'gi'),
+    
+    // Combined formats
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z][^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Special formats
+    new RegExp(`([^.]*\\[\\*${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}\\*\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[\\+${citationNumber}\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}\\+\\][^.]*\\.)`, 'gi'),
+    
+    // Spaced formats
+    new RegExp(`([^.]*\\[\\s*${citationNumber}\\s*\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\(\\s*${citationNumber}\\s*\\)[^.]*\\.)`, 'gi'),
+    
+    // Mixed formats
+    new RegExp(`([^.]*\\[${citationNumber}\\]\\s*\\([^)]+\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]+\\)\\s*\\[${citationNumber}\\][^.]*\\.)`, 'gi'),
+    
+    // Custom formats
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+[a-z]\\][^.]*\\.)`, 'gi'),
+    
+    // Page number formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*p\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*pp\\.\\s*\\d+-\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Chapter/Section formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*ch\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*chapter\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*vol\\.\\s*\\d+[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // DOI/URL formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*doi:[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*retrieved\\s+from[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Multiple citation formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*;[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Special academic formats
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*as\\s+cited\\s+in[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*in[^)]*\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*quoted\\s+in[^)]*\\)[^.]*\\.)`, 'gi'),
+    
+    // Legal citation formats
+    new RegExp(`([^.]*Supra[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*Ibid[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+[A-Z][A-Z\\s]+[A-Z]\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*[A-Z][a-z]+\\s+v\\.\\s+[A-Z][a-z]+\\s+\\d+\\s+[A-Z][A-Z\\s]+[A-Z]\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+U\\.S\\.C\\.\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\d+\\s+C\\.F\\.R\\.\\s+\\d+\\.\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*Restatement\\s+\\(\\w+\\)\\s+\\w+\\s+\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*U\\.S\\.\\s+Const\\.\\s+art\\.\\s+\\d+,\\s*§\\s*\\d+\\s*\\(\\d{4}\\)[^.]*\\.)`, 'gi'),
+    
+    // Superscript citation formats
+    new RegExp(`([^.]*[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\^\\d{1,3}[^.]*\\.)`, 'gi'),
+    
+    // Handle cases where citation might be at sentence boundary
     new RegExp(`([^.]*\\[${citationNumber}\\][^.]*[.!?])`, 'gi'),
-    // Pattern 5: Handle cases where citation might be followed by another sentence
-    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.\\s*[^.]*)`, 'gi')
+    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*[.!?])`, 'gi'),
+    
+    // Handle cases where citation might be followed by another sentence
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.\\s*[^.]*)`, 'gi'),
+    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*\\.\\s*[^.]*)`, 'gi')
   ];
 
-  for (const pattern of patterns) {
+  for (const pattern of citationPatterns) {
     const match = paperBody.match(pattern);
     if (match && match[1]) {
       const fullSentence = match[1].trim();
@@ -1447,7 +2004,14 @@ async function processCitationsSequentially(textChunks, arxivId, title) {
   // Now process citations sequentially with intelligent classification
   // Create unique job ID for this processing session
   const jobId = `citation_tree_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY, jobId);
+  
+  // Validate Gemini API key before creating processor
+  if (!process.env.GEMINI_API_KEY) {
+    console.error('❌ GEMINI_API_KEY environment variable not set');
+    throw new Error('GEMINI_API_KEY environment variable not set');
+  }
+  
+  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
   
   // CRITICAL: Validate citations array before processing
   if (!Array.isArray(allCitations)) {
@@ -1461,9 +2025,6 @@ async function processCitationsSequentially(textChunks, arxivId, title) {
   const processedCitations = await processor.processCitationsSequentially(allCitations);
 
   console.log(`✅ [JOB ${jobId}] Sequential processing complete: ${processedCitations.length} citations processed`);
-  
-  // Cleanup processor state
-  processor.resetJobState();
   
   return processedCitations;
 }
@@ -1949,23 +2510,23 @@ export async function buildCitationTreeFromContent(paperInput) {
     }
   } else if (typeof paperInput === 'string') {
     // Handle string input (arXiv ID or search query)
-    if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
-      arxivId = paperInput;
-      console.log(`✅ Using provided arXiv ID: ${arxivId}`);
+  if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
+    arxivId = paperInput;
+    console.log(`✅ Using provided arXiv ID: ${arxivId}`);
+  } else {
+    const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
+    if (arxivMatch) {
+      arxivId = arxivMatch[1];
+      console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
     } else {
-      const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
-      if (arxivMatch) {
-        arxivId = arxivMatch[1];
-        console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
+      console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
+      arxivId = await searchForArxivId(paperInput);
+      if (arxivId) {
+        console.log(`✅ Found arXiv ID from search: ${arxivId}`);
       } else {
-        console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
-        arxivId = await searchForArxivId(paperInput);
-        if (arxivId) {
-          console.log(`✅ Found arXiv ID from search: ${arxivId}`);
-        } else {
-          throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
-        }
+        throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
       }
+    }
     }
   } else {
     throw new Error('Invalid input type. Expected string (arXiv ID/search) or PDF upload object.');
@@ -1978,17 +2539,17 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 2: Get paper metadata from arXiv (skip for PDF uploads)
   if (arxivId) {
-    console.log(`📄 Fetching metadata for arXiv:${arxivId}...`);
-    const metadataUrl = `http://export.arxiv.org/api/query?id_list=${arxivId}`;
+  console.log(`📄 Fetching metadata for arXiv:${arxivId}...`);
+  const metadataUrl = `http://export.arxiv.org/api/query?id_list=${arxivId}`;
 
     // Initialize metadata for arXiv papers
     paperMetadata = {
-      title: title,
-      abstract: '',
-      authors: [],
+    title: title,
+    abstract: '',
+    authors: [],
       url: `https://arxiv.org/abs/${arxivId}`,
       arxivId: arxivId
-    };
+  };
 
   try {
     const metadataResponse = await fetch(metadataUrl, {
@@ -2050,14 +2611,14 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 3: Fetch PDF from arXiv (skip if already have PDF buffer from upload)
   if (!pdfBuffer && arxivId) {
-    console.log(`📄 Fetching PDF for arXiv:${arxivId}...`);
-    const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
-    console.log(`🔗 PDF Download Link: ${pdfUrl}`);
+  console.log(`📄 Fetching PDF for arXiv:${arxivId}...`);
+  const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
+  console.log(`🔗 PDF Download Link: ${pdfUrl}`);
 
-    const pdfResponse = await fetch(pdfUrl);
-    if (!pdfResponse.ok) {
-      throw new Error(`Failed to fetch PDF: ${pdfResponse.status}`);
-    }
+  const pdfResponse = await fetch(pdfUrl);
+  if (!pdfResponse.ok) {
+    throw new Error(`Failed to fetch PDF: ${pdfResponse.status}`);
+  }
 
     const downloadedPdfBuffer = await pdfResponse.arrayBuffer();
     pdfBuffer = Buffer.from(downloadedPdfBuffer);
@@ -2102,18 +2663,35 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 4.5: PHASE 1 - Find real reference section 
   console.log(`📊 Starting dynamic citation extraction workflow...`);
-  const referenceData = findRealReferenceSection(rawText);
+  let referenceData = findRealReferenceSection(rawText);
 
+  // FALLBACK: If no reference section found, try to extract citations from main text
   if (!referenceData) {
-    throw new Error('No valid reference section found in the document');
+    console.log('⚠️ No reference section found, attempting fallback citation extraction from main text...');
+    referenceData = extractCitationsFromMainText(rawText);
+    
+    if (!referenceData) {
+      throw new Error('No citations found in the document - neither in reference section nor in main text');
+    }
+    
+    console.log('✅ Fallback successful: Found citations in main text');
   }
 
   console.log(`📈 Reference Section Analysis:`);
   console.log(`   • Total text length: ${rawText.length} characters`);
-  console.log(`   • Reference section found: Yes`);
+  console.log(`   • Reference section found: ${referenceData.isMainTextFallback ? 'No (using fallback)' : 'Yes'}`);
   console.log(`   • Reference section length: ${referenceData.section.length} characters`);
   console.log(`   • Expected citations: ${referenceData.expectedCitations}`);
   console.log(`   • Section starts at position: ${referenceData.startPos}`);
+  if (referenceData.isMainTextFallback) {
+    console.log(`   • ⚠️ Using main text fallback - citations extracted from entire document`);
+    if (referenceData.scatteredCitations) {
+      console.log(`   • 📄 Scattered citations detected - processing citations throughout text`);
+    }
+    if (referenceData.pageBasedReferences && referenceData.pageBasedReferences.length > 0) {
+      console.log(`   • 📚 Page-based references found: ${referenceData.pageBasedReferences.length} references`);
+    }
+  }
 
   // Step 5: Split Text into Manageable Chunks
   console.log(`✂️ Splitting text into manageable chunks...`);
