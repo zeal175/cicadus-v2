@@ -308,7 +308,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       
       // Check if searchQuery is an ArXiv ID or a paper title
       let citationTree;
-      if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
+      if (typeof searchQuery === 'string' && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // Force refresh - no cache checks for ArXiv ID
         console.log(`🔍 [JOB ${jobId}] Using ArXiv ID for citation tree: ${searchQuery}`);
         console.log(`🔄 Force refresh requested - bypassing cache for ArXiv ID: ${searchQuery}`);
@@ -457,7 +457,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
         completedAt: new Date().toISOString(),
         metadata: {
           totalCitations: citationTree.children?.length || 0,
-          paperSource: paperId && paperId.match(/\d{4}\.\d{4,5}/) ? 'arxiv' : 'other',
+          paperSource: (typeof paperId === 'string' && paperId.match(/\d{4}\.\d{4,5}/)) ? 'arxiv' : 'other',
           processingMethod: 'direct_background'
         }
       };

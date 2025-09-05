@@ -3349,23 +3349,23 @@ export async function buildCitationTreeFromContent(paperInput) {
     }
   } else if (typeof paperInput === 'string') {
     // Handle string input (arXiv ID or search query)
-  if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
-    arxivId = paperInput;
-    console.log(`✅ Using provided arXiv ID: ${arxivId}`);
-  } else {
-    const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
-    if (arxivMatch) {
-      arxivId = arxivMatch[1];
-      console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
+    if (paperInput.match(/^\d{4}\.\d{4,5}$/)) {
+      arxivId = paperInput;
+      console.log(`✅ Using provided arXiv ID: ${arxivId}`);
     } else {
-      console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
-      arxivId = await searchForArxivId(paperInput);
-      if (arxivId) {
-        console.log(`✅ Found arXiv ID from search: ${arxivId}`);
+      const arxivMatch = paperInput.match(/\b(\d{4}\.\d{4,5})\b/);
+      if (arxivMatch) {
+        arxivId = arxivMatch[1];
+        console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
       } else {
-        throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
+        console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
+        arxivId = await searchForArxivId(paperInput);
+        if (arxivId) {
+          console.log(`✅ Found arXiv ID from search: ${arxivId}`);
+        } else {
+          throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
+        }
       }
-    }
     }
   } else {
     throw new Error('Invalid input type. Expected string (arXiv ID/search) or PDF upload object.');
