@@ -260,15 +260,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     if (messagePayload && messagePayload.pdfData) {
       console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${messagePayload.pdfData.length} bytes`);
       pdfData = messagePayload.pdfData;
-      
-      // Parse the title to get the actual title
-      try {
-        const parsedTitle = JSON.parse(title);
-        actualTitle = parsedTitle.title;
-      } catch (e) {
-        // If parsing fails, use the title as-is
-        actualTitle = title;
-      }
+      actualTitle = title; // Title is now clean, no need to parse JSON
       
       await updateJobProgress(jobId, 20, 'Processing PDF data...');
     }

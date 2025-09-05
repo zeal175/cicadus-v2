@@ -52,13 +52,19 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // For chat and citation_tree jobs with PDF data, store messagePayload in title as JSON string
+    // For chat jobs, store messagePayload in title as JSON string
+    // For citation_tree jobs with PDF data, store PDF data in message_payload column
     let cleanTitle = title.trim();
-    if (jobType === 'chat' || (jobType === 'citation_tree' && messagePayload)) {
+    let messagePayloadData = null;
+    
+    if (jobType === 'chat') {
       cleanTitle = JSON.stringify({
         title: title.trim(),
         messagePayload: messagePayload
       });
+    } else if (jobType === 'citation_tree' && messagePayload) {
+      // Store PDF data in message_payload column, keep title clean
+      messagePayloadData = messagePayload;
     }
     const cleanPaperId = paperId ? paperId.trim() : null;
 
@@ -68,12 +74,21 @@ export async function POST(request) {
       .select('id, status, created_at, job_type')
       .eq('user_id', user.id)
       .eq('job_type', jobType)
-      .eq('title', cleanTitle)
       .in('status', ['pending', 'processing']);
 
-    // For citation_tree jobs, also check paperId
-    if (jobType === 'citation_tree') {
+    // For citation_tree jobs with PDF data, only check paperId (not title)
+    // For other jobs, check title
+    if (jobType === 'citation_tree' && messagePayloadData) {
+      // For PDF uploads, only check paper_id to avoid title comparison with large data
       existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
+    } else {
+      // For regular jobs, check title
+      existingJobQuery = existingJobQuery.eq('title', cleanTitle);
+      
+      // For citation_tree jobs without PDF data, also check paperId
+      if (jobType === 'citation_tree') {
+        existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
+      }
     }
 
     const { data: existingJob, error: existingError } = await existingJobQuery
@@ -110,8 +125,11 @@ export async function POST(request) {
         jobData.research_job_id = researchJobId;
       }
     }
-    // For chat and citation_tree jobs with PDF data, we'll pass messagePayload through the processing trigger
-    // No need to store in database since it's passed directly to processor
+    
+    // Add message_payload for citation_tree jobs with PDF data
+    if (messagePayloadData) {
+      jobData.message_payload = messagePayloadData;
+    }
 
     const { data: job, error: insertError } = await supabase
       .from('citation_jobs')

@@ -36,10 +36,7 @@ async function createCitationTreeJobDirectly(title, paperId, messagePayload, req
 
     // Prepare job data
     const jobType = 'citation_tree';
-    const cleanTitle = messagePayload ? JSON.stringify({
-      title: title.trim(),
-      messagePayload: messagePayload
-    }) : title.trim();
+    const cleanTitle = title.trim(); // Keep title clean, don't include PDF data
     const cleanPaperId = paperId ? paperId.trim() : null;
 
     // Check for existing pending/processing job with same parameters
@@ -48,11 +45,15 @@ async function createCitationTreeJobDirectly(title, paperId, messagePayload, req
       .select('id, status, created_at, job_type')
       .eq('user_id', user.id)
       .eq('job_type', jobType)
-      .eq('title', cleanTitle)
       .in('status', ['pending', 'processing']);
 
-    if (jobType === 'citation_tree') {
+    // For citation_tree jobs with PDF data, only check paperId (not title)
+    if (messagePayload) {
+      // For PDF uploads, only check paper_id to avoid title comparison with large data
       existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
+    } else {
+      // For regular citation tree jobs, check title and paperId
+      existingJobQuery = existingJobQuery.eq('title', cleanTitle).eq('paper_id', cleanPaperId);
     }
 
     const { data: existingJob, error: existingError } = await existingJobQuery
@@ -82,6 +83,11 @@ async function createCitationTreeJobDirectly(title, paperId, messagePayload, req
       status: 'pending',
       paper_id: cleanPaperId
     };
+    
+    // Add message_payload for PDF data
+    if (messagePayload) {
+      jobData.message_payload = messagePayload;
+    }
 
     const { data: job, error: insertError } = await supabase
       .from('citation_jobs')
