@@ -12,6 +12,7 @@ export default function PDFUpload({ onTreeGenerated, className }) {
   const [file, setFile] = useState(null)
   const [title, setTitle] = useState("")
   const [isUploading, setIsUploading] = useState(false)
+  const [jobStatus, setJobStatus] = useState('')
   const [error, setError] = useState(null)
   const [dragActive, setDragActive] = useState(false)
   const fileInputRef = useRef(null)
@@ -73,48 +74,115 @@ export default function PDFUpload({ onTreeGenerated, className }) {
 
     setIsUploading(true)
     setError(null)
+    setJobStatus('Creating job...')
 
     try {
-      const formData = new FormData()
-      formData.append('pdf', file)
-      formData.append('title', title.trim())
+      // Convert file to base64 for job processing
+      const reader = new FileReader()
+      reader.onload = async (e) => {
+        try {
+          const base64Content = e.target.result.split(',')[1] // Remove data:application/pdf;base64, prefix
+          
+          // Create citation tree job
+          const jobResponse = await fetch('/api/citation-jobs', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              jobType: 'citation_tree',
+              title: title.trim(),
+              paperId: 'pdf_upload',
+              pdfContent: base64Content,
+              filename: file.name
+            })
+          })
 
-      const response = await fetch('/api/citations/tree', {
-        method: 'POST',
-        body: formData
-      })
+          if (!jobResponse.ok) {
+            const errorData = await jobResponse.json()
+            throw new Error(errorData.error || 'Failed to create citation tree job')
+          }
 
-      if (!response.ok) {
-        const errorData = await response.json()
-        throw new Error(errorData.error || 'Failed to process PDF')
+          const jobData = await jobResponse.json()
+          console.log('📋 Citation tree job created:', jobData)
+          setJobStatus('Job created, processing...')
+
+          // Poll for job completion
+          await pollJobStatus(jobData.jobId)
+
+        } catch (err) {
+          console.error('PDF upload error:', err)
+          setError(err.message || 'Failed to process PDF')
+          setIsUploading(false)
+        }
       }
-
-      const data = await response.json()
       
-      if (data.tree) {
-        console.log('🌳 Citation tree generated from PDF:', data.tree)
-        
-        // Trigger the citation tree display
-        if (onTreeGenerated) {
-          onTreeGenerated(data.tree)
-        }
-        
-        // Reset form
-        setFile(null)
-        setTitle("")
-        if (fileInputRef.current) {
-          fileInputRef.current.value = ""
-        }
-      } else {
-        throw new Error('No citation tree data received')
-      }
+      reader.readAsDataURL(file)
 
     } catch (err) {
       console.error('PDF upload error:', err)
       setError(err.message || 'Failed to process PDF')
-    } finally {
       setIsUploading(false)
     }
+  }
+
+  const pollJobStatus = async (jobId) => {
+    const maxAttempts = 60 // 5 minutes max (5 second intervals)
+    let attempts = 0
+
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/citation-jobs/status/${jobId}`)
+        
+        if (!response.ok) {
+          throw new Error('Failed to check job status')
+        }
+
+        const statusData = await response.json()
+        console.log(`📊 Job ${jobId} status:`, statusData.status)
+        setJobStatus(`Status: ${statusData.status}`)
+
+        if (statusData.status === 'complete') {
+          console.log('🎉 Citation tree job completed!')
+          
+          if (statusData.result && statusData.result.citationTree) {
+            // Trigger the citation tree display
+            if (onTreeGenerated) {
+              onTreeGenerated(statusData.result.citationTree)
+            }
+            
+            // Reset form
+            setFile(null)
+            setTitle("")
+            if (fileInputRef.current) {
+              fileInputRef.current.value = ""
+            }
+          } else {
+            throw new Error('No citation tree data in job result')
+          }
+          
+          setIsUploading(false)
+          setJobStatus('')
+          return
+        } else if (statusData.status === 'error') {
+          throw new Error(statusData.error || 'Job failed to complete')
+        } else if (attempts >= maxAttempts) {
+          throw new Error('Job processing timeout - please try again')
+        } else {
+          // Still processing, wait and try again
+          attempts++
+          setJobStatus(`Processing... (${attempts}/${maxAttempts})`)
+          setTimeout(poll, 5000) // Wait 5 seconds before next poll
+        }
+      } catch (err) {
+        console.error('Job polling error:', err)
+        setError(err.message || 'Failed to check job status')
+        setIsUploading(false)
+      }
+    }
+
+    // Start polling
+    poll()
   }
 
   const removeFile = () => {
@@ -227,6 +295,16 @@ export default function PDFUpload({ onTreeGenerated, className }) {
             disabled={isUploading}
           />
         </div>
+
+        {/* Job Status Display */}
+        {jobStatus && (
+          <div className="p-3 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-md">
+            <div className="text-sm text-blue-700 dark:text-blue-300 flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {jobStatus}
+            </div>
+          </div>
+        )}
 
         {/* Error Display */}
         {error && (
