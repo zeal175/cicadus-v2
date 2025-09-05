@@ -39,6 +39,11 @@ const nextConfig = {
     // Ensure pdfjs-dist works with webpack
     config.resolve.alias.canvas = false;
     
+    // Configure PDF.js worker for production
+    if (!isServer) {
+      config.resolve.alias['pdfjs-dist/build/pdf.worker.entry'] = 'pdfjs-dist/build/pdf.worker.min.js';
+    }
+    
     return config;
   },
 }
