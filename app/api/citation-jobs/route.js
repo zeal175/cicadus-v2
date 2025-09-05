@@ -36,6 +36,15 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
+    // For citation_tree jobs with PDF data, validate pdfData
+    if (jobType === 'citation_tree' && messagePayload && messagePayload.pdfData) {
+      if (!paperId || paperId.trim().length === 0) {
+        return NextResponse.json({ 
+          error: "paperId is required for citation_tree jobs with PDF data" 
+        }, { status: 400 });
+      }
+    }
+
     // For chat jobs, require messagePayload
     if (jobType === 'chat' && (!messagePayload || typeof messagePayload !== 'object')) {
       return NextResponse.json({ 
@@ -43,9 +52,9 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // For chat jobs, store messagePayload in title as JSON string
+    // For chat and citation_tree jobs with PDF data, store messagePayload in title as JSON string
     let cleanTitle = title.trim();
-    if (jobType === 'chat') {
+    if (jobType === 'chat' || (jobType === 'citation_tree' && messagePayload)) {
       cleanTitle = JSON.stringify({
         title: title.trim(),
         messagePayload: messagePayload
@@ -101,7 +110,7 @@ export async function POST(request) {
         jobData.research_job_id = researchJobId;
       }
     }
-    // For chat jobs, we'll pass messagePayload through the processing trigger
+    // For chat and citation_tree jobs with PDF data, we'll pass messagePayload through the processing trigger
     // No need to store in database since it's passed directly to processor
 
     const { data: job, error: insertError } = await supabase

@@ -165,7 +165,7 @@ export async function POST(request) {
           console.error(`Research job processing failed for job ${jobId}:`, error);
         });
       } else if (jobType === 'citation_tree') {
-        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+        processCitationTreeJobInBackground(jobId, title, paperId, messagePayload).catch(error => {
           console.error(`Citation tree job processing failed for job ${jobId}:`, error);
         });
       } else if (jobType === 'chat') {
@@ -243,7 +243,7 @@ async function processResearchJobInBackground(jobId, title) {
  * Process citation tree job in background
  * Builds citation tree for a specific paper
  */
-async function processCitationTreeJobInBackground(jobId, title, paperId) {
+async function processCitationTreeJobInBackground(jobId, title, paperId, messagePayload) {
   const startTime = Date.now();
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
@@ -253,11 +253,31 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
     
+    // Check if this is a PDF upload job
+    let pdfData = null;
+    let actualTitle = title;
+    
+    if (messagePayload && messagePayload.pdfData) {
+      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${messagePayload.pdfData.length} bytes`);
+      pdfData = messagePayload.pdfData;
+      
+      // Parse the title to get the actual title
+      try {
+        const parsedTitle = JSON.parse(title);
+        actualTitle = parsedTitle.title;
+      } catch (e) {
+        // If parsing fails, use the title as-is
+        actualTitle = title;
+      }
+      
+      await updateJobProgress(jobId, 20, 'Processing PDF data...');
+    }
+    
     // IMPORTANT: Don't make internal API calls in production - they timeout!
     // Instead, implement the citation tree logic directly here
     
     // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
-    const searchQuery = paperId || title;
+    const searchQuery = paperId || actualTitle;
     console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
     
     // Update progress
@@ -278,7 +298,28 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       
       // Check if searchQuery is an ArXiv ID or a paper title
       let citationTree;
-      if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
+      let paperInput = null;
+      
+      // If we have PDF data, create a paper input object for PDF processing
+      if (pdfData) {
+        console.log(`📄 [JOB ${jobId}] Creating paper input for PDF processing...`);
+        paperInput = {
+          type: 'pdf_upload',
+          title: actualTitle,
+          content: pdfData,
+          filename: messagePayload.filename || 'uploaded.pdf',
+          size: messagePayload.size || 0
+        };
+        
+        await updateJobProgress(jobId, 40, 'Processing PDF and extracting citations...');
+        
+        // Process the PDF using the citation tree logic
+        console.log(`📄 [JOB ${jobId}] Processing PDF with buildCitationTreeFromContent...`);
+        citationTree = await buildCitationTreeFromContent(paperInput);
+        
+        console.log(`✅ [JOB ${jobId}] PDF processing completed`);
+        console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+      } else if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // Force refresh - no cache checks for ArXiv ID
         console.log(`🔍 [JOB ${jobId}] Using ArXiv ID for citation tree: ${searchQuery}`);
         console.log(`🔄 Force refresh requested - bypassing cache for ArXiv ID: ${searchQuery}`);

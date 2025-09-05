@@ -10,6 +10,13 @@ import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
 const CLOUD_RUN_URL = process.env.CITATION_TREE_SERVICE_URL || 'https://citation-tree-service-gow2jtdvnq-uc.a.run.app';
 
+// Helper function to get the site URL for internal API calls
+function getSiteUrl(request) {
+  const host = request.headers.get('host');
+  const protocol = request.headers.get('x-forwarded-proto') || 'http';
+  return `${protocol}://${host}`;
+}
+
 // Helper function to extract text from PDF (full implementation)
 async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
@@ -3684,6 +3691,7 @@ export async function buildCitationTreeFromContent(paperInput) {
   return citationTree;
 }
 
+
 // NEW: Handle PDF upload requests
 export async function POST(request) {
   try {
@@ -3734,16 +3742,62 @@ export async function POST(request) {
         size: file.size
       };
       
-      // Process the PDF using existing workflow
-      console.log('🌳 Building citation tree from uploaded PDF...');
-      const tree = await buildCitationTreeFromContent(paperInput);
+      // Create a citation tree job with PDF data to avoid Vercel function timeouts
+      console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
       
-      return NextResponse.json({ tree }, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store, no-cache, must-revalidate'
+      try {
+        // Submit citation tree job with PDF data
+        const jobResponse = await fetch(`${getSiteUrl(request)}/api/citation-jobs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${request.headers.get('authorization') || ''}`
+          },
+          body: JSON.stringify({
+            jobType: 'citation_tree',
+            title: title,
+            paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            messagePayload: {
+              pdfData: pdfBuffer.toString('base64'),
+              filename: file.name,
+              size: file.size
+            }
+          })
+        });
+
+        if (!jobResponse.ok) {
+          throw new Error(`Failed to create citation tree job: ${jobResponse.statusText}`);
         }
-      });
+
+        const jobData = await jobResponse.json();
+        console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
+
+        return NextResponse.json({ 
+          jobId: jobData.jobId,
+          status: 'processing',
+          message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
+          paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+        }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+
+      } catch (jobError) {
+        console.error('❌ Failed to create citation tree job:', jobError);
+        
+        // Fallback to inline processing if job creation fails
+        console.log('🔄 Falling back to inline PDF processing...');
+        const tree = await buildCitationTreeFromContent(paperInput);
+        
+        return NextResponse.json({ tree }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+      }
       
     } else if (contentType?.includes('application/json')) {
       // Handle JSON request (for direct PDF content)
@@ -3765,15 +3819,62 @@ export async function POST(request) {
         filename: body.filename || 'uploaded.pdf'
       };
       
-      // Process the PDF
-      const tree = await buildCitationTreeFromContent(paperInput);
+      // Create a citation tree job with PDF data to avoid Vercel function timeouts
+      console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
       
-      return NextResponse.json({ tree }, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store, no-cache, must-revalidate'
+      try {
+        // Submit citation tree job with PDF data
+        const jobResponse = await fetch(`${getSiteUrl(request)}/api/citation-jobs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${request.headers.get('authorization') || ''}`
+          },
+          body: JSON.stringify({
+            jobType: 'citation_tree',
+            title: body.title,
+            paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            messagePayload: {
+              pdfData: body.pdfContent,
+              filename: body.filename || 'uploaded.pdf',
+              size: body.size || 0
+            }
+          })
+        });
+
+        if (!jobResponse.ok) {
+          throw new Error(`Failed to create citation tree job: ${jobResponse.statusText}`);
         }
-      });
+
+        const jobData = await jobResponse.json();
+        console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
+
+        return NextResponse.json({ 
+          jobId: jobData.jobId,
+          status: 'processing',
+          message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
+          paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+        }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+
+      } catch (jobError) {
+        console.error('❌ Failed to create citation tree job:', jobError);
+        
+        // Fallback to inline processing if job creation fails
+        console.log('🔄 Falling back to inline PDF processing...');
+        const tree = await buildCitationTreeFromContent(paperInput);
+        
+        return NextResponse.json({ tree }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+      }
     } else {
       return NextResponse.json({
         error: 'Unsupported content type. Use multipart/form-data or application/json'
@@ -3797,10 +3898,45 @@ export async function POST(request) {
 export async function GET(request) {
   try {
     // Parse URL parameters
-     const { searchParams } = new URL(request.url);
-     const paperId = searchParams.get("id");
-     const forceRefresh = searchParams.get("refresh") === "true";
-     const searchQuery = searchParams.get("search");
+    const { searchParams } = new URL(request.url);
+    const paperId = searchParams.get("id");
+    const forceRefresh = searchParams.get("refresh") === "true";
+    const searchQuery = searchParams.get("search");
+    const jobId = searchParams.get("jobId");
+    
+    // Handle PDF parsing job status requests
+    if (jobId) {
+      console.log(`📄 Checking PDF parsing job status: ${jobId}`);
+
+      // Get job status from database
+      const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
+      const { cookies } = await import('next/headers');
+      
+      const cookieStore = await cookies();
+      const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
+      
+      const { data: job, error } = await supabase
+        .from('citation_jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single();
+
+      if (error) {
+        console.error('❌ Error fetching job:', error);
+        return NextResponse.json({
+          error: 'Job not found'
+        }, { status: 404 });
+      }
+
+      return NextResponse.json({
+        jobId: job.id,
+        status: job.status,
+        result: job.result_json,
+        error: job.error_message,
+        createdAt: job.created_at,
+        updatedAt: job.updated_at
+      });
+    }
     // Cloud Run Integration - Redirect to Cloud Run service if enabled
     if (USE_CLOUD_RUN) {
       console.log('🚀 Redirecting to Cloud Run service:', CLOUD_RUN_URL);
