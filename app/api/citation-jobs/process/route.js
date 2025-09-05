@@ -334,9 +334,34 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           });
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
+      } else if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
+        // This is a PDF upload - skip paper search and go directly to citation tree generation
+        console.log(`📄 [JOB ${jobId}] Processing PDF upload directly: ${searchQuery.title}`);
+        
+        try {
+          console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload object`);
+          const startTime = Date.now();
+          
+          citationTree = await buildCitationTreeFromContent(searchQuery);
+          
+          const endTime = Date.now();
+          console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
+          console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+          
+        } catch (genError) {
+          console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for PDF upload:`, genError);
+          console.error(`❌ [JOB ${jobId}] Error details:`, {
+            errorType: genError.constructor.name,
+            errorMessage: genError.message,
+            errorStack: genError.stack,
+            pdfTitle: searchQuery.title
+          });
+          throw new Error(`Citation tree generation failed: ${genError.message}`);
+        }
       } else {
         // It's a paper title, we need to search for it first
-        console.log(`🔍 [JOB ${jobId}] Using paper title for citation tree: "${searchQuery}"`);
+        const searchTitle = typeof searchQuery === 'string' ? searchQuery : searchQuery.title;
+        console.log(`🔍 [JOB ${jobId}] Using paper title for citation tree: "${searchTitle}"`);
         
         // DIRECT PROCESSING: Import and use the paper search logic directly
         // This avoids the internal API call timeout issue
@@ -346,19 +371,19 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           console.log(`✅ [JOB ${jobId}] Paper search modules imported successfully`);
           
           // Search for papers with this title
-          console.log(`🔍 [JOB ${jobId}] Searching for papers with title: "${searchQuery}"`);
-          console.log(`🔍 [JOB ${jobId}] Search query length: ${searchQuery.length}`);
-          console.log(`🔍 [JOB ${jobId}] Search query contains newlines: ${searchQuery.includes('\n')}`);
-          console.log(`🔍 [JOB ${jobId}] Search query contains colons: ${searchQuery.includes(':')}`);
+          console.log(`🔍 [JOB ${jobId}] Searching for papers with title: "${searchTitle}"`);
+          console.log(`🔍 [JOB ${jobId}] Search query length: ${searchTitle?.length}`);
+          console.log(`🔍 [JOB ${jobId}] Search query contains newlines: ${searchTitle?.includes('\n')}`);
+          console.log(`🔍 [JOB ${jobId}] Search query contains colons: ${searchTitle?.includes(':')}`);
           
           const searchStartTime = Date.now();
-          const searchResults = await getPaperResults(searchQuery);
+          const searchResults = await getPaperResults(searchTitle);
           const searchEndTime = Date.now();
           
           console.log(`✅ [JOB ${jobId}] Paper search completed in ${searchEndTime - searchStartTime}ms`);
           
           if (!searchResults || searchResults.length === 0) {
-            console.log(`❌ [JOB ${jobId}] No papers found for title: "${searchQuery}"`);
+            console.log(`❌ [JOB ${jobId}] No papers found for title: "${searchTitle}"`);
             throw new Error('No papers found for the given title');
           }
           
@@ -413,6 +438,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
         } catch (searchError) {
           console.error(`❌ [JOB ${jobId}] Paper search failed:`, searchError);
           console.error(`🔍 [JOB ${jobId}] Search error details:`, {
+            searchTitle,
             searchQuery,
             errorType: searchError.constructor.name,
             errorMessage: searchError.message,
