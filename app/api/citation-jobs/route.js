@@ -53,9 +53,9 @@ export async function POST(request) {
     }
 
     // For chat jobs, store messagePayload in title as JSON string
-    // For citation_tree jobs with PDF data, store PDF data in result_json column
+    // For citation_tree jobs with PDF data, store PDF data in pdf_data column
     let cleanTitle = title.trim();
-    let pdfDataInResult = null;
+    let pdfDataForStorage = null;
     
     if (jobType === 'chat') {
       cleanTitle = JSON.stringify({
@@ -63,8 +63,8 @@ export async function POST(request) {
         messagePayload: messagePayload
       });
     } else if (jobType === 'citation_tree' && messagePayload) {
-      // Store PDF data in result_json column, keep title clean
-      pdfDataInResult = messagePayload;
+      // Store PDF data in pdf_data column, keep title clean
+      pdfDataForStorage = messagePayload;
     }
     const cleanPaperId = paperId ? paperId.trim() : null;
 
@@ -78,7 +78,7 @@ export async function POST(request) {
 
     // For citation_tree jobs with PDF data, only check paperId (not title)
     // For other jobs, check title
-    if (jobType === 'citation_tree' && pdfDataInResult) {
+    if (jobType === 'citation_tree' && pdfDataForStorage) {
       // For PDF uploads, only check paper_id to avoid title comparison with large data
       existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
     } else {
@@ -126,9 +126,9 @@ export async function POST(request) {
       }
     }
     
-    // Add PDF data to result_json for citation_tree jobs with PDF data
-    if (pdfDataInResult) {
-      jobData.result_json = { pdfData: pdfDataInResult };
+    // Add PDF data to pdf_data column for citation_tree jobs with PDF data
+    if (pdfDataForStorage) {
+      jobData.pdf_data = pdfDataForStorage;
     }
 
     const { data: job, error: insertError } = await supabase

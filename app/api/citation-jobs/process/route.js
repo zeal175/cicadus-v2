@@ -257,7 +257,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     let pdfData = null;
     let actualTitle = title;
     
-    // Get the job data to check for PDF data in result_json
+    // Get the job data to check for PDF data in pdf_data column
     const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
     const { cookies } = await import('next/headers');
     const cookieStore = await cookies();
@@ -265,13 +265,13 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     
     const { data: jobData, error: jobError } = await supabase
       .from('citation_jobs')
-      .select('result_json')
+      .select('pdf_data')
       .eq('id', jobId)
       .single();
     
-    if (!jobError && jobData?.result_json?.pdfData) {
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${jobData.result_json.pdfData.length} bytes`);
-      pdfData = jobData.result_json.pdfData;
+    if (!jobError && jobData?.pdf_data?.pdfData) {
+      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${jobData.pdf_data.pdfData.length} bytes`);
+      pdfData = jobData.pdf_data.pdfData;
       actualTitle = title; // Title is now clean, no need to parse JSON
       
       await updateJobProgress(jobId, 20, 'Processing PDF data...');
