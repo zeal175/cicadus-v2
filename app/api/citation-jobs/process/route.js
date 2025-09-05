@@ -130,7 +130,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { jobId, jobType, title, paperId } = await request.json();
+    const { jobId, jobType, title, paperId, messagePayload } = await request.json();
 
     if (!jobId || !jobType || !title) {
       return NextResponse.json({ 
@@ -159,37 +159,19 @@ export async function POST(request) {
 
     // Start processing in the background (don't await)
     // Use setImmediate to ensure it runs after the response is sent
-    setImmediate(async () => {
-      try {
-        // Fetch job data from database to get input parameters
-        const { data: jobData, error: jobError } = await supabaseAdmin
-          .from('citation_jobs')
-          .select('result_json')
-          .eq('id', jobId)
-          .single();
-
-        if (jobError) {
-          console.error(`Failed to fetch job data for job ${jobId}:`, jobError);
-          return;
-        }
-
-        const inputData = jobData.result_json;
-
-        if (jobType === 'research') {
-          processResearchJobInBackground(jobId, title).catch(error => {
-            console.error(`Research job processing failed for job ${jobId}:`, error);
-          });
-        } else if (jobType === 'citation_tree') {
-          processCitationTreeJobInBackground(jobId, title, paperId, inputData).catch(error => {
-            console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-          });
-        } else if (jobType === 'chat') {
-          processChatJobInBackground(jobId, title, inputData).catch(error => {
-            console.error(`Chat job processing failed for job ${jobId}:`, error);
-          });
-        }
-      } catch (error) {
-        console.error(`Error starting background processing for job ${jobId}:`, error);
+    setImmediate(() => {
+      if (jobType === 'research') {
+        processResearchJobInBackground(jobId, title).catch(error => {
+          console.error(`Research job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'citation_tree') {
+        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+          console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'chat') {
+        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+          console.error(`Chat job processing failed for job ${jobId}:`, error);
+        });
       }
     });
 
@@ -259,9 +241,9 @@ async function processResearchJobInBackground(jobId, title) {
 
 /**
  * Process citation tree job in background
- * Builds citation tree for a specific paper or PDF upload
+ * Builds citation tree for a specific paper
  */
-async function processCitationTreeJobInBackground(jobId, title, paperId, inputData) {
+async function processCitationTreeJobInBackground(jobId, title, paperId) {
   const startTime = Date.now();
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
@@ -271,71 +253,42 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, inputDa
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
     
-    // Check if this is a PDF upload job
-    if (inputData && inputData.type === 'pdf_upload') {
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${inputData.filename}`);
-      
-      // Update progress
-      await updateJobProgress(jobId, 20, 'Processing PDF upload...');
-      
-      // Create paper input object for PDF processing
-      const paperInput = {
-        type: 'pdf_upload',
-        title: inputData.title,
-        filename: inputData.filename,
-        content: inputData.pdfData.pdfContent,
-        size: inputData.pdfData.fileSize
-      };
-      
-      // Update progress
-      await updateJobProgress(jobId, 30, 'Generating citation tree from PDF...');
-      
-      // Import the citation tree generation logic directly
-      const { buildCitationTreeFromContent } = await import('@/app/api/citations/tree/route.js');
-      
-      // Process the PDF
-      console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload`);
-      const citationTree = await buildCitationTreeFromContent(paperInput);
-      
-      console.log(`✅ [JOB ${jobId}] PDF citation tree generation completed`);
-      console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
-      
-      // Save the result
-      const finalResult = {
-        tree: citationTree,
-        query: inputData.title,
-        processingTime: Date.now() - startTime,
-        completedAt: new Date().toISOString(),
-        metadata: {
-          type: 'pdf_upload',
-          filename: inputData.filename,
-          citationCount: citationTree?.children?.length || 0
-        }
-      };
-
-      const { error: finalUpdateError } = await supabaseAdmin
-        .from('citation_jobs')
-        .update({
-          status: 'complete',
-          result_json: finalResult
-        })
-        .eq('id', jobId);
-
-      if (finalUpdateError) {
-        throw new Error(`Failed to save PDF citation tree result: ${finalUpdateError.message}`);
-      }
-
-      console.log(`🎉 PDF citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
-      return;
-    }
-    
-    // Regular paper processing (ArXiv or title search)
     // IMPORTANT: Don't make internal API calls in production - they timeout!
     // Instead, implement the citation tree logic directly here
     
-    // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
-    const searchQuery = paperId || title;
-    console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
+    // Determine what to search for - handle different input types
+    let searchQuery;
+    let pdfContent = null;
+    
+    if (paperId === 'pdf_upload') {
+      // This is a PDF upload job - get PDF content from job data
+      console.log(`📄 [JOB ${jobId}] Processing PDF upload job`);
+      
+      // Get the job data to retrieve PDF content
+      const { data: jobData, error: jobDataError } = await supabaseAdmin
+        .from('citation_jobs')
+        .select('result_json')
+        .eq('id', jobId)
+        .single();
+      
+      if (jobDataError || !jobData?.result_json?.pdfContent) {
+        throw new Error('PDF content not found in job data');
+      }
+      
+      pdfContent = jobData.result_json.pdfContent;
+      searchQuery = {
+        type: 'pdf_upload',
+        title: title,
+        content: pdfContent,
+        filename: jobData.result_json.filename || 'uploaded.pdf'
+      };
+      
+      console.log(`📄 [JOB ${jobId}] PDF upload: ${title} (${pdfContent.length} chars base64)`);
+    } else {
+      // This is a regular ArXiv ID or title search
+      searchQuery = paperId || title;
+      console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
+    }
     
     // Update progress
     await updateJobProgress(jobId, 20, 'Preparing citation tree generation...');

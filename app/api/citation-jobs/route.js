@@ -14,7 +14,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { jobType, title, paperId, researchJobId, messagePayload } = await request.json();
+    const { jobType, title, paperId, researchJobId, messagePayload, pdfContent, filename } = await request.json();
 
     // Validate required fields
     if (!jobType || !['research', 'citation_tree', 'chat'].includes(jobType)) {
@@ -29,11 +29,20 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // For citation_tree jobs, require paperId
+    // For citation_tree jobs, require paperId (unless it's a PDF upload)
     if (jobType === 'citation_tree' && (!paperId || paperId.trim().length === 0)) {
       return NextResponse.json({ 
         error: "paperId is required for citation_tree jobs" 
       }, { status: 400 });
+    }
+    
+    // For PDF upload jobs, require pdfContent
+    if (jobType === 'citation_tree' && paperId === 'pdf_upload') {
+      if (!pdfContent) {
+        return NextResponse.json({ 
+          error: "pdfContent is required for PDF upload jobs" 
+        }, { status: 400 });
+      }
     }
 
     // For chat jobs, require messagePayload
@@ -99,6 +108,14 @@ export async function POST(request) {
       jobData.paper_id = cleanPaperId;
       if (researchJobId) {
         jobData.research_job_id = researchJobId;
+      }
+      
+      // For PDF upload jobs, store PDF content in result_json for processing
+      if (cleanPaperId === 'pdf_upload') {
+        jobData.result_json = {
+          pdfContent: pdfContent,
+          filename: filename || 'uploaded.pdf'
+        };
       }
     }
     // For chat jobs, we'll pass messagePayload through the processing trigger
