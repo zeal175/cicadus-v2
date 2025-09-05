@@ -10,127 +10,6 @@ import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
 const CLOUD_RUN_URL = process.env.CITATION_TREE_SERVICE_URL || 'https://citation-tree-service-gow2jtdvnq-uc.a.run.app';
 
-// Helper function to get the site URL for internal API calls
-function getSiteUrl(request) {
-  const host = request.headers.get('host');
-  const protocol = request.headers.get('x-forwarded-proto') || 'http';
-  return `${protocol}://${host}`;
-}
-
-// Helper function to create citation tree jobs directly (avoiding circular fetch calls)
-async function createCitationTreeJobDirectly(title, paperId, messagePayload, request) {
-  try {
-    // Import the citation job creation logic
-    const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
-    const { cookies } = await import('next/headers');
-    
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    
-    // Get current user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    
-    if (userError || !user) {
-      throw new Error("Unauthorized");
-    }
-
-    // Prepare job data
-    const jobType = 'citation_tree';
-    const cleanTitle = title.trim(); // Keep title clean, don't include PDF data
-    const cleanPaperId = paperId ? paperId.trim() : null;
-
-    // Check for existing pending/processing job with same parameters
-    let existingJobQuery = supabase
-      .from('citation_jobs')
-      .select('id, status, created_at, job_type')
-      .eq('user_id', user.id)
-      .eq('job_type', jobType)
-      .in('status', ['pending', 'processing']);
-
-    // For citation_tree jobs with PDF data, only check paperId (not title)
-    if (messagePayload) {
-      // For PDF uploads, only check paper_id to avoid title comparison with large data
-      existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
-    } else {
-      // For regular citation tree jobs, check title and paperId
-      existingJobQuery = existingJobQuery.eq('title', cleanTitle).eq('paper_id', cleanPaperId);
-    }
-
-    const { data: existingJob, error: existingError } = await existingJobQuery
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (existingError && existingError.code !== 'PGRST116') {
-      console.error("Error checking for existing job:", existingError);
-      throw new Error("Database error");
-    }
-
-    if (existingJob) {
-      return {
-        jobId: existingJob.id,
-        status: existingJob.status,
-        message: `Job already exists with status: ${existingJob.status}`,
-        isExisting: true
-      };
-    }
-
-    // Create new job
-    const jobData = {
-      user_id: user.id,
-      job_type: jobType,
-      title: cleanTitle,
-      status: 'pending',
-      paper_id: cleanPaperId
-    };
-    
-    // Add PDF data to pdf_data column for PDF data
-    if (messagePayload) {
-      jobData.pdf_data = messagePayload;
-    }
-
-    const { data: job, error: insertError } = await supabase
-      .from('citation_jobs')
-      .insert(jobData)
-      .select()
-      .single();
-
-    if (insertError) {
-      console.error("Error creating citation job:", insertError);
-      throw new Error("Failed to create job");
-    }
-
-    console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
-
-    // Trigger background processing
-    const { triggerBackgroundProcessing } = await import('@/app/api/citation-jobs/route.js');
-    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload).catch(error => {
-      console.error(`Failed to trigger background processing for job ${job.id}:`, error);
-      supabase
-        .from('citation_jobs')
-        .update({ 
-          status: 'error', 
-          error_message: 'Failed to start background processing' 
-        })
-        .eq('id', job.id)
-        .then(({ error }) => {
-          if (error) console.error("Failed to update job status to error:", error);
-        });
-    });
-
-    return {
-      jobId: job.id,
-      status: 'pending',
-      message: 'Citation job created successfully',
-      isExisting: false
-    };
-
-  } catch (error) {
-    console.error("Error creating citation tree job directly:", error);
-    throw error;
-  }
-}
-
 // Helper function to extract text from PDF (full implementation)
 async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
@@ -3805,7 +3684,6 @@ export async function buildCitationTreeFromContent(paperInput) {
   return citationTree;
 }
 
-
 // NEW: Handle PDF upload requests
 export async function POST(request) {
   try {
@@ -3847,56 +3725,85 @@ export async function POST(request) {
       const arrayBuffer = await file.arrayBuffer();
       const pdfBuffer = Buffer.from(arrayBuffer);
       
-      // Create paper input object for processing
-      const paperInput = {
-        type: 'pdf_upload',
-        title: title,
-        filename: file.name,
-        content: pdfBuffer.toString('base64'),
-        size: file.size
+      // Create PDF data object for job processing
+      const pdfData = {
+        pdfContent: pdfBuffer.toString('base64'),
+        fileName: file.name,
+        fileSize: file.size
       };
       
-      // Create a citation tree job with PDF data to avoid Vercel function timeouts
-      console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
+      // Create a job for PDF citation tree processing
+      console.log('🌳 Creating PDF citation tree job...');
       
-      try {
-        // Create citation tree job directly (avoiding circular fetch calls)
-        const paperId = `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        const messagePayload = {
-          pdfData: pdfBuffer.toString('base64'),
-          filename: file.name,
-          size: file.size
-        };
-
-        const jobData = await createCitationTreeJobDirectly(title, paperId, messagePayload, request);
-        console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
-
-        return NextResponse.json({ 
-          jobId: jobData.jobId,
-          status: 'processing',
-          message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
-          paperId: paperId
-        }, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store, no-cache, must-revalidate'
-          }
-        });
-
-      } catch (jobError) {
-        console.error('❌ Failed to create citation tree job:', jobError);
-        
-        // Fallback to inline processing if job creation fails
-        console.log('🔄 Falling back to inline PDF processing...');
-        const tree = await buildCitationTreeFromContent(paperInput);
-        
-        return NextResponse.json({ tree }, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store, no-cache, must-revalidate'
-          }
-        });
+      // Import Supabase client
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+      );
+      
+      // Create job record
+      const { data: jobData, error: jobError } = await supabase
+        .from('citation_jobs')
+        .insert({
+          job_type: 'pdf_citation_tree',
+          title: title,
+          status: 'pending',
+          message_payload: pdfData
+        })
+        .select()
+        .single();
+      
+      if (jobError) {
+        console.error('❌ Failed to create PDF citation tree job:', jobError);
+        return NextResponse.json({
+          error: 'Failed to create PDF citation tree job',
+          details: jobError.message
+        }, { status: 500 });
       }
+      
+      console.log(`✅ PDF citation tree job created: ${jobData.id}`);
+      
+      // Trigger job processing
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+        const jobTriggerUrl = `${baseUrl}/api/citation-jobs/process`;
+        
+        const triggerResponse = await fetch(jobTriggerUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
+          },
+          body: JSON.stringify({
+            jobId: jobData.id,
+            jobType: 'pdf_citation_tree',
+            title: title,
+            messagePayload: pdfData
+          })
+        });
+        
+        if (!triggerResponse.ok) {
+          throw new Error(`Job trigger failed: ${triggerResponse.statusText}`);
+        }
+        
+        console.log(`🚀 PDF citation tree job triggered successfully`);
+        
+      } catch (triggerError) {
+        console.error('❌ Failed to trigger PDF citation tree job:', triggerError);
+        // Don't fail the request - job is created, just not triggered
+      }
+      
+      return NextResponse.json({ 
+        jobId: jobData.id,
+        status: 'pending',
+        message: 'PDF citation tree job created successfully'
+      }, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store, no-cache, must-revalidate'
+        }
+      });
       
     } else if (contentType?.includes('application/json')) {
       // Handle JSON request (for direct PDF content)
@@ -3910,55 +3817,85 @@ export async function POST(request) {
       
       console.log(`📄 Processing PDF from JSON: ${body.title}`);
       
-      // Create paper input object
-      const paperInput = {
-        type: 'pdf_upload',
-        title: body.title,
-        content: body.pdfContent, // Should be base64 encoded
-        filename: body.filename || 'uploaded.pdf'
+      // Create PDF data object for job processing
+      const pdfData = {
+        pdfContent: body.pdfContent,
+        fileName: body.filename || 'uploaded.pdf',
+        fileSize: body.fileSize || 0
       };
       
-      // Create a citation tree job with PDF data to avoid Vercel function timeouts
-      console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
+      // Create a job for PDF citation tree processing
+      console.log('🌳 Creating PDF citation tree job...');
       
-      try {
-        // Create citation tree job directly (avoiding circular fetch calls)
-        const paperId = `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        const messagePayload = {
-          pdfData: body.pdfContent,
-          filename: body.filename || 'uploaded.pdf',
-          size: body.size || 0
-        };
-
-        const jobData = await createCitationTreeJobDirectly(body.title, paperId, messagePayload, request);
-        console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
-
-        return NextResponse.json({ 
-          jobId: jobData.jobId,
-          status: 'processing',
-          message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
-          paperId: paperId
-        }, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store, no-cache, must-revalidate'
-          }
-        });
-
-      } catch (jobError) {
-        console.error('❌ Failed to create citation tree job:', jobError);
-        
-        // Fallback to inline processing if job creation fails
-        console.log('🔄 Falling back to inline PDF processing...');
-        const tree = await buildCitationTreeFromContent(paperInput);
-        
-        return NextResponse.json({ tree }, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store, no-cache, must-revalidate'
-          }
-        });
+      // Import Supabase client
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+      );
+      
+      // Create job record
+      const { data: jobData, error: jobError } = await supabase
+        .from('citation_jobs')
+        .insert({
+          job_type: 'pdf_citation_tree',
+          title: body.title,
+          status: 'pending',
+          message_payload: pdfData
+        })
+        .select()
+        .single();
+      
+      if (jobError) {
+        console.error('❌ Failed to create PDF citation tree job:', jobError);
+        return NextResponse.json({
+          error: 'Failed to create PDF citation tree job',
+          details: jobError.message
+        }, { status: 500 });
       }
+      
+      console.log(`✅ PDF citation tree job created: ${jobData.id}`);
+      
+      // Trigger job processing
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+        const jobTriggerUrl = `${baseUrl}/api/citation-jobs/process`;
+        
+        const triggerResponse = await fetch(jobTriggerUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
+          },
+          body: JSON.stringify({
+            jobId: jobData.id,
+            jobType: 'pdf_citation_tree',
+            title: body.title,
+            messagePayload: pdfData
+          })
+        });
+        
+        if (!triggerResponse.ok) {
+          throw new Error(`Job trigger failed: ${triggerResponse.statusText}`);
+        }
+        
+        console.log(`🚀 PDF citation tree job triggered successfully`);
+        
+      } catch (triggerError) {
+        console.error('❌ Failed to trigger PDF citation tree job:', triggerError);
+        // Don't fail the request - job is created, just not triggered
+      }
+      
+      return NextResponse.json({ 
+        jobId: jobData.id,
+        status: 'pending',
+        message: 'PDF citation tree job created successfully'
+      }, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store, no-cache, must-revalidate'
+        }
+      });
     } else {
       return NextResponse.json({
         error: 'Unsupported content type. Use multipart/form-data or application/json'
@@ -3982,45 +3919,10 @@ export async function POST(request) {
 export async function GET(request) {
   try {
     // Parse URL parameters
-    const { searchParams } = new URL(request.url);
-    const paperId = searchParams.get("id");
-    const forceRefresh = searchParams.get("refresh") === "true";
-    const searchQuery = searchParams.get("search");
-    const jobId = searchParams.get("jobId");
-    
-    // Handle PDF parsing job status requests
-    if (jobId) {
-      console.log(`📄 Checking PDF parsing job status: ${jobId}`);
-
-      // Get job status from database
-      const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
-      const { cookies } = await import('next/headers');
-      
-      const cookieStore = await cookies();
-      const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-      
-      const { data: job, error } = await supabase
-        .from('citation_jobs')
-        .select('*')
-        .eq('id', jobId)
-        .single();
-
-      if (error) {
-        console.error('❌ Error fetching job:', error);
-        return NextResponse.json({
-          error: 'Job not found'
-        }, { status: 404 });
-      }
-
-      return NextResponse.json({
-        jobId: job.id,
-        status: job.status,
-        result: job.result_json,
-        error: job.error_message,
-        createdAt: job.created_at,
-        updatedAt: job.updated_at
-      });
-    }
+     const { searchParams } = new URL(request.url);
+     const paperId = searchParams.get("id");
+     const forceRefresh = searchParams.get("refresh") === "true";
+     const searchQuery = searchParams.get("search");
     // Cloud Run Integration - Redirect to Cloud Run service if enabled
     if (USE_CLOUD_RUN) {
       console.log('🚀 Redirecting to Cloud Run service:', CLOUD_RUN_URL);

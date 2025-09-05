@@ -39,20 +39,6 @@ const nextConfig = {
     // Ensure pdfjs-dist works with webpack
     config.resolve.alias.canvas = false;
     
-    // Configure PDF.js worker for both client and server
-    if (isServer) {
-      // Server-side: completely disable worker by aliasing to empty module
-      config.resolve.alias['pdfjs-dist/build/pdf.worker.entry'] = false;
-      config.resolve.alias['pdfjs-dist/build/pdf.worker'] = false;
-      config.resolve.alias['pdfjs-dist/build/pdf.worker.js'] = false;
-      config.resolve.alias['pdfjs-dist/build/pdf.worker.min.js'] = false;
-    } else {
-      // Client-side: use the bundled worker
-      config.resolve.alias['pdfjs-dist/build/pdf.worker.entry'] = 'pdfjs-dist/build/pdf.worker.min.js';
-      config.resolve.alias['pdfjs-dist/build/pdf.worker'] = 'pdfjs-dist/build/pdf.worker.min.js';
-      config.resolve.alias['pdfjs-dist/build/pdf.worker.js'] = 'pdfjs-dist/build/pdf.worker.min.js';
-    }
-    
     return config;
   },
 }

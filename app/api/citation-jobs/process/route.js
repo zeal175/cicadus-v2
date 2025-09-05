@@ -138,7 +138,7 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    if (!['research', 'citation_tree', 'chat'].includes(jobType)) {
+    if (!['research', 'citation_tree', 'chat', 'pdf_citation_tree'].includes(jobType)) {
       return NextResponse.json({ 
         error: "Invalid job type" 
       }, { status: 400 });
@@ -165,12 +165,16 @@ export async function POST(request) {
           console.error(`Research job processing failed for job ${jobId}:`, error);
         });
       } else if (jobType === 'citation_tree') {
-        processCitationTreeJobInBackground(jobId, title, paperId, messagePayload).catch(error => {
+        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
           console.error(`Citation tree job processing failed for job ${jobId}:`, error);
         });
       } else if (jobType === 'chat') {
         processChatJobInBackground(jobId, title, messagePayload).catch(error => {
           console.error(`Chat job processing failed for job ${jobId}:`, error);
+        });
+      } else if (jobType === 'pdf_citation_tree') {
+        processPdfCitationTreeJobInBackground(jobId, title, messagePayload).catch(error => {
+          console.error(`PDF citation tree job processing failed for job ${jobId}:`, error);
         });
       }
     });
@@ -243,7 +247,7 @@ async function processResearchJobInBackground(jobId, title) {
  * Process citation tree job in background
  * Builds citation tree for a specific paper
  */
-async function processCitationTreeJobInBackground(jobId, title, paperId, messagePayload) {
+async function processCitationTreeJobInBackground(jobId, title, paperId) {
   const startTime = Date.now();
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
@@ -253,52 +257,11 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
     
-    // Check if this is a PDF upload job by looking at the job data
-    let pdfData = null;
-    let actualTitle = title;
-    
-    // Get the job data to check for PDF data in pdf_data column
-    const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
-    const { cookies } = await import('next/headers');
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    
-    const { data: jobData, error: jobError } = await supabase
-      .from('citation_jobs')
-      .select('pdf_data')
-      .eq('id', jobId)
-      .single();
-    
-    if (jobError) {
-      console.log(`⚠️ [JOB ${jobId}] Could not fetch pdf_data: ${jobError.message}`);
-      console.log(`📄 [JOB ${jobId}] This might be because pdf_data column doesn't exist yet. Checking messagePayload...`);
-      
-      // Fallback: check if we have PDF data in messagePayload parameter
-      if (messagePayload && messagePayload.pdfData) {
-        console.log(`📄 [JOB ${jobId}] Using PDF data from messagePayload parameter (fallback)`);
-        pdfData = messagePayload.pdfData;
-        actualTitle = title;
-        await updateJobProgress(jobId, 20, 'Processing PDF data (fallback mode)...');
-      }
-    } else if (jobData?.pdf_data?.pdfData) {
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${jobData.pdf_data.pdfData.length} bytes`);
-      pdfData = jobData.pdf_data.pdfData;
-      actualTitle = title; // Title is now clean, no need to parse JSON
-      
-      await updateJobProgress(jobId, 20, 'Processing PDF data...');
-    } else if (messagePayload && messagePayload.pdfData) {
-      // Fallback: check messagePayload if pdf_data column is empty
-      console.log(`📄 [JOB ${jobId}] Using PDF data from messagePayload parameter (fallback)`);
-      pdfData = messagePayload.pdfData;
-      actualTitle = title;
-      await updateJobProgress(jobId, 20, 'Processing PDF data (fallback mode)...');
-    }
-    
     // IMPORTANT: Don't make internal API calls in production - they timeout!
     // Instead, implement the citation tree logic directly here
     
     // Determine what to search for - prefer paperId (which is the extracted title), then fall back to title
-    const searchQuery = paperId || actualTitle;
+    const searchQuery = paperId || title;
     console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
     
     // Update progress
@@ -319,28 +282,7 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
       
       // Check if searchQuery is an ArXiv ID or a paper title
       let citationTree;
-      let paperInput = null;
-      
-      // If we have PDF data, create a paper input object for PDF processing
-      if (pdfData) {
-        console.log(`📄 [JOB ${jobId}] Creating paper input for PDF processing...`);
-        paperInput = {
-          type: 'pdf_upload',
-          title: actualTitle,
-          content: pdfData,
-          filename: messagePayload.filename || 'uploaded.pdf',
-          size: messagePayload.size || 0
-        };
-        
-        await updateJobProgress(jobId, 40, 'Processing PDF and extracting citations...');
-        
-        // Process the PDF using the citation tree logic
-        console.log(`📄 [JOB ${jobId}] Processing PDF with buildCitationTreeFromContent...`);
-        citationTree = await buildCitationTreeFromContent(paperInput);
-        
-        console.log(`✅ [JOB ${jobId}] PDF processing completed`);
-        console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
-      } else if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
+      if (searchQuery && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // Force refresh - no cache checks for ArXiv ID
         console.log(`🔍 [JOB ${jobId}] Using ArXiv ID for citation tree: ${searchQuery}`);
         console.log(`🔄 Force refresh requested - bypassing cache for ArXiv ID: ${searchQuery}`);
@@ -493,11 +435,6 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
           processingMethod: 'direct_background'
         }
       };
-
-      // Preserve PDF data if it exists
-      if (pdfData) {
-        finalResult.pdfData = pdfData;
-      }
 
       // Sanitize the result to prevent Unicode escape sequence errors
       const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
@@ -738,7 +675,143 @@ async function updateJobError(jobId, error, startTime) {
   }
 }
 
+/**
+ * Process PDF citation tree job in background
+ * Builds citation tree for uploaded PDF files
+ */
+async function processPdfCitationTreeJobInBackground(jobId, title, messagePayload) {
+  const startTime = Date.now();
+  console.log(`📄 [JOB ${jobId}] Processing PDF citation tree job - Started at ${new Date().toISOString()}`);
+
+  try {
+    // Extract PDF data from messagePayload
+    let pdfData = messagePayload;
+    let actualTitle = title;
+    
+    if (!messagePayload && title) {
+      try {
+        const parsedTitle = JSON.parse(title);
+        if (parsedTitle.pdfData) {
+          pdfData = parsedTitle.pdfData;
+          actualTitle = parsedTitle.title;
+        }
+      } catch (e) {
+        console.log('Title is not JSON, using as-is');
+      }
+    }
+
+    if (!pdfData || !pdfData.pdfContent) {
+      throw new Error('No PDF data provided in messagePayload');
+    }
+
+    console.log(`📄 [JOB ${jobId}] Processing PDF: "${actualTitle}"`);
+    console.log(`📄 [JOB ${jobId}] PDF size: ${pdfData.pdfContent.length} characters`);
+
+    // Update job status to show progress
+    await updateJobProgress(jobId, 10, 'Starting PDF citation tree generation...');
+
+    // Import the PDF citation tree logic directly
+    try {
+      console.log(`📦 [JOB ${jobId}] Importing PDF citation tree modules...`);
+      const { buildCitationTreeFromContent } = await import('@/app/api/citations/tree/route.js');
+      console.log(`✅ [JOB ${jobId}] PDF citation tree modules imported successfully`);
+
+      // Update progress
+      await updateJobProgress(jobId, 20, 'Processing PDF content...');
+
+      // Build citation tree from PDF content
+      console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF data`);
+      const citationTreeStartTime = Date.now();
+      
+      // Create a paper input object for PDF processing
+      const paperInput = {
+        type: 'pdf',
+        title: actualTitle,
+        pdfContent: pdfData.pdfContent,
+        fileName: pdfData.fileName || actualTitle
+      };
+      
+      const citationTree = await buildCitationTreeFromContent(paperInput);
+      
+      const citationTreeEndTime = Date.now();
+      console.log(`✅ [JOB ${jobId}] PDF citation tree generation completed in ${citationTreeEndTime - citationTreeStartTime}ms`);
+      console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+
+      if (!citationTree) {
+        throw new Error('Failed to generate citation tree from PDF content');
+      }
+
+      // Update progress after successful generation
+      await updateJobProgress(jobId, 60, 'PDF citation tree generated successfully, processing citations...');
+      
+      console.log(`✅ [JOB ${jobId}] PDF citation tree generated with ${citationTree.children?.length || 0} citations`);
+      
+      // Update progress with citation count
+      const citationCount = citationTree.children?.length || 0;
+      await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`);
+      
+      // Check if we need to chunk the job for very large citation trees
+      if (citationCount > JOB_CONFIG.limits.maxCitations) {
+        console.log(`⚠️ Large PDF citation tree detected (${citationCount} citations), processing in chunks...`);
+        await updateJobProgress(jobId, 85, `Large PDF citation tree detected, processing in chunks...`);
+        
+        // Process citations in chunks to avoid timeouts
+        const chunkedTree = await processLargeCitationTree(citationTree, jobId);
+        citationTree = chunkedTree;
+      }
+      
+      // Update progress before saving
+      await updateJobProgress(jobId, 90, 'Saving PDF citation tree results...');
+      
+      // Save PDF citation tree results
+      const finalResult = {
+        citationTree,
+        paperId: actualTitle,
+        title: actualTitle,
+        fileName: pdfData.fileName || actualTitle,
+        processingTime: Date.now() - startTime,
+        completedAt: new Date().toISOString(),
+        metadata: {
+          totalCitations: citationTree.children?.length || 0,
+          paperSource: 'pdf_upload',
+          processingMethod: 'pdf_direct_background',
+          pdfSize: pdfData.pdfContent.length,
+          extractionMethod: citationTree.metadata?.extractionMethod || 'unknown'
+        }
+      };
+
+      // Sanitize the result to prevent Unicode escape sequence errors
+      const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
+      console.log(`🧹 Sanitized PDF citation data for storage`);
+      
+      const { error: finalUpdateError } = await supabaseAdmin
+        .from('citation_jobs')
+        .update({
+          status: 'complete',
+          result_json: sanitizedResult
+        })
+        .eq('id', jobId);
+
+      if (finalUpdateError) {
+        throw new Error(`Failed to save PDF citation tree results: ${finalUpdateError.message}`);
+      }
+
+      // Final progress update
+      await updateJobProgress(jobId, 100, 'PDF citation tree job completed successfully!');
+      console.log(`🎉 [JOB ${jobId}] PDF citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
+      
+    } catch (processingError) {
+      console.error(`❌ [JOB ${jobId}] PDF citation tree processing failed:`, processingError);
+      await updateJobError(jobId, processingError, startTime);
+    }
+
+  } catch (error) {
+    console.error(`❌ [JOB ${jobId}] PDF citation tree job ${jobId} failed:`, error);
+    await updateJobError(jobId, error, startTime);
+  }
+}
+
 // Export the processing functions so they can be imported directly
-export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground };
+export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground, processPdfCitationTreeJobInBackground };
 
 
