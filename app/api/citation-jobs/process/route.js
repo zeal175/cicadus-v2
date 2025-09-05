@@ -269,12 +269,29 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
       .eq('id', jobId)
       .single();
     
-    if (!jobError && jobData?.pdf_data?.pdfData) {
+    if (jobError) {
+      console.log(`⚠️ [JOB ${jobId}] Could not fetch pdf_data: ${jobError.message}`);
+      console.log(`📄 [JOB ${jobId}] This might be because pdf_data column doesn't exist yet. Checking messagePayload...`);
+      
+      // Fallback: check if we have PDF data in messagePayload parameter
+      if (messagePayload && messagePayload.pdfData) {
+        console.log(`📄 [JOB ${jobId}] Using PDF data from messagePayload parameter (fallback)`);
+        pdfData = messagePayload.pdfData;
+        actualTitle = title;
+        await updateJobProgress(jobId, 20, 'Processing PDF data (fallback mode)...');
+      }
+    } else if (jobData?.pdf_data?.pdfData) {
       console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${jobData.pdf_data.pdfData.length} bytes`);
       pdfData = jobData.pdf_data.pdfData;
       actualTitle = title; // Title is now clean, no need to parse JSON
       
       await updateJobProgress(jobId, 20, 'Processing PDF data...');
+    } else if (messagePayload && messagePayload.pdfData) {
+      // Fallback: check messagePayload if pdf_data column is empty
+      console.log(`📄 [JOB ${jobId}] Using PDF data from messagePayload parameter (fallback)`);
+      pdfData = messagePayload.pdfData;
+      actualTitle = title;
+      await updateJobProgress(jobId, 20, 'Processing PDF data (fallback mode)...');
     }
     
     // IMPORTANT: Don't make internal API calls in production - they timeout!
