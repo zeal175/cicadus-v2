@@ -14,7 +14,6 @@ export default function PDFUpload({ onTreeGenerated, className }) {
   const [isUploading, setIsUploading] = useState(false)
   const [error, setError] = useState(null)
   const [dragActive, setDragActive] = useState(false)
-  const [isPolling, setIsPolling] = useState(false)
   const fileInputRef = useRef(null)
 
   const handleFileSelect = (selectedFile) => {
@@ -92,18 +91,7 @@ export default function PDFUpload({ onTreeGenerated, className }) {
 
       const data = await response.json()
       
-      if (data.jobId) {
-        console.log('🌳 PDF citation tree job created:', data.jobId)
-        
-        // Show job status and start polling for completion
-        setError(null)
-        setTitle(`Processing PDF... (Job ${data.jobId})`)
-        
-        // Start polling for job completion
-        pollJobStatus(data.jobId)
-        
-      } else if (data.tree) {
-        // Fallback for direct processing (shouldn't happen with new job system)
+      if (data.tree) {
         console.log('🌳 Citation tree generated from PDF:', data.tree)
         
         // Trigger the citation tree display
@@ -118,7 +106,7 @@ export default function PDFUpload({ onTreeGenerated, className }) {
           fileInputRef.current.value = ""
         }
       } else {
-        throw new Error('No job ID or citation tree data received')
+        throw new Error('No citation tree data received')
       }
 
     } catch (err) {
@@ -136,70 +124,6 @@ export default function PDFUpload({ onTreeGenerated, className }) {
     if (fileInputRef.current) {
       fileInputRef.current.value = ""
     }
-  }
-
-  const pollJobStatus = async (jobId) => {
-    setIsPolling(true)
-    setIsUploading(false)
-    
-    const pollInterval = setInterval(async () => {
-      try {
-        const response = await fetch(`/api/citation-jobs/status/${jobId}`)
-        
-        if (!response.ok) {
-          throw new Error('Failed to check job status')
-        }
-        
-        const data = await response.json()
-        
-        if (data.status === 'complete') {
-          clearInterval(pollInterval)
-          setIsPolling(false)
-          
-          console.log('🌳 PDF citation tree job completed:', data.result)
-          
-          if (data.result && data.result.citationTree) {
-            // Trigger the citation tree display
-            if (onTreeGenerated) {
-              onTreeGenerated(data.result.citationTree)
-            }
-            
-            // Reset form
-            setFile(null)
-            setTitle("")
-            if (fileInputRef.current) {
-              fileInputRef.current.value = ""
-            }
-          } else {
-            setError('Job completed but no citation tree data received')
-          }
-          
-        } else if (data.status === 'error') {
-          clearInterval(pollInterval)
-          setIsPolling(false)
-          setError(data.error_message || 'Job failed to process')
-          
-        } else {
-          // Job is still processing
-          console.log(`📊 Job ${jobId} status: ${data.status}`)
-        }
-        
-      } catch (err) {
-        console.error('Error polling job status:', err)
-        clearInterval(pollInterval)
-        setIsPolling(false)
-        setError('Failed to check job status')
-      }
-    }, 2000) // Poll every 2 seconds
-    
-    // Timeout after 5 minutes
-    setTimeout(() => {
-      clearInterval(pollInterval)
-      if (isPolling) {
-        setIsPolling(false)
-        setError('Job processing timed out')
-      }
-    }, 300000) // 5 minutes
   }
 
   const formatFileSize = (bytes) => {
@@ -316,15 +240,10 @@ export default function PDFUpload({ onTreeGenerated, className }) {
         {/* Upload Button */}
         <Button
           onClick={handleUpload}
-          disabled={!file || !title.trim() || isUploading || isPolling}
+          disabled={!file || !title.trim() || isUploading}
           className="w-full"
         >
           {isUploading ? (
-            <>
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              Uploading PDF...
-            </>
-          ) : isPolling ? (
             <>
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               Processing PDF...

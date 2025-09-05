@@ -1,70 +1,104 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-
-// Use service role client for job status checks
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
+import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
+import { cookies } from "next/headers";
 
 export async function GET(request, { params }) {
   try {
-    const { jobId } = params;
+    const { jobId } = await params;
+    const cookieStore = await cookies();
+    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
+    
+    // Get current user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    
+    if (userError || !user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
     if (!jobId) {
-      return NextResponse.json({ 
-        error: "Job ID is required" 
-      }, { status: 400 });
+      return NextResponse.json({ error: "Job ID is required" }, { status: 400 });
     }
 
-    console.log(`📊 Checking status for job ${jobId}`);
-
-    // Get job status from database
-    const { data: jobData, error: jobError } = await supabaseAdmin
+    // Get job status and relevant data
+    const { data: job, error } = await supabase
       .from('citation_jobs')
-      .select('*')
+      .select('id, job_type, title, paper_id, research_job_id, status, error_message, created_at, updated_at, result_json')
       .eq('id', jobId)
+      .eq('user_id', user.id)
       .single();
 
-    if (jobError) {
-      console.error(`❌ Error fetching job ${jobId}:`, jobError);
-      return NextResponse.json({ 
-        error: "Job not found" 
-      }, { status: 404 });
+    if (error) {
+      if (error.code === 'PGRST116') {
+        return NextResponse.json({ error: "Job not found" }, { status: 404 });
+      }
+      console.error("Error fetching job status:", error);
+      return NextResponse.json({ error: "Database error" }, { status: 500 });
     }
 
-    if (!jobData) {
-      return NextResponse.json({ 
-        error: "Job not found" 
-      }, { status: 404 });
-    }
-
-    console.log(`📊 Job ${jobId} status: ${jobData.status}`);
-
-    // Return job status and result if available
+    // Structure response based on job status
     const response = {
-      jobId: jobData.id,
-      status: jobData.status,
-      jobType: jobData.job_type,
-      title: jobData.title,
-      createdAt: jobData.created_at,
-      updatedAt: jobData.updated_at
+      jobId: job.id,
+      jobType: job.job_type,
+      title: job.title,
+      paperId: job.paper_id,
+      researchJobId: job.research_job_id,
+      status: job.status,
+      createdAt: job.created_at,
+      updatedAt: job.updated_at
     };
 
-    // Include result if job is complete
-    if (jobData.status === 'complete' && jobData.result_json) {
-      response.result = jobData.result_json;
-    }
-
-    // Include error message if job failed
-    if (jobData.status === 'error' && jobData.error_message) {
-      response.error_message = jobData.error_message;
+    // Add status-specific data
+    switch (job.status) {
+      case 'pending':
+        response.message = 'Job is queued for processing';
+        break;
+        
+      case 'processing':
+        response.message = 'Job is currently being processed';
+        // Calculate estimated progress if possible
+        const processingTime = new Date() - new Date(job.updated_at);
+        response.processingTimeMs = processingTime;
+        break;
+        
+      case 'complete':
+        response.message = 'Job completed successfully';
+        response.result = job.result_json;
+        // Include summary stats based on job type
+        if (job.result_json) {
+          if (job.job_type === 'research') {
+            response.summary = {
+              paperCount: Array.isArray(job.result_json) ? job.result_json.length : 0,
+              processingTime: job.result_json.processingTime || null
+            };
+          } else if (job.job_type === 'citation_tree') {
+            response.summary = {
+              totalCitations: job.result_json.metadata?.totalCitations || 0,
+              paperSource: job.result_json.metadata?.paperSource || 'unknown',
+              processingTime: job.result_json.processingTime || null
+            };
+          }
+        }
+        break;
+        
+      case 'error':
+        response.message = 'Job failed to complete';
+        response.error = job.error_message;
+        if (job.result_json && job.result_json.error) {
+          response.errorDetails = {
+            failedAt: job.result_json.failedAt,
+            processingTime: job.result_json.processingTime
+          };
+        }
+        break;
+        
+      default:
+        response.message = 'Unknown job status';
     }
 
     return NextResponse.json(response);
 
   } catch (error) {
-    console.error("Error checking job status:", error);
+    console.error("Error in citation job status check:", error);
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 }
