@@ -243,7 +243,7 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
       const { processCitationTreeJobInBackground } = await import('./process/route.js');
       
       setImmediate(() => {
-        processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+        processCitationTreeJobInBackground(jobId, title, paperId, messagePayload).catch(error => {
           console.error(`Citation tree job processing failed for job ${jobId}:`, error);
         });
       });
@@ -266,3 +266,6 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
     throw error;
   }
 }
+
+// Export the triggerBackgroundProcessing function for use in other routes
+export { triggerBackgroundProcessing };

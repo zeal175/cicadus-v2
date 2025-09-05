@@ -17,6 +17,114 @@ function getSiteUrl(request) {
   return `${protocol}://${host}`;
 }
 
+// Helper function to create citation tree jobs directly (avoiding circular fetch calls)
+async function createCitationTreeJobDirectly(title, paperId, messagePayload, request) {
+  try {
+    // Import the citation job creation logic
+    const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
+    const { cookies } = await import('next/headers');
+    
+    const cookieStore = await cookies();
+    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
+    
+    // Get current user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    
+    if (userError || !user) {
+      throw new Error("Unauthorized");
+    }
+
+    // Prepare job data
+    const jobType = 'citation_tree';
+    const cleanTitle = messagePayload ? JSON.stringify({
+      title: title.trim(),
+      messagePayload: messagePayload
+    }) : title.trim();
+    const cleanPaperId = paperId ? paperId.trim() : null;
+
+    // Check for existing pending/processing job with same parameters
+    let existingJobQuery = supabase
+      .from('citation_jobs')
+      .select('id, status, created_at, job_type')
+      .eq('user_id', user.id)
+      .eq('job_type', jobType)
+      .eq('title', cleanTitle)
+      .in('status', ['pending', 'processing']);
+
+    if (jobType === 'citation_tree') {
+      existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
+    }
+
+    const { data: existingJob, error: existingError } = await existingJobQuery
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (existingError && existingError.code !== 'PGRST116') {
+      console.error("Error checking for existing job:", existingError);
+      throw new Error("Database error");
+    }
+
+    if (existingJob) {
+      return {
+        jobId: existingJob.id,
+        status: existingJob.status,
+        message: `Job already exists with status: ${existingJob.status}`,
+        isExisting: true
+      };
+    }
+
+    // Create new job
+    const jobData = {
+      user_id: user.id,
+      job_type: jobType,
+      title: cleanTitle,
+      status: 'pending',
+      paper_id: cleanPaperId
+    };
+
+    const { data: job, error: insertError } = await supabase
+      .from('citation_jobs')
+      .insert(jobData)
+      .select()
+      .single();
+
+    if (insertError) {
+      console.error("Error creating citation job:", insertError);
+      throw new Error("Failed to create job");
+    }
+
+    console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
+
+    // Trigger background processing
+    const { triggerBackgroundProcessing } = await import('@/app/api/citation-jobs/route.js');
+    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload).catch(error => {
+      console.error(`Failed to trigger background processing for job ${job.id}:`, error);
+      supabase
+        .from('citation_jobs')
+        .update({ 
+          status: 'error', 
+          error_message: 'Failed to start background processing' 
+        })
+        .eq('id', job.id)
+        .then(({ error }) => {
+          if (error) console.error("Failed to update job status to error:", error);
+        });
+    });
+
+    return {
+      jobId: job.id,
+      status: 'pending',
+      message: 'Citation job created successfully',
+      isExisting: false
+    };
+
+  } catch (error) {
+    console.error("Error creating citation tree job directly:", error);
+    throw error;
+  }
+}
+
 // Helper function to extract text from PDF (full implementation)
 async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
@@ -3746,37 +3854,22 @@ export async function POST(request) {
       console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
       
       try {
-        // Submit citation tree job with PDF data
-        const jobResponse = await fetch(`${getSiteUrl(request)}/api/citation-jobs`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${request.headers.get('authorization') || ''}`
-          },
-          body: JSON.stringify({
-            jobType: 'citation_tree',
-            title: title,
-            paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-            messagePayload: {
-              pdfData: pdfBuffer.toString('base64'),
-              filename: file.name,
-              size: file.size
-            }
-          })
-        });
+        // Create citation tree job directly (avoiding circular fetch calls)
+        const paperId = `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        const messagePayload = {
+          pdfData: pdfBuffer.toString('base64'),
+          filename: file.name,
+          size: file.size
+        };
 
-        if (!jobResponse.ok) {
-          throw new Error(`Failed to create citation tree job: ${jobResponse.statusText}`);
-        }
-
-        const jobData = await jobResponse.json();
+        const jobData = await createCitationTreeJobDirectly(title, paperId, messagePayload, request);
         console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
 
         return NextResponse.json({ 
           jobId: jobData.jobId,
           status: 'processing',
           message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
-          paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+          paperId: paperId
         }, {
           headers: {
             'Content-Type': 'application/json',
@@ -3823,37 +3916,22 @@ export async function POST(request) {
       console.log('📄 Creating citation tree job with PDF data to avoid timeouts...');
       
       try {
-        // Submit citation tree job with PDF data
-        const jobResponse = await fetch(`${getSiteUrl(request)}/api/citation-jobs`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${request.headers.get('authorization') || ''}`
-          },
-          body: JSON.stringify({
-            jobType: 'citation_tree',
-            title: body.title,
-            paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-            messagePayload: {
-              pdfData: body.pdfContent,
-              filename: body.filename || 'uploaded.pdf',
-              size: body.size || 0
-            }
-          })
-        });
+        // Create citation tree job directly (avoiding circular fetch calls)
+        const paperId = `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        const messagePayload = {
+          pdfData: body.pdfContent,
+          filename: body.filename || 'uploaded.pdf',
+          size: body.size || 0
+        };
 
-        if (!jobResponse.ok) {
-          throw new Error(`Failed to create citation tree job: ${jobResponse.statusText}`);
-        }
-
-        const jobData = await jobResponse.json();
+        const jobData = await createCitationTreeJobDirectly(body.title, paperId, messagePayload, request);
         console.log(`✅ Citation tree job with PDF data created: ${jobData.jobId}`);
 
         return NextResponse.json({ 
           jobId: jobData.jobId,
           status: 'processing',
           message: 'Citation tree job with PDF processing created. Use the job ID to check status.',
-          paperId: `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+          paperId: paperId
         }, {
           headers: {
             'Content-Type': 'application/json',
