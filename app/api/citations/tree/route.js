@@ -3725,92 +3725,22 @@ export async function POST(request) {
       const arrayBuffer = await file.arrayBuffer();
       const pdfBuffer = Buffer.from(arrayBuffer);
       
-             // Create PDF data object for job processing
-       const pdfData = {
-         pdfContent: pdfBuffer.toString('base64'),
-         fileName: file.name,
-         fileSize: file.size
-       };
-       
-       // Create a job for PDF citation tree processing
-       console.log('🌳 Creating PDF citation tree job...');
-       
-       // Import Supabase client
-       const { createClient } = await import('@supabase/supabase-js');
-       const supabase = createClient(
-         process.env.NEXT_PUBLIC_SUPABASE_URL,
-         process.env.SUPABASE_SERVICE_ROLE_KEY
-       );
-       
-       // Create job record with citation_tree payload type
-       const { data: jobData, error: jobError } = await supabase
-         .from('citation_jobs')
-         .insert({
-           job_type: 'citation_tree',
-           title: title,
-           status: 'pending',
-           message_payload: {
-             type: 'pdf_upload',
-             title: title,
-             filename: file.name,
-             pdfData: pdfData,
-             query: title // Use title as query for PDF processing
-           }
-         })
-         .select()
-         .single();
-       
-       if (jobError) {
-         console.error('❌ Failed to create PDF citation tree job:', jobError);
-         return NextResponse.json({
-           error: 'Failed to create PDF citation tree job',
-           details: jobError.message
-         }, { status: 500 });
-       }
-       
-       console.log(`✅ PDF citation tree job created: ${jobData.id}`);
-       
-       // Trigger job processing
-       try {
-         const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-         const jobTriggerUrl = `${baseUrl}/api/citation-jobs/process`;
-         
-         const triggerResponse = await fetch(jobTriggerUrl, {
-           method: 'POST',
-           headers: {
-             'Content-Type': 'application/json',
-             'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
-           },
-           body: JSON.stringify({
-             jobId: jobData.id,
-             jobType: 'citation_tree',
-             title: title,
-             messagePayload: {
-               type: 'pdf_upload',
-               title: title,
-               filename: file.name,
-               pdfData: pdfData,
-               query: title
-             }
-           })
-         });
-         
-         if (!triggerResponse.ok) {
-           throw new Error(`Job trigger failed: ${triggerResponse.statusText}`);
-         }
-         
-         console.log(`🚀 PDF citation tree job triggered successfully`);
-         
-       } catch (triggerError) {
-         console.error('❌ Failed to trigger PDF citation tree job:', triggerError);
-         // Don't fail the request - job is created, just not triggered
-       }
-       
-       return NextResponse.json({ 
-         jobId: jobData.id,
-         status: 'pending',
-         message: 'PDF citation tree job created successfully'
-       }, {
+      // Process PDF in memory - same flow as ArXiv papers
+      console.log('🌳 Building citation tree from uploaded PDF...');
+      
+      // Create paper input object for PDF processing
+      const paperInput = {
+        type: 'pdf_upload',
+        title: title,
+        filename: file.name,
+        content: pdfBuffer.toString('base64'),
+        size: file.size
+      };
+      
+      // Process the PDF using existing workflow (same as ArXiv)
+      const tree = await buildCitationTreeFromContent(paperInput);
+      
+      return NextResponse.json({ tree }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
@@ -3829,92 +3759,21 @@ export async function POST(request) {
       
       console.log(`📄 Processing PDF from JSON: ${body.title}`);
       
-             // Create PDF data object for job processing
-       const pdfData = {
-         pdfContent: body.pdfContent,
-         fileName: body.filename || 'uploaded.pdf',
-         fileSize: body.fileSize || 0
-       };
-       
-       // Create a job for PDF citation tree processing
-       console.log('🌳 Creating PDF citation tree job...');
-       
-       // Import Supabase client
-       const { createClient } = await import('@supabase/supabase-js');
-       const supabase = createClient(
-         process.env.NEXT_PUBLIC_SUPABASE_URL,
-         process.env.SUPABASE_SERVICE_ROLE_KEY
-       );
-       
-       // Create job record with citation_tree payload type
-       const { data: jobData, error: jobError } = await supabase
-         .from('citation_jobs')
-         .insert({
-           job_type: 'citation_tree',
-           title: body.title,
-           status: 'pending',
-           message_payload: {
-             type: 'pdf_upload',
-             title: body.title,
-             filename: body.filename || 'uploaded.pdf',
-             pdfData: pdfData,
-             query: body.title
-           }
-         })
-         .select()
-         .single();
-       
-       if (jobError) {
-         console.error('❌ Failed to create PDF citation tree job:', jobError);
-         return NextResponse.json({
-           error: 'Failed to create PDF citation tree job',
-           details: jobError.message
-         }, { status: 500 });
-       }
-       
-       console.log(`✅ PDF citation tree job created: ${jobData.id}`);
-       
-       // Trigger job processing
-       try {
-         const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-         const jobTriggerUrl = `${baseUrl}/api/citation-jobs/process`;
-         
-         const triggerResponse = await fetch(jobTriggerUrl, {
-           method: 'POST',
-           headers: {
-             'Content-Type': 'application/json',
-             'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
-           },
-           body: JSON.stringify({
-             jobId: jobData.id,
-             jobType: 'citation_tree',
-             title: body.title,
-             messagePayload: {
-               type: 'pdf_upload',
-               title: body.title,
-               filename: body.filename || 'uploaded.pdf',
-               pdfData: pdfData,
-               query: body.title
-             }
-           })
-         });
-         
-         if (!triggerResponse.ok) {
-           throw new Error(`Job trigger failed: ${triggerResponse.statusText}`);
-         }
-         
-         console.log(`🚀 PDF citation tree job triggered successfully`);
-         
-       } catch (triggerError) {
-         console.error('❌ Failed to trigger PDF citation tree job:', triggerError);
-         // Don't fail the request - job is created, just not triggered
-       }
-       
-       return NextResponse.json({ 
-         jobId: jobData.id,
-         status: 'pending',
-         message: 'PDF citation tree job created successfully'
-       }, {
+      // Process PDF in memory - same flow as ArXiv papers
+      console.log('🌳 Building citation tree from uploaded PDF...');
+      
+      // Create paper input object
+      const paperInput = {
+        type: 'pdf_upload',
+        title: body.title,
+        content: body.pdfContent, // Should be base64 encoded
+        filename: body.filename || 'uploaded.pdf'
+      };
+      
+      // Process the PDF using existing workflow (same as ArXiv)
+      const tree = await buildCitationTreeFromContent(paperInput);
+      
+      return NextResponse.json({ tree }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
