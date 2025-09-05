@@ -4,6 +4,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai"
 import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
 import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
+import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
 
 // Cloud Run Integration - Check if we should use Cloud Run service
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
@@ -493,6 +494,592 @@ function findCitationDenseArea(text, expectedMax) {
 
   console.log('❌ No suitable reference section found');
   return null;
+}
+
+// NEW: Function to extract citations from footnote-style references
+// This handles papers with footnote citations (e.g., legal papers, some academic papers)
+function extractCitationsFromFootnotes(text) {
+  console.log('📝 FOOTNOTE DETECTION: Looking for footnote-style citations...');
+  
+  // Footnote patterns - look for footnotes at the bottom of pages or end of document
+  const footnotePatterns = [
+    // Pattern 1: Simple numbered footnotes (most common) - more flexible
+    /^(\d+)\s+(.+)$/,
+    
+    // Pattern 2: Numbered footnotes with periods
+    /^(\d+)\.\s+(.+)$/,
+    
+    // Pattern 3: Legal-style footnotes with section symbols
+    /^(\d+)\s+([^,]+),\s*§\s*([^,]+)\.?$/,
+    
+    // Pattern 4: Legal journal citations
+    /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z]),\s+(\d+),\s+(\d+)-(\d+)\s*\((\d{4})\)\.?$/,
+    
+    // Pattern 5: Online article citations with URLs
+    /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+([^,]+)\s*\(([^)]+)\),\s+(https?:\/\/[^\s]+)\.?$/,
+    
+    // Pattern 6: Ibid citations
+    /^(\d+)\s+(Ibid)\.?$/,
+    
+    // Pattern 7: General citation footnotes (more flexible)
+    /^(\d+)\s+(.+)$/,
+    
+    // Pattern 8: Footnotes that might have leading whitespace
+    /^\s*(\d+)\s+(.+)$/,
+    
+    // Pattern 9: Footnotes with various legal formats
+    /^(\d+)\s+([A-Z][^.]*\.(?:\s+[A-Z][^.]*\.)*)$/,
+    
+    // Pattern 10: Footnotes with numbers at start of line (more aggressive)
+    /^(\d{1,3})\s+(.+)$/,
+    
+    // Pattern 11: Footnotes with numbers and periods
+    /^(\d{1,3})\.\s+(.+)$/,
+    
+    // Pattern 12: Footnotes with numbers and dashes
+    /^(\d{1,3})-\s+(.+)$/,
+    
+    // Pattern 13: Footnotes with numbers and colons
+    /^(\d{1,3}):\s+(.+)$/,
+    
+    // Pattern 14: Footnotes with numbers and parentheses
+    /^(\d{1,3})\)\s+(.+)$/,
+    
+    // Pattern 15: Footnotes with numbers and brackets
+    /^(\d{1,3})\]\s+(.+)$/,
+    
+    // Pattern 16: Very flexible pattern for any number at start of line
+    /^(\d{1,3})[\.\s\-:\)\]]\s*(.+)$/
+  ];
+  
+  let footnoteCitations = [];
+  let footnoteSection = '';
+  let maxFootnoteNumber = 0;
+  let footnoteNumbers = new Set();
+  
+  // Try to find footnote sections throughout the document (not just at the end)
+  const textSections = text.split(/\n\s*\n/);
+  
+  // Check all sections, not just the last ones
+  for (const section of textSections) {
+    if (section.length < 30) continue; // Skip very short sections
+    
+    // Check if this section looks like footnotes - more flexible matching
+    const footnoteMatches = section.match(/^\s*\d+\s+/gm);
+    if (footnoteMatches && footnoteMatches.length >= 2) { // Reduced threshold to 2
+      console.log(`📝 Found potential footnote section with ${footnoteMatches.length} footnotes`);
+      footnoteSection = section;
+      break;
+    }
+  }
+  
+  // If no dedicated section found, try a more aggressive line-by-line search
+  if (!footnoteSection) {
+    console.log('📝 No dedicated footnote section found, trying comprehensive footnote search...');
+    const lines = text.split('\n');
+    let potentialFootnotes = [];
+    let foundFootnotes = new Set();
+    
+    // ULTRA-AGGRESSIVE SEARCH: Look for ANY line that starts with a number
+    console.log('📝 Ultra-aggressive search: Looking for ANY line starting with a number...');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      
+      // Look for lines that start with any number (1-3 digits)
+      const numberMatch = line.match(/^(\d{1,3})\s*(.+)$/);
+      if (numberMatch) {
+        const footnoteNumber = parseInt(numberMatch[1]);
+        if (footnoteNumber > 0 && footnoteNumber < 1000 && !foundFootnotes.has(footnoteNumber)) {
+          let content = numberMatch[2].trim();
+          
+          // Clean up the content
+          content = content.replace(/^[\.\-\:\;\)\]\s]+/, '').trim();
+          
+          // Very lenient filtering - accept almost anything
+          if (content.length > 0) {
+            potentialFootnotes.push(`${footnoteNumber} ${content}`);
+            footnoteNumbers.add(footnoteNumber);
+            foundFootnotes.add(footnoteNumber);
+            maxFootnoteNumber = Math.max(maxFootnoteNumber, footnoteNumber);
+            console.log(`📝 Ultra-aggressive found Footnote ${footnoteNumber}: "${content}"`);
+          }
+        }
+      }
+    }
+    
+    // If still not enough, try even more aggressive patterns
+    if (potentialFootnotes.length < 30) {
+      console.log('📝 Still not enough footnotes, trying even more aggressive patterns...');
+      
+      // Look for numbers anywhere in the line, not just at the start
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        
+        // Look for patterns like "1. text" or "1 text" or "1) text"
+        const patterns = [
+          /^(\d{1,3})[\.\s]+(.+)$/,
+          /^(\d{1,3})\)\s*(.+)$/,
+          /^(\d{1,3})\-\s*(.+)$/,
+          /^(\d{1,3})\:\s*(.+)$/,
+          /^(\d{1,3})\;\s*(.+)$/,
+          /^(\d{1,3})\]\s*(.+)$/,
+          /^(\d{1,3})\s+(.+)$/
+        ];
+        
+        for (const pattern of patterns) {
+          const match = line.match(pattern);
+          if (match) {
+            const footnoteNumber = parseInt(match[1]);
+            if (footnoteNumber > 0 && footnoteNumber < 1000 && !foundFootnotes.has(footnoteNumber)) {
+              let content = match[2].trim();
+              
+              // Clean up the content
+              content = content.replace(/^[\.\-\:\;\)\]\s]+/, '').trim();
+              
+              if (content.length > 0) {
+                potentialFootnotes.push(`${footnoteNumber} ${content}`);
+                footnoteNumbers.add(footnoteNumber);
+                foundFootnotes.add(footnoteNumber);
+                maxFootnoteNumber = Math.max(maxFootnoteNumber, footnoteNumber);
+                console.log(`📝 Pattern search found Footnote ${footnoteNumber}: "${content}"`);
+              }
+            }
+          }
+        }
+      }
+    }
+    
+    // Sort footnotes by number
+    potentialFootnotes.sort((a, b) => {
+      const numA = parseInt(a.split(' ')[0]);
+      const numB = parseInt(b.split(' ')[0]);
+      return numA - numB;
+    });
+    
+    if (potentialFootnotes.length >= 2) {
+      footnoteSection = potentialFootnotes.join('\n');
+      console.log(`📝 Comprehensive search found ${potentialFootnotes.length} footnotes`);
+    }
+  }
+  
+  // If still no footnotes found, try a completely different approach - look for footnote content in the text
+  if (!footnoteSection) {
+    console.log('📝 No footnotes found with line-based approach, trying content-based search...');
+    
+    // Look for common footnote patterns in the text
+    const footnoteContentPatterns = [
+      // URLs
+      /https?:\/\/[^\s]+/g,
+      // Legal citations
+      /\d+\s+[A-Z][A-Z\s]+[A-Z]\s+\d+\s*\(\d{4}\)/g,
+      // Author names followed by titles
+      /[A-Z][a-z]+\s+[A-Z][a-z]+,\s+[^,]+,\s+\d+/g,
+      // Ibid references
+      /Ibid\.?/g,
+      // Section references
+      /§\s*\d+/g,
+      // Case citations
+      /[A-Z][a-z]+\s+v\.\s+[A-Z][a-z]+/g
+    ];
+    
+    let contentBasedFootnotes = [];
+    let footnoteCounter = 1;
+    
+    for (const pattern of footnoteContentPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const content = match[0].trim();
+        if (content.length > 5 && !contentBasedFootnotes.some(f => f.includes(content))) {
+          contentBasedFootnotes.push(`${footnoteCounter} ${content}`);
+          footnoteCounter++;
+        }
+      }
+    }
+    
+    if (contentBasedFootnotes.length >= 5) {
+      footnoteSection = contentBasedFootnotes.join('\n');
+      console.log(`📝 Content-based search found ${contentBasedFootnotes.length} footnotes`);
+    }
+  }
+  
+  // If no dedicated section found, try to find footnotes by looking for consecutive numbered lines
+  if (!footnoteSection) {
+    console.log('📝 No dedicated footnote section found, looking for consecutive numbered lines...');
+    const lines = text.split('\n');
+    let consecutiveFootnotes = [];
+    let currentSequence = [];
+    let bestSequence = [];
+    
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      const numberMatch = line.match(/^\s*(\d+)\s+(.+)$/);
+      
+      if (numberMatch) {
+        const footnoteNumber = parseInt(numberMatch[1]);
+        if (footnoteNumber > 0) {
+          currentSequence.push(line);
+        } else {
+          // Check if current sequence is better than best found so far
+          if (currentSequence.length > bestSequence.length) {
+            bestSequence = [...currentSequence];
+          }
+          currentSequence = [];
+        }
+      } else {
+        // Check if current sequence is better than best found so far
+        if (currentSequence.length > bestSequence.length) {
+          bestSequence = [...currentSequence];
+        }
+        currentSequence = [];
+      }
+    }
+    
+    // Check if we found a sequence at the end
+    if (currentSequence.length > bestSequence.length) {
+      bestSequence = [...currentSequence];
+    }
+    
+    if (bestSequence.length >= 2) {
+      console.log(`📝 Found ${bestSequence.length} consecutive footnotes`);
+      footnoteSection = bestSequence.join('\n');
+    }
+  }
+  
+  if (!footnoteSection) {
+    // If no dedicated footnote section, look for scattered footnotes
+    console.log('📝 No dedicated footnote section found, looking for scattered footnotes...');
+    
+    // Look for patterns throughout the text
+    for (const pattern of footnotePatterns) {
+      const globalPattern = new RegExp(pattern.source, pattern.flags + 'g');
+      const matches = [...text.matchAll(globalPattern)];
+      if (matches.length > 0) {
+        console.log(`📝 Found ${matches.length} potential footnote citations with pattern`);
+        footnoteSection = matches.map(match => match[0]).join('\n\n');
+        break;
+      }
+    }
+  }
+  
+  // If still no footnotes found, try a more aggressive approach for scattered footnotes
+  if (!footnoteSection) {
+    console.log('📝 Trying aggressive footnote detection for scattered footnotes...');
+    
+    // Look for scattered footnotes throughout the text (common when PDF footnotes are processed)
+    const lines = text.split('\n');
+    const potentialFootnotes = [];
+    const footnoteNumbers = new Set();
+    
+    for (const line of lines) {
+      const trimmedLine = line.trim();
+      
+      // Multiple patterns for scattered footnotes - prioritize broader patterns first
+      const patterns = [
+        /^(\d+)\s+(.+)$/,                    // Simple: "39 The Competition Act..." (most flexible)
+        /^(\d+)\.\s+(.+)$/,                  // With period: "39. The Competition Act..."
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+(.+)$/, // Author, Title format
+        /^(\d+)\s+([A-Z][^.]*\.(?:\s+[A-Z][^.]*\.)*)$/, // Legal format
+        /^(\d+)\s+(Ibid)\.?$/,               // Ibid citations
+        /^(\d+)\s+(https?:\/\/[^\s]+)/,      // URL citations
+        /^(\d+)\s+([^,]+),\s*§\s*([^,]+)\.?$/, // Legal with section symbol
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z]),\s+(\d+),\s+(\d+)-(\d+)\s*\((\d{4})\)\.?$/, // Academic journal format
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+([^,]+)\s*\(([^)]+)\),\s+(https?:\/\/[^\s]+)\.?$/, // Online article with URL
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+([^,]+)\s*\(([^)]+)\),\s+(https?:\/\/[^\s]+)\.?$/ // Online article format
+      ];
+      
+      for (const pattern of patterns) {
+        const match = trimmedLine.match(pattern);
+        if (match) {
+          const footnoteNumber = parseInt(match[1]);
+          if (footnoteNumber > 0 && footnoteNumber < 1000) { // Reasonable range
+            // Check if this looks like a real footnote (not just a numbered list item)
+            const content = match[2] || match[0].replace(/^\d+[\.\s]*/, '').trim();
+            
+            // Filter out obvious non-footnotes
+            if (content.length > 3 && 
+                !content.match(/^(Chapter|Section|Page|Figure|Table|Appendix)/i) &&
+                !content.match(/^\d+$/) && // Not just a number
+                !content.match(/^[A-Z\s]+$/) && // Not just uppercase words
+                (content.includes(' ') || content === 'Ibid') // Has spaces or is Ibid
+            ) {
+              potentialFootnotes.push(trimmedLine);
+              footnoteNumbers.add(footnoteNumber);
+              break; // Found a match, move to next line
+            }
+          }
+        }
+      }
+    }
+    
+    // If no line-based footnotes found, try to find inline footnotes within text
+    if (potentialFootnotes.length < 2) {
+      console.log('📝 No line-based footnotes found, looking for inline footnotes...');
+      
+      // Look for inline footnote patterns within the text - prioritize patterns that match actual footnotes
+      const inlinePatterns = [
+        // Pattern 1: Legal citations with section symbols (most specific) - like "39 The Competition Act, 2002, § 3(3)(a)."
+        /\s(\d+)\s+([^,]+),\s*§\s*([^,]+)\.?/g,
+        // Pattern 2: Academic journal format - like "40 Jonida Lamaj, Interpretation of Articles 101 & 102 of TFEU, 4 EUROPEAN ACADEMIC RESEARCH, 6944, 6950-6952 (2016)."
+        /\s(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z]),\s+(\d+),\s+(\d+)-(\d+)\s*\((\d{4})\)\.?/g,
+        // Pattern 3: Online articles with URLs - like "41 Prashant Reddy, Interim justice: Troubling trend, Business Standard (Mar. 30, 2013), https://www.business-standard.com/..."
+        /\s(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+([^,]+)\s*\(([^)]+)\),\s+(https?:\/\/[^\s]+)\.?/g,
+        // Pattern 4: Ibid citations - like "43 Ibid"
+        /\s(\d+)\s+(Ibid)\.?/g,
+        // Pattern 5: URL citations - like "4 https://trai.gov.in/..."
+        /\s(\d+)\s+(https?:\/\/[^\s]+)/g,
+        // Pattern 6: Legal format with periods - like "39 The Competition Act, 2002, § 3(3)(a)."
+        /\s(\d+)\s+([A-Z][^.]*\.(?:\s+[A-Z][^.]*\.)*)/g,
+        // Pattern 7: General pattern that captures more content
+        /\s(\d+)\s+([^,]+(?:,\s*[^,]+)*)/g,
+        // Pattern 8: Very general pattern as last resort
+        /\s(\d+)\s+(.+?)(?=\s+\d+\s+|\n\n|$)/g
+      ];
+      
+      // Add a more aggressive pattern that captures everything until the next footnote
+      const aggressivePattern = /\s(\d+)\s+(.+?)(?=\s+\d+\s+|\n\n|$)/gs;
+      
+      // Add patterns for footnotes at the beginning of lines (most common format)
+      const lineStartPatterns = [
+        /^(\d+)\s+([^,]+),\s*§\s*([^,]+)\.?$/gm, // Legal with section symbol
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+(\d+)\s+([A-Z][A-Z\s]+[A-Z]),\s+(\d+),\s+(\d+)-(\d+)\s*\((\d{4})\)\.?$/gm, // Academic journal
+        /^(\d+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s+([^,]+),\s+([^,]+)\s*\(([^)]+)\),\s+(https?:\/\/[^\s]+)\.?$/gm, // Online article with URL
+        /^(\d+)\s+(Ibid)\.?$/gm, // Ibid citations
+        /^(\d+)\s+(https?:\/\/[^\s]+)\.?$/gm, // URL citations
+        /^(\d+)\s+([A-Z][^.]*\.(?:\s+[A-Z][^.]*\.)*)$/gm, // Legal format with periods
+        /^(\d+)\s+(.+)$/gm // General line-start pattern
+      ];
+      
+      // First try line-start patterns (most common for footnotes)
+      for (const pattern of lineStartPatterns) {
+        const matches = [...text.matchAll(pattern)];
+        if (matches.length > 0) {
+          console.log(`📝 Found ${matches.length} line-start footnotes with pattern`);
+          for (const match of matches) {
+            const footnoteNumber = parseInt(match[1]);
+            if (footnoteNumber > 0 && footnoteNumber < 1000) {
+              const content = match[2] || match[0].replace(/^\s*\d+[\.\s]*/, '').trim();
+              console.log(`📝 Line-start Footnote ${footnoteNumber}: "${content}"`);
+              
+              // Filter out patterns that only match author names (likely not footnotes)
+              const isLikelyFootnote = content.length > 10 && (
+                content.includes(',') || // Has commas (common in citations)
+                content.includes('(') || // Has parentheses (years, etc.)
+                content.includes('http') || // Has URLs
+                content.includes('Ibid') || // Is Ibid
+                content.includes('§') || // Has section symbols
+                content.includes('.') || // Has periods
+                content.includes('Journal') || // Contains journal names
+                content.includes('Review') || // Contains review names
+                content.includes('Act') || // Contains act names
+                content.includes('Code') || // Contains code names
+                content.match(/\d{4}/) // Contains years
+              );
+              
+              if (content.length > 3 && isLikelyFootnote) {
+                potentialFootnotes.push(`${footnoteNumber} ${content}`);
+                footnoteNumbers.add(footnoteNumber);
+              } else {
+                console.log(`📝 Skipping Line-start ${footnoteNumber}: "${content}" (doesn't look like a footnote)`);
+              }
+            }
+          }
+          if (potentialFootnotes.length >= 2) {
+            footnoteSection = potentialFootnotes.join('\n');
+            break;
+          }
+        }
+      }
+      
+      // If no line-start footnotes found, try inline patterns
+      if (potentialFootnotes.length < 2) {
+        for (const pattern of inlinePatterns) {
+          const matches = [...text.matchAll(pattern)];
+          if (matches.length > 0) {
+            console.log(`📝 Found ${matches.length} inline footnotes with pattern`);
+            for (const match of matches) {
+              const footnoteNumber = parseInt(match[1]);
+              if (footnoteNumber > 0 && footnoteNumber < 1000) {
+                const content = match[2] || match[0].replace(/^\s*\d+[\.\s]*/, '').trim();
+                console.log(`📝 Footnote ${footnoteNumber}: "${content}"`);
+                
+                        // More lenient filtering - capture more potential footnotes
+        const isLikelyFootnote = content.length > 2 && (
+          content.includes(',') || // Has commas (common in citations)
+          content.includes('(') || // Has parentheses (years, etc.)
+          content.includes('http') || // Has URLs
+          content.includes('Ibid') || // Is Ibid (valid legal citation)
+          content.includes('§') || // Has section symbols
+          content.includes('.') || // Has periods
+          content.includes('Journal') || // Contains journal names
+          content.includes('Review') || // Contains review names
+          content.includes('Act') || // Contains act names
+          content.includes('Code') || // Contains code names
+          content.includes('Law') || // Contains law references
+          content.includes('Team') || // Contains team references
+          content.includes('Author') || // Contains author references
+          content.includes('Regulation') || // Contains regulation references
+          content.match(/\d{4}/) || // Contains years
+          content.length > 15 || // Longer content likely to be citations
+          /^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(content) // Author names (valid in legal citations)
+        );
+        
+        if (content.length > 2 && isLikelyFootnote) {
+          potentialFootnotes.push(`${footnoteNumber} ${content}`);
+          footnoteNumbers.add(footnoteNumber);
+          console.log(`📝 Captured Footnote ${footnoteNumber}: "${content}"`);
+        } else {
+          console.log(`📝 Skipping ${footnoteNumber}: "${content}" (doesn't look like a footnote)`);
+        }
+              }
+            }
+            if (potentialFootnotes.length >= 2) {
+              footnoteSection = potentialFootnotes.join('\n');
+              break;
+            }
+          }
+        }
+      }
+      
+      // If still not enough footnotes, try the aggressive pattern
+      if (potentialFootnotes.length < 2) {
+        console.log('📝 Trying aggressive pattern for better content capture...');
+        const aggressiveMatches = [...text.matchAll(aggressivePattern)];
+        if (aggressiveMatches.length > 0) {
+          console.log(`📝 Found ${aggressiveMatches.length} footnotes with aggressive pattern`);
+          for (const match of aggressiveMatches) {
+            const footnoteNumber = parseInt(match[1]);
+            if (footnoteNumber > 0 && footnoteNumber < 1000) {
+              const content = match[2].trim();
+              console.log(`📝 Aggressive Footnote ${footnoteNumber}: "${content}"`);
+              
+              // Filter out patterns that only match author names (likely not footnotes)
+              const isLikelyFootnote = content.length > 10 && (
+                content.includes(',') || // Has commas (common in citations)
+                content.includes('(') || // Has parentheses (years, etc.)
+                content.includes('http') || // Has URLs
+                content.includes('Ibid') || // Is Ibid
+                content.includes('§') || // Has section symbols
+                content.includes('.') || // Has periods
+                content.includes('Journal') || // Contains journal names
+                content.includes('Review') || // Contains review names
+                content.includes('Act') || // Contains act names
+                content.includes('Code') || // Contains code names
+                content.match(/\d{4}/) // Contains years
+              );
+              
+              if (content.length > 3 && isLikelyFootnote) {
+                potentialFootnotes.push(`${footnoteNumber} ${content}`);
+                footnoteNumbers.add(footnoteNumber);
+              } else {
+                console.log(`📝 Skipping Aggressive ${footnoteNumber}: "${content}" (doesn't look like a footnote)`);
+              }
+            }
+          }
+          if (potentialFootnotes.length >= 2) {
+            footnoteSection = potentialFootnotes.join('\n');
+          }
+        }
+      }
+    }
+    
+    if (potentialFootnotes.length >= 2) {
+      console.log(`📝 Found ${potentialFootnotes.length} scattered footnotes (numbers: ${Array.from(footnoteNumbers).sort((a,b) => a-b).join(', ')})`);
+      footnoteSection = potentialFootnotes.join('\n');
+    }
+  }
+  
+  if (!footnoteSection) {
+    console.log('❌ No footnote-style citations found');
+    return null;
+  }
+  
+  // Extract individual footnotes with better content capture
+  const footnoteLines = footnoteSection.split('\n').filter(line => line.trim());
+  console.log(`📝 Processing ${footnoteLines.length} potential footnote lines`);
+  
+  for (const line of footnoteLines) {
+    // Try different footnote patterns
+    for (const pattern of footnotePatterns) {
+      const match = line.match(pattern);
+      if (match) {
+        const footnoteNumber = parseInt(match[1]);
+        if (footnoteNumber && footnoteNumber > 0) {
+          maxFootnoteNumber = Math.max(maxFootnoteNumber, footnoteNumber);
+          
+          // Extract citation content - use the full line content, not just capture groups
+          let citationText = '';
+          if (match.length > 2) {
+            // Join all capture groups after the number
+            citationText = match.slice(2).join(' ').trim();
+          } else {
+            // Fallback: remove the number and any leading punctuation
+            citationText = match[0].replace(/^\d+[\.\s]*/, '').trim();
+          }
+          
+          // If citation text is too short, try to get more content from the original line
+          if (citationText.length < 10) {
+            citationText = line.replace(/^\d+[\.\s]*/, '').trim();
+          }
+          
+          if (citationText && citationText.length > 3) {
+            footnoteCitations.push({
+              number: footnoteNumber,
+              text: citationText,
+              type: 'footnote',
+              source: 'footnote_extraction'
+            });
+          }
+        }
+        break; // Found a match, move to next line
+      }
+    }
+  }
+  
+  if (footnoteCitations.length === 0) {
+    console.log('❌ No valid footnote citations extracted');
+    return null;
+  }
+  
+  console.log(`✅ Extracted ${footnoteCitations.length} footnote citations (numbers 1-${maxFootnoteNumber})`);
+  
+  // Create mock reference data structure
+  const referenceData = {
+    section: footnoteSection,
+    startPos: text.lastIndexOf(footnoteSection),
+    endPos: text.length,
+    isMainTextFallback: false,
+    isFootnoteExtraction: true,
+    scatteredCitations: false,
+    pageBasedReferences: false,
+    expectedCitations: maxFootnoteNumber,
+    citationDetails: footnoteCitations,
+    extractionMethod: 'footnote_detection'
+  };
+  
+  console.log(`📊 Footnote extraction summary:`);
+  console.log(`   - Footnotes found: ${footnoteCitations.length}`);
+  console.log(`   - Number range: 1-${maxFootnoteNumber}`);
+  console.log(`   - Section length: ${footnoteSection.length} characters`);
+  console.log(`   - Extraction method: footnote_detection`);
+  
+  // Debug: Show what we found vs what we might be missing
+  const foundNumbers = Array.from(footnoteNumbers).sort((a, b) => a - b);
+  console.log(`🔍 DEBUG: Found footnote numbers: [${foundNumbers.join(', ')}]`);
+  
+  // Check for missing numbers in sequence
+  const missingNumbers = [];
+  for (let i = 1; i <= maxFootnoteNumber; i++) {
+    if (!foundNumbers.includes(i)) {
+      missingNumbers.push(i);
+    }
+  }
+  
+  if (missingNumbers.length > 0) {
+    console.log(`⚠️ DEBUG: Missing footnote numbers: [${missingNumbers.slice(0, 20).join(', ')}${missingNumbers.length > 20 ? '...' : ''}]`);
+    console.log(`📊 DEBUG: Found ${foundNumbers.length}/${maxFootnoteNumber} footnotes (${Math.round(foundNumbers.length/maxFootnoteNumber*100)}% coverage)`);
+  }
+  
+  return referenceData;
 }
 
 // ENHANCED: Fallback function to extract citations from main text when no reference section exists
@@ -1094,16 +1681,33 @@ function extractAllCitationsFromReference(referenceData) {
     return [];
   }
 
-  // More intelligent estimation of expected citations
-  const actualCitationNumbers = extractAllCitationNumbers(referenceData.section);
-  const realisticMaxCitation = Math.max(...actualCitationNumbers.filter(num => num <= 1000), 0); // Cap at 1000 to avoid year inflation
-  
   console.log(`🔍 PHASE 2: Comprehensive citation extraction`);
   console.log(`📄 Reference section: ${referenceData.section.length} chars`);
   console.log(`📄 Original expectation: ${referenceData.expectedCitations} citations`);
-  console.log(`📄 Realistic expectation: ${realisticMaxCitation} citations (based on actual citation numbers found)`);
   console.log(`📄 Section starts at position: ${referenceData.startPos} in document`);
   console.log(`📄 Section preview: "${referenceData.section.substring(0, 300)}..."`);
+
+  // Handle different extraction methods
+  if (referenceData.isFootnoteExtraction) {
+    console.log(`📝 Processing footnote-style citations...`);
+    return extractCitationsFromFootnotesData(referenceData);
+  } else if (referenceData.isMainTextFallback) {
+    console.log(`📝 Processing main text fallback citations...`);
+    return extractCitationsFromMainText(referenceData);
+  } else {
+    // Traditional reference section processing
+    console.log(`📝 Processing traditional reference section...`);
+    return extractCitationsFromTraditionalReference(referenceData);
+  }
+}
+
+// Extract citations from traditional reference sections
+function extractCitationsFromTraditionalReference(referenceData) {
+  // More intelligent estimation of expected citations
+  const actualCitationNumbers = extractAllCitationNumbers(referenceData.section);
+  const realisticMaxCitation = Math.max(...actualCitationNumbers.filter(num => num <= 1000), 0); // Cap at 1000 to avoid year inflation
+
+  console.log(`📄 Realistic expectation: ${realisticMaxCitation} citations (based on actual citation numbers found)`);
   
   // Use the more realistic expectation
   const effectiveExpectedCitations = Math.min(realisticMaxCitation, referenceData.expectedCitations);
@@ -1133,7 +1737,7 @@ function extractAllCitationsFromReference(referenceData) {
     } else {
       consecutiveMisses++;
       if (consecutiveMisses <= 5) { // Only log first 5 misses to reduce noise
-        console.log(`❌ [${i}] Not found or invalid`);
+      console.log(`❌ [${i}] Not found or invalid`);
       } else if (consecutiveMisses === 6) {
         console.log(`⚠️ [${i}] Not found - stopping detailed logging after 5 consecutive misses`);
       }
@@ -1146,6 +1750,155 @@ function extractAllCitationsFromReference(referenceData) {
 
   console.log(`📊 EXTRACTION COMPLETE: Found ${allCitations.length}/${effectiveExpectedCitations} citations (${Date.now() - startTime}ms)`);
   return allCitations;
+}
+
+
+// Extract citations from footnote data (Phase 2 processing)
+function extractCitationsFromFootnotesData(referenceData) {
+  console.log(`📝 Converting footnotes to citation format...`);
+  
+  if (!referenceData.citationDetails || referenceData.citationDetails.length === 0) {
+    console.log(`❌ No footnote citation details found`);
+    return [];
+  }
+
+  const allCitations = [];
+  
+  for (const footnote of referenceData.citationDetails) {
+    // Debug: Check footnote structure
+    console.log(`🔍 Processing footnote:`, footnote);
+    
+    // Convert footnote to citation format
+    const citation = {
+      citationMarker: `[${footnote.number}]`,
+      title: extractTitleFromFootnote(footnote.text),
+      authors: extractAuthorsFromFootnote(footnote.text),
+      year: extractYearFromFootnote(footnote.text),
+      venue: extractVenueFromFootnote(footnote.text),
+      url: extractUrlFromFootnote(footnote.text),
+      doi: extractDoiFromFootnote(footnote.text),
+      rawText: footnote.text,
+      source: 'footnote_extraction',
+      footnoteNumber: footnote.number,
+      confidence: footnote.confidence || 0.8
+    };
+    
+    // Debug: Check created citation
+    console.log(`🔍 Created citation:`, citation);
+    
+    allCitations.push(citation);
+    console.log(`📝 Footnote ${footnote.number}: "${citation.title}" by ${citation.authors[0] || 'Unknown'}`);
+  }
+  
+  console.log(`📊 FOOTNOTE EXTRACTION COMPLETE: Found ${allCitations.length} citations`);
+  return allCitations;
+}
+
+
+// Helper functions for extracting metadata from footnotes
+function extractTitleFromFootnote(text) {
+  // For URLs, use the domain as title
+  if (text.includes('http')) {
+    const urlMatch = text.match(/https?:\/\/([^\/\s]+)/);
+    if (urlMatch) {
+      return urlMatch[1].replace('www.', '');
+    }
+  }
+  
+  // For Ibid citations, use "Ibid" as title
+  if (text.trim() === 'Ibid') {
+    return 'Ibid';
+  }
+  
+  // For author names, use as title with "Author" suffix
+  if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(text.trim())) {
+    return `${text.trim()} (Author)`;
+  }
+  
+  // For legal citations, extract the act/law name
+  if (text.includes('Act') || text.includes('Code') || text.includes('§')) {
+    const actMatch = text.match(/([A-Z][^,]+(?:Act|Code|Law)[^,]*)/);
+    if (actMatch) {
+      return actMatch[1].trim();
+    }
+  }
+  
+  // For academic citations, try to extract title
+  const titleMatch = text.match(/,\s*([^,]+),\s*\d+/);
+  if (titleMatch) {
+    return titleMatch[1].trim();
+  }
+  
+  // Fallback: use first part of text
+  return text.split(',')[0] || text.substring(0, 50) + '...';
+}
+
+function extractAuthorsFromFootnote(text) {
+  // For Ibid citations, no specific author
+  if (text.trim() === 'Ibid') {
+    return ['Ibid'];
+  }
+  
+  // For URLs, no specific author
+  if (text.includes('http')) {
+    return ['Unknown'];
+  }
+  
+  // For author names, extract them
+  if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(text.trim())) {
+    return [text.trim()];
+  }
+  
+  // For academic citations, extract author names
+  const authorMatch = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)/);
+  if (authorMatch) {
+    return [authorMatch[1].trim()];
+  }
+  
+  return ['Unknown'];
+}
+
+function extractYearFromFootnote(text) {
+  const yearMatch = text.match(/(\d{4})/);
+  return yearMatch ? parseInt(yearMatch[1]) : null;
+}
+
+function extractVenueFromFootnote(text) {
+  // For Ibid citations, use "Ibid" as venue
+  if (text.trim() === 'Ibid') {
+    return 'Ibid';
+  }
+  
+  // For author names, use "Author" as venue
+  if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(text.trim())) {
+    return 'Author';
+  }
+  
+  // For URLs, use domain as venue
+  if (text.includes('http')) {
+    const urlMatch = text.match(/https?:\/\/([^\/\s]+)/);
+    if (urlMatch) {
+      return urlMatch[1].replace('www.', '');
+    }
+  }
+  
+  // For academic citations, try to extract journal/venue
+  const venueMatch = text.match(/,\s*(\d+)\s+([A-Z][A-Z\s]+[A-Z])/);
+  if (venueMatch) {
+    return venueMatch[2].trim();
+  }
+  
+  return null;
+}
+
+function extractUrlFromFootnote(text) {
+  const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
+  return urlMatch ? urlMatch[1] : null;
+}
+
+function extractDoiFromFootnote(text) {
+  const doiMatch = text.match(/10\.\d+\/[^\s]+/);
+  return doiMatch ? doiMatch[0] : null;
 }
 
 // Extract a specific citation by its number
@@ -1330,6 +2083,12 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
   const citationsWithContext = [];
 
   for (const citation of citations) {
+    // Debug: Check if citation marker exists
+    if (!citation.citationMarker) {
+      console.log(`⚠️ Citation missing citationMarker:`, citation);
+      continue;
+    }
+    
     const citationNumber = citation.citationMarker.replace(/[\[\]]/g, '');
 
     // ENHANCED: First try to find the exact citation marker with full sentence context
@@ -1368,7 +2127,17 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
       console.log(`📝 [${citationNumber}] Found ${contexts.length} context(s): "${bestContext.context.substring(0, 100)}..."`);
     } else {
       // ENHANCED: Try alternative context extraction methods
-      const alternativeContext = findAlternativeContext(paperBody, citation, citationNumber);
+      let alternativeContext = findAlternativeContext(paperBody, citation, citationNumber);
+      
+      // For footnotes, try to find the actual footnote text in the document
+      if (!alternativeContext && citation.source === 'footnote_extraction' && citation.rawText) {
+        console.log(`🔍 [${citationNumber}] Trying to find footnote text in document...`);
+        alternativeContext = findFootnoteTextInDocument(paperBody, citation.rawText, citationNumber);
+        
+        if (alternativeContext) {
+          console.log(`🎯 [${citationNumber}] Found footnote text context: "${alternativeContext.substring(0, 100)}..."`);
+        }
+      }
 
       citationsWithContext.push({
         ...citation,
@@ -1391,6 +2160,46 @@ async function extractCitationContextsFromPaper(citations, paperBody) {
   console.log(`📊 PHASE 3 COMPLETE: Found contexts for ${foundContexts}/${citations.length} citations (${exactMatches} exact marker matches)`);
 
   return citationsWithContext;
+}
+
+// Find footnote text in the document for context extraction
+function findFootnoteTextInDocument(paperBody, footnoteText, citationNumber) {
+  // Try to find the footnote text in the document
+  const lines = paperBody.split('\n');
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    
+    // Look for lines that contain the footnote text
+    if (line.includes(footnoteText)) {
+      // Get context around this line
+      const start = Math.max(0, i - 2);
+      const end = Math.min(lines.length, i + 3);
+      const context = lines.slice(start, end).join(' ').trim();
+      
+      if (context.length > 20) {
+        return context;
+      }
+    }
+  }
+  
+  // If not found, try to find lines that start with the citation number
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    
+    if (line.startsWith(`${citationNumber} `) || line.startsWith(`${citationNumber}.`)) {
+      // Get context around this line
+      const start = Math.max(0, i - 2);
+      const end = Math.min(lines.length, i + 3);
+      const context = lines.slice(start, end).join(' ').trim();
+      
+      if (context.length > 20) {
+        return context;
+      }
+    }
+  }
+  
+  return null;
 }
 
 // ENHANCED: Comprehensive citation context extraction for all formats
@@ -1632,12 +2441,35 @@ function findExactCitationMarkerContext(paperBody, citationNumber) {
   ];
 
   for (const pattern of citationPatterns) {
-    const match = paperBody.match(pattern);
-    if (match && match[1]) {
+    const matches = [...paperBody.matchAll(pattern)];
+    if (matches.length > 0) {
+      // Find the best match for this specific citation number
+      for (const match of matches) {
+        if (match[1]) {
       const fullSentence = match[1].trim();
-      if (isValidSentence(fullSentence)) {
+          if (isValidSentence(fullSentence) && fullSentence.includes(`[${citationNumber}]`)) {
         console.log(`🎯 [${citationNumber}] Found exact citation marker in sentence: "${fullSentence.substring(0, 100)}..."`);
         return cleanSentence(fullSentence);
+          }
+        }
+      }
+    }
+  }
+  
+  // If no exact match found, try to find the citation number anywhere in the text
+  console.log(`🔍 [${citationNumber}] No exact marker found, searching for citation number in text...`);
+  const lines = paperBody.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.includes(citationNumber) && line.length > 20) {
+      // Get context around this line
+      const start = Math.max(0, i - 1);
+      const end = Math.min(lines.length, i + 2);
+      const context = lines.slice(start, end).join(' ').trim();
+      
+      if (context.length > 20) {
+        console.log(`🎯 [${citationNumber}] Found citation number in context: "${context.substring(0, 100)}..."`);
+        return cleanSentence(context);
       }
     }
   }
@@ -2011,7 +2843,14 @@ async function processCitationsSequentially(textChunks, arxivId, title) {
     throw new Error('GEMINI_API_KEY environment variable not set');
   }
   
+  console.log(`🔑 Using Gemini API key: ${process.env.GEMINI_API_KEY.substring(0, 10)}...`);
   const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
+  
+  // Debug: Check if processor is properly initialized
+  if (!processor || !processor.validator || !processor.validator.model) {
+    console.error('❌ SequentialCitationProcessor not properly initialized');
+    throw new Error('SequentialCitationProcessor initialization failed');
+  }
   
   // CRITICAL: Validate citations array before processing
   if (!Array.isArray(allCitations)) {
@@ -2625,12 +3464,29 @@ export async function buildCitationTreeFromContent(paperInput) {
     console.log(`📄 PDF downloaded (${pdfBuffer.length} bytes) from ${pdfUrl}`);
   }
 
-  // Step 4: Extract Raw Text from PDF
+  // Step 4: Extract Raw Text from PDF with Position-Aware Parser
   console.log(`📃 Extracting raw text from PDF...`);
   const rawText = await extractTextFromPDF(pdfBuffer);
 
   if (!rawText || rawText.length === 0) {
     throw new Error('No text could be extracted from the PDF');
+  }
+
+  // Step 4.1: Try Position-Aware PDF Parsing for Footnotes
+  console.log(`🔍 Attempting position-aware PDF parsing for footnotes...`);
+  let positionAwareFootnotes = null;
+  try {
+    const positionParser = new PositionAwarePdfParser();
+    const positionData = await positionParser.parsePdfWithPositions(pdfBuffer);
+    
+    if (positionData.footnotes && positionData.footnotes.length > 0) {
+      console.log(`✅ Position-aware parser found ${positionData.footnotes.length} footnotes across ${positionData.pagesWithFootnotes} pages`);
+      positionAwareFootnotes = positionParser.convertFootnotesToReferenceData(positionData.footnotes);
+    } else {
+      console.log(`📝 Position-aware parser found no footnotes, will use fallback methods`);
+    }
+  } catch (positionError) {
+    console.log(`⚠️ Position-aware parsing failed: ${positionError.message}, using fallback methods`);
   }
 
   // Step 4.5: Extract metadata from PDF text (for PDF uploads)
@@ -2661,20 +3517,39 @@ export async function buildCitationTreeFromContent(paperInput) {
     }
   }
 
-  // Step 4.5: PHASE 1 - Find real reference section 
+  // Step 4.5: PHASE 1 - Find real reference section with position-aware priority
   console.log(`📊 Starting dynamic citation extraction workflow...`);
-  let referenceData = findRealReferenceSection(rawText);
+  let referenceData = null;
 
-  // FALLBACK: If no reference section found, try to extract citations from main text
+  // PRIORITY 1: Use position-aware footnotes if available
+  if (positionAwareFootnotes) {
+    console.log('✅ Using position-aware footnotes as primary reference data');
+    referenceData = positionAwareFootnotes;
+  } else {
+    // PRIORITY 2: Try traditional reference section detection
+    referenceData = findRealReferenceSection(rawText);
+  }
+
+  // FALLBACK: If no reference section found, check for footnote-style citations
   if (!referenceData) {
-    console.log('⚠️ No reference section found, attempting fallback citation extraction from main text...');
-    referenceData = extractCitationsFromMainText(rawText);
+    console.log('⚠️ No reference section found, checking for footnote-style citations...');
+    referenceData = extractCitationsFromFootnotes(rawText);
     
+    // If no footnotes found, try to extract citations from main text
     if (!referenceData) {
-      throw new Error('No citations found in the document - neither in reference section nor in main text');
+      console.log('⚠️ No footnote citations found, attempting fallback citation extraction from main text...');
+      referenceData = extractCitationsFromMainText(rawText);
+      
+      if (!referenceData) {
+        throw new Error('No citations found in the document - neither in reference section, footnotes, nor in main text');
+      }
     }
     
-    console.log('✅ Fallback successful: Found citations in main text');
+    if (referenceData.isFootnoteExtraction) {
+      console.log('✅ Footnote extraction successful: Found citations in footnotes');
+    } else {
+      console.log('✅ Fallback successful: Found citations in main text');
+    }
   }
 
   console.log(`📈 Reference Section Analysis:`);
@@ -2712,7 +3587,19 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 7: PHASE 3 - Extract contexts from paper body
   console.log(`🎯 PHASE 3: Extracting citation contexts from paper body...`);
-  const paperBody = rawText.substring(0, referenceData.startPos); // Everything before references
+  
+  // Handle different extraction methods for paper body
+  let paperBody;
+  if (referenceData.isFootnoteExtraction) {
+    // For footnotes, use the entire text since footnotes are scattered throughout
+    paperBody = rawText;
+    console.log(`📝 Using full text for footnote context extraction (${paperBody.length} chars)`);
+  } else {
+    // For traditional references, use text before reference section
+    paperBody = referenceData.startPos > 0 ? rawText.substring(0, referenceData.startPos) : rawText;
+    console.log(`📝 Using text before reference section (${paperBody.length} chars)`);
+  }
+  
   const citationsWithContext = await extractCitationContextsFromPaper(allCitations, paperBody);
   console.log(`✅ Added contexts to ${citationsWithContext.filter(c => c.context).length}/${citationsWithContext.length} citations`);
 
@@ -2728,7 +3615,15 @@ export async function buildCitationTreeFromContent(paperInput) {
   console.log(`🧠 NEW: Analyzing semantic relationships using sequential intelligent processing...`);
   
   // Use the new sequential processor for relationship analysis
+  console.log(`🔑 Using Gemini API key for relationship analysis: ${process.env.GEMINI_API_KEY.substring(0, 10)}...`);
   const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
+  
+  // Debug: Check if processor is properly initialized
+  if (!processor || !processor.validator || !processor.validator.model) {
+    console.error('❌ SequentialCitationProcessor not properly initialized for relationship analysis');
+    throw new Error('SequentialCitationProcessor initialization failed for relationship analysis');
+  }
+  
   const citationsWithRelationships = await processor.processCitationsSequentially(enrichedCitations);
   
   console.log(`✅ Sequential relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
@@ -2757,6 +3652,8 @@ export async function buildCitationTreeFromContent(paperInput) {
       totalCitations: citationsWithRelationships.length,
       expectedCitations: referenceData.expectedCitations,
       hasReferenceSection: !!referenceData.section,
+      hasFootnoteCitations: !!referenceData.isFootnoteExtraction,
+      extractionMethod: referenceData.extractionMethod || 'reference_section',
       referenceSectionLength: referenceData.section ? referenceData.section.length : 0,
       pdfSize: pdfBuffer.length,
       chunksProcessed: textChunks.length,
@@ -2773,6 +3670,7 @@ export async function buildCitationTreeFromContent(paperInput) {
         textExtracted: rawText.length > 0,
         metadataExtracted: !!(paperMetadata.title && paperMetadata.authors && paperMetadata.abstract),
         referenceSectionFound: !!referenceData.section,
+        footnoteExtractionUsed: !!referenceData.isFootnoteExtraction,
         chunksCreated: textChunks.length,
         citationsExtracted: allCitations.length,
         citationsDeduplicated: uniqueCitations.length,

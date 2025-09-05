@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "test:connection": "node test-scripts/test-connection-fix.js",
-    "test:workflow": "node test-scripts/test-basic-workflow.js", 
+    "test:workflow": "node test-scripts/test-basic-workflow.js",
     "test:auth": "node test-scripts/test-auth-fix.js",
     "test:db": "node test-scripts/check-database.js"
   },
