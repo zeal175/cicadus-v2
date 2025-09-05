@@ -253,13 +253,25 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
     
-    // Check if this is a PDF upload job
+    // Check if this is a PDF upload job by looking at the job data
     let pdfData = null;
     let actualTitle = title;
     
-    if (messagePayload && messagePayload.pdfData) {
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${messagePayload.pdfData.length} bytes`);
-      pdfData = messagePayload.pdfData;
+    // Get the job data to check for PDF data in result_json
+    const { createRouteHandlerClient } = await import('@supabase/auth-helpers-nextjs');
+    const { cookies } = await import('next/headers');
+    const cookieStore = await cookies();
+    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
+    
+    const { data: jobData, error: jobError } = await supabase
+      .from('citation_jobs')
+      .select('result_json')
+      .eq('id', jobId)
+      .single();
+    
+    if (!jobError && jobData?.result_json?.pdfData) {
+      console.log(`📄 [JOB ${jobId}] Processing PDF upload with data size: ${jobData.result_json.pdfData.length} bytes`);
+      pdfData = jobData.result_json.pdfData;
       actualTitle = title; // Title is now clean, no need to parse JSON
       
       await updateJobProgress(jobId, 20, 'Processing PDF data...');
@@ -464,6 +476,11 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
           processingMethod: 'direct_background'
         }
       };
+
+      // Preserve PDF data if it exists
+      if (pdfData) {
+        finalResult.pdfData = pdfData;
+      }
 
       // Sanitize the result to prevent Unicode escape sequence errors
       const sanitizedResult = sanitizeUnicodeForJSON(finalResult);

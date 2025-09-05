@@ -84,9 +84,9 @@ async function createCitationTreeJobDirectly(title, paperId, messagePayload, req
       paper_id: cleanPaperId
     };
     
-    // Add message_payload for PDF data
+    // Add PDF data to result_json for PDF data
     if (messagePayload) {
-      jobData.message_payload = messagePayload;
+      jobData.result_json = { pdfData: messagePayload };
     }
 
     const { data: job, error: insertError } = await supabase
