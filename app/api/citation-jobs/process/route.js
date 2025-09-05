@@ -130,7 +130,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { jobId, jobType, title, paperId, messagePayload } = await request.json();
+    const { jobId, jobType, title, paperId } = await request.json();
 
     if (!jobId || !jobType || !title) {
       return NextResponse.json({ 
@@ -159,19 +159,37 @@ export async function POST(request) {
 
     // Start processing in the background (don't await)
     // Use setImmediate to ensure it runs after the response is sent
-    setImmediate(() => {
-      if (jobType === 'research') {
-        processResearchJobInBackground(jobId, title).catch(error => {
-          console.error(`Research job processing failed for job ${jobId}:`, error);
-        });
-      } else if (jobType === 'citation_tree') {
-        processCitationTreeJobInBackground(jobId, title, paperId, messagePayload).catch(error => {
-          console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-        });
-      } else if (jobType === 'chat') {
-        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
-          console.error(`Chat job processing failed for job ${jobId}:`, error);
-        });
+    setImmediate(async () => {
+      try {
+        // Fetch job data from database to get input parameters
+        const { data: jobData, error: jobError } = await supabaseAdmin
+          .from('citation_jobs')
+          .select('result_json')
+          .eq('id', jobId)
+          .single();
+
+        if (jobError) {
+          console.error(`Failed to fetch job data for job ${jobId}:`, jobError);
+          return;
+        }
+
+        const inputData = jobData.result_json;
+
+        if (jobType === 'research') {
+          processResearchJobInBackground(jobId, title).catch(error => {
+            console.error(`Research job processing failed for job ${jobId}:`, error);
+          });
+        } else if (jobType === 'citation_tree') {
+          processCitationTreeJobInBackground(jobId, title, paperId, inputData).catch(error => {
+            console.error(`Citation tree job processing failed for job ${jobId}:`, error);
+          });
+        } else if (jobType === 'chat') {
+          processChatJobInBackground(jobId, title, inputData).catch(error => {
+            console.error(`Chat job processing failed for job ${jobId}:`, error);
+          });
+        }
+      } catch (error) {
+        console.error(`Error starting background processing for job ${jobId}:`, error);
       }
     });
 
@@ -243,7 +261,7 @@ async function processResearchJobInBackground(jobId, title) {
  * Process citation tree job in background
  * Builds citation tree for a specific paper or PDF upload
  */
-async function processCitationTreeJobInBackground(jobId, title, paperId, messagePayload) {
+async function processCitationTreeJobInBackground(jobId, title, paperId, inputData) {
   const startTime = Date.now();
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
@@ -254,8 +272,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
     
     // Check if this is a PDF upload job
-    if (messagePayload && messagePayload.type === 'pdf_upload') {
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${messagePayload.filename}`);
+    if (inputData && inputData.type === 'pdf_upload') {
+      console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${inputData.filename}`);
       
       // Update progress
       await updateJobProgress(jobId, 20, 'Processing PDF upload...');
@@ -263,10 +281,10 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
       // Create paper input object for PDF processing
       const paperInput = {
         type: 'pdf_upload',
-        title: messagePayload.title,
-        filename: messagePayload.filename,
-        content: messagePayload.pdfData.pdfContent,
-        size: messagePayload.pdfData.fileSize
+        title: inputData.title,
+        filename: inputData.filename,
+        content: inputData.pdfData.pdfContent,
+        size: inputData.pdfData.fileSize
       };
       
       // Update progress
@@ -285,12 +303,12 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, message
       // Save the result
       const finalResult = {
         tree: citationTree,
-        query: messagePayload.title,
+        query: inputData.title,
         processingTime: Date.now() - startTime,
         completedAt: new Date().toISOString(),
         metadata: {
           type: 'pdf_upload',
-          filename: messagePayload.filename,
+          filename: inputData.filename,
           citationCount: citationTree?.children?.length || 0
         }
       };

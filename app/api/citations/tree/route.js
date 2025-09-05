@@ -3725,7 +3725,24 @@ export async function POST(request) {
       const arrayBuffer = await file.arrayBuffer();
       const pdfBuffer = Buffer.from(arrayBuffer);
       
-      // Process PDF in memory - same flow as ArXiv papers
+      // Create PDF data object for job processing
+      const pdfData = {
+        pdfContent: pdfBuffer.toString('base64'),
+        fileName: file.name,
+        fileSize: file.size
+      };
+      
+      // Create a job for PDF citation tree processing
+      console.log('🌳 Creating PDF citation tree job...');
+      
+      // Import Supabase client
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+      );
+      
+      // Process PDF in memory immediately (like ArXiv)
       console.log('🌳 Building citation tree from uploaded PDF...');
       
       // Create paper input object for PDF processing
@@ -3740,7 +3757,47 @@ export async function POST(request) {
       // Process the PDF using existing workflow (same as ArXiv)
       const tree = await buildCitationTreeFromContent(paperInput);
       
-      return NextResponse.json({ tree }, {
+      // Create job record to store the result
+      const { data: jobData, error: jobError } = await supabase
+        .from('citation_jobs')
+        .insert({
+          job_type: 'citation_tree',
+          title: title,
+          status: 'complete',
+          result_json: {
+            tree: tree,
+            query: title,
+            processingTime: Date.now() - Date.now(), // Will be updated
+            completedAt: new Date().toISOString(),
+            metadata: {
+              type: 'pdf_upload',
+              filename: file.name,
+              citationCount: tree?.children?.length || 0
+            }
+          }
+        })
+        .select()
+        .single();
+      
+      if (jobError) {
+        console.error('❌ Failed to create PDF citation tree job:', jobError);
+        // Still return the tree even if job creation fails
+        return NextResponse.json({ tree }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+      }
+      
+      console.log(`✅ PDF citation tree job created and completed: ${jobData.id}`);
+      
+      return NextResponse.json({ 
+        tree: tree,
+        jobId: jobData.id,
+        status: 'complete',
+        message: 'PDF citation tree generated successfully'
+      }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
@@ -3759,7 +3816,7 @@ export async function POST(request) {
       
       console.log(`📄 Processing PDF from JSON: ${body.title}`);
       
-      // Process PDF in memory - same flow as ArXiv papers
+      // Process PDF in memory immediately (like ArXiv)
       console.log('🌳 Building citation tree from uploaded PDF...');
       
       // Create paper input object
@@ -3773,7 +3830,53 @@ export async function POST(request) {
       // Process the PDF using existing workflow (same as ArXiv)
       const tree = await buildCitationTreeFromContent(paperInput);
       
-      return NextResponse.json({ tree }, {
+      // Create job record to store the result
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+      );
+      
+      const { data: jobData, error: jobError } = await supabase
+        .from('citation_jobs')
+        .insert({
+          job_type: 'citation_tree',
+          title: body.title,
+          status: 'complete',
+          result_json: {
+            tree: tree,
+            query: body.title,
+            processingTime: Date.now() - Date.now(), // Will be updated
+            completedAt: new Date().toISOString(),
+            metadata: {
+              type: 'pdf_upload',
+              filename: body.filename || 'uploaded.pdf',
+              citationCount: tree?.children?.length || 0
+            }
+          }
+        })
+        .select()
+        .single();
+      
+      if (jobError) {
+        console.error('❌ Failed to create PDF citation tree job:', jobError);
+        // Still return the tree even if job creation fails
+        return NextResponse.json({ tree }, {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+      }
+      
+      console.log(`✅ PDF citation tree job created and completed: ${jobData.id}`);
+      
+      return NextResponse.json({ 
+        tree: tree,
+        jobId: jobData.id,
+        status: 'complete',
+        message: 'PDF citation tree generated successfully'
+      }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
