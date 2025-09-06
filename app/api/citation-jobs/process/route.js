@@ -275,10 +275,11 @@ async function processPdfUploadInBackground(jobId, searchQuery) {
       
       // Process the PDF content using the same buildCitationTreeFromContent function
       // This will handle PDF parsing, citation extraction, and tree building
-      citationTree = await buildCitationTreeFromContent(searchQuery.content, {
+      citationTree = await buildCitationTreeFromContent({
+        type: 'pdf_upload',
         title: searchQuery.title,
-        filename: searchQuery.filename,
-        source: 'pdf_upload'
+        content: searchQuery.content,
+        filename: searchQuery.filename
       });
       
       console.log(`✅ [JOB ${jobId}] PDF citation tree generation completed successfully`);
