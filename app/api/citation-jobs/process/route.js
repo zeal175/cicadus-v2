@@ -241,7 +241,7 @@ async function processResearchJobInBackground(jobId, title) {
 
 /**
  * Process PDF upload in background (separate from main processing)
- * This avoids Vercel timeouts by running completely in background
+ * This follows the same deferred pattern as ArXiv processing to avoid timeouts
  */
 async function processPdfUploadInBackground(jobId, searchQuery) {
   const startTime = Date.now();
@@ -249,21 +249,41 @@ async function processPdfUploadInBackground(jobId, searchQuery) {
 
   try {
     // Update job status to processing immediately
-    await updateJobProgress(jobId, 60, 'Processing PDF content...');
+    await updateJobProgress(jobId, 5, 'Starting PDF processing...');
     
     console.log(`📋 [JOB ${jobId}] Processing PDF upload in background: ${searchQuery.title}`);
+    
+    // CRITICAL: Use setTimeout to completely defer PDF processing
+    // This ensures the main request completes before any heavy processing starts
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    // Update progress
+    await updateJobProgress(jobId, 10, 'Preparing PDF content for processing...');
     
     // Import the citation tree generation logic directly
     const { buildCitationTreeFromContent } = await import('@/app/api/citations/tree/route.js');
     
-    // Try to process the PDF with fallback handling
+    // Try to process the PDF with proper error handling
     let citationTree;
     try {
-      // CRITICAL: Use setTimeout to defer heavy PDF processing
-      // This ensures the main request completes before heavy processing starts
-      await new Promise(resolve => setTimeout(resolve, 500));
+      // CRITICAL: Process PDF content using the same method as ArXiv papers
+      // This ensures consistent behavior and proper citation extraction
+      console.log(`🌳 [JOB ${jobId}] Building citation tree for PDF: "${searchQuery.title}"`);
       
-      citationTree = await buildCitationTreeFromContent(searchQuery);
+      // Update progress
+      await updateJobProgress(jobId, 20, 'Extracting text from PDF...');
+      
+      // Process the PDF content using the same buildCitationTreeFromContent function
+      // This will handle PDF parsing, citation extraction, and tree building
+      citationTree = await buildCitationTreeFromContent(searchQuery.content, {
+        title: searchQuery.title,
+        filename: searchQuery.filename,
+        source: 'pdf_upload'
+      });
+      
+      console.log(`✅ [JOB ${jobId}] PDF citation tree generation completed successfully`);
+      console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+      
     } catch (pdfError) {
       console.warn(`⚠️ [JOB ${jobId}] PDF processing failed, trying fallback: ${pdfError.message}`);
       
@@ -803,6 +823,7 @@ async function updateJobError(jobId, error, startTime) {
     console.error(`Failed to update job ${jobId} with error status:`, errorUpdateError);
   }
 }
+
 
 // Export the processing functions so they can be imported directly
 export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground, processPdfUploadInBackground };
