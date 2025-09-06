@@ -135,7 +135,7 @@ export async function POST(request) {
     console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
 
     // Trigger background processing (fire and forget)
-    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload).catch(error => {
+    triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload, pdfContent, filename).catch(error => {
       console.error(`Failed to trigger background processing for job ${job.id}:`, error);
       // Update job status to error if triggering fails
       supabase
@@ -229,7 +229,7 @@ export async function GET(request) {
  * Trigger background processing for a job
  * This will be enhanced to use your preferred queue system
  */
-async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null) {
+async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null, messagePayload = null, pdfContent = null, filename = null) {
   try {
     console.log(`🚀 Starting direct background processing for job ${jobId}`);
     
@@ -252,9 +252,7 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
       if (paperId === 'pdf_upload') {
         // Validate PDF content exists
         if (!pdfContent) {
-          return NextResponse.json({ 
-            error: "pdfContent is required for PDF upload jobs" 
-          }, { status: 400 });
+          throw new Error("pdfContent is required for PDF upload jobs");
         }
         
         const { processPdfUploadInBackground } = await import('./process/route.js');
