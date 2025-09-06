@@ -253,10 +253,30 @@ async function processPdfUploadInBackground(jobId, searchQuery) {
     
     console.log(`📋 [JOB ${jobId}] Processing PDF upload in background: ${searchQuery.title}`);
     
-    // CRITICAL: Use setTimeout to completely defer PDF processing
+    // CRITICAL: Use setTimeout WITHOUT await to truly defer processing
     // This ensures the main request completes before any heavy processing starts
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    setTimeout(async () => {
+      try {
+        await processPdfContentDeferred(jobId, searchQuery, startTime);
+      } catch (error) {
+        console.error(`❌ [JOB ${jobId}] Deferred PDF processing failed:`, error);
+        await updateJobError(jobId, error, startTime);
+      }
+    }, 2000); // 2 second delay to ensure main request completes
     
+    console.log(`✅ [JOB ${jobId}] PDF processing deferred successfully`);
+    
+  } catch (error) {
+    console.error(`❌ [JOB ${jobId}] Failed to start PDF processing:`, error);
+    await updateJobError(jobId, error, startTime);
+  }
+}
+
+/**
+ * Process PDF content in a truly deferred manner
+ */
+async function processPdfContentDeferred(jobId, searchQuery, startTime) {
+  try {
     // Update progress
     await updateJobProgress(jobId, 10, 'Preparing PDF content for processing...');
     
