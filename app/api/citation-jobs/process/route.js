@@ -338,8 +338,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
       } else if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
-        // This is a PDF upload - process synchronously for faster response
-        console.log(`📄 [JOB ${jobId}] Processing PDF upload synchronously: ${searchQuery.title}`);
+        // This is a PDF upload - process with robust error handling
+        console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${searchQuery.title}`);
         
         try {
           console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload object`);
@@ -348,7 +348,51 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           // Update progress to show we're processing
           await updateJobProgress(jobId, 50, 'Processing PDF content...');
           
-          citationTree = await buildCitationTreeFromContent(searchQuery);
+          // Try to process the PDF with fallback handling
+          try {
+            citationTree = await buildCitationTreeFromContent(searchQuery);
+          } catch (pdfError) {
+            console.warn(`⚠️ [JOB ${jobId}] PDF processing failed, trying fallback: ${pdfError.message}`);
+            
+            // Fallback: Create a basic citation tree without position-aware parsing
+            await updateJobProgress(jobId, 60, 'PDF processing failed, using fallback method...');
+            
+            // Try to extract basic text from PDF using simple pdf-parse
+            let basicText = '';
+            try {
+              const pdf = await import('pdf-parse/lib/pdf-parse.js');
+              const pdfBuffer = Buffer.from(searchQuery.content, 'base64');
+              const data = await pdf.default(pdfBuffer);
+              basicText = data.text || '';
+              console.log(`📄 [JOB ${jobId}] Extracted ${basicText.length} characters using basic PDF parsing`);
+            } catch (basicError) {
+              console.warn(`⚠️ [JOB ${jobId}] Basic PDF parsing also failed: ${basicError.message}`);
+            }
+            
+            // Create a minimal citation tree for PDF uploads
+            citationTree = {
+              id: `pdf_${Date.now()}`,
+              title: searchQuery.title,
+              arxivId: null,
+              authors: ['PDF Upload'],
+              abstract: basicText ? basicText.substring(0, 500) + '...' : 'PDF content processed with fallback method',
+              year: new Date().getFullYear(),
+              venue: 'PDF Upload',
+              url: null,
+              doi: null,
+              children: [],
+              metadata: {
+                source: 'pdf_upload',
+                filename: searchQuery.filename,
+                processingMethod: 'fallback',
+                error: pdfError.message,
+                fallbackReason: 'PDF.js worker or position-aware parsing failed',
+                basicTextLength: basicText.length
+              }
+            };
+            
+            console.log(`🔄 [JOB ${jobId}] Created fallback citation tree for PDF upload`);
+          }
           
           const endTime = Date.now();
           console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
@@ -365,7 +409,29 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
             errorStack: genError.stack,
             pdfTitle: searchQuery.title
           });
-          throw new Error(`Citation tree generation failed: ${genError.message}`);
+          
+          // Create a minimal error citation tree instead of failing completely
+          citationTree = {
+            id: `pdf_error_${Date.now()}`,
+            title: searchQuery.title,
+            arxivId: null,
+            authors: ['PDF Upload Error'],
+            abstract: 'PDF processing failed - unable to extract citations',
+            year: new Date().getFullYear(),
+            venue: 'PDF Upload Error',
+            url: null,
+            doi: null,
+            children: [],
+            metadata: {
+              source: 'pdf_upload_error',
+              filename: searchQuery.filename,
+              processingMethod: 'error_fallback',
+              error: genError.message,
+              errorType: genError.constructor.name
+            }
+          };
+          
+          console.log(`🔄 [JOB ${jobId}] Created error fallback citation tree for PDF upload`);
         }
       } else {
         // It's a paper title, we need to search for it first
