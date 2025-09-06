@@ -801,6 +801,6 @@ async function updateJobError(jobId, error, startTime) {
 }
 
 // Export the processing functions so they can be imported directly
-export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground };
+export { processResearchJobInBackground, processCitationTreeJobInBackground, processChatJobInBackground, processPdfUploadInBackground };
 
 
