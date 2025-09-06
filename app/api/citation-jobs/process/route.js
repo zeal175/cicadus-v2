@@ -248,6 +248,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
   try {
+    // Update job status to processing immediately
+    await updateJobProgress(jobId, 5, 'Starting citation tree generation...');
+    
     console.log(`🌳 [JOB ${jobId}] Building citation tree for paper: "${title}" (ID: ${paperId})`);
     
     // Update job status to show progress
@@ -513,6 +516,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       // Final progress update
       await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
       console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
+      
+      // Add a small delay to ensure frontend has time to start polling
+      await new Promise(resolve => setTimeout(resolve, 1000));
       
     } catch (processingError) {
       console.error(`❌ [JOB ${jobId}] Citation tree processing failed:`, processingError);

@@ -107,6 +107,9 @@ export default function PDFUpload({ onTreeGenerated, className }) {
           console.log('📋 Citation tree job created:', jobData)
           setJobStatus('Job created, processing...')
 
+          // Small delay to ensure job processing has started
+          await new Promise(resolve => setTimeout(resolve, 2000))
+          
           // Poll for job completion
           await pollJobStatus(jobData.jobId)
 
@@ -127,61 +130,123 @@ export default function PDFUpload({ onTreeGenerated, className }) {
   }
 
   const pollJobStatus = async (jobId) => {
-    const maxAttempts = 20 // 2 minutes max (6 second intervals)
-    let attempts = 0
+    const pollInterval = 8000; // 8 seconds (KEEP - magic number)
+    let pollCount = 0;
+    const maxPolls = 37; // KEEP - sweet spot
+    let isInExtraPolls = false;
 
     const poll = async () => {
       try {
+        pollCount++;
+        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}/${maxPolls}${isInExtraPolls ? ' (EXTRA POLL)' : ''}`);
+
         const response = await fetch(`/api/citation-jobs/status/${jobId}`)
         
         if (!response.ok) {
-          throw new Error('Failed to check job status')
+          throw new Error(`Failed to check job status: ${response.status}`)
         }
 
         const statusData = await response.json()
-        console.log(`📊 Job ${jobId} status:`, statusData.status)
+        console.log(`📊 Job status:`, statusData.status)
         setJobStatus(`Status: ${statusData.status}`)
 
-        if (statusData.status === 'complete') {
-          console.log('🎉 Citation tree job completed!')
-          
-          if (statusData.result && statusData.result.citationTree) {
-            // Trigger the citation tree display
-            if (onTreeGenerated) {
-              onTreeGenerated(statusData.result.citationTree)
+        switch (statusData.status) {
+          case 'complete':
+            console.log('🎉 Citation tree job completed!')
+            
+            if (statusData.result && statusData.result.citationTree) {
+              // Trigger the citation tree display
+              if (onTreeGenerated) {
+                onTreeGenerated(statusData.result.citationTree)
+              }
+              
+              // Reset form
+              setFile(null)
+              setTitle("")
+              if (fileInputRef.current) {
+                fileInputRef.current.value = ""
+              }
+            } else {
+              throw new Error('No citation tree data in job result')
             }
             
-            // Reset form
-            setFile(null)
-            setTitle("")
-            if (fileInputRef.current) {
-              fileInputRef.current.value = ""
+            setIsUploading(false)
+            setJobStatus('')
+            return
+
+          case 'error':
+            throw new Error(statusData.error || 'Job failed to complete')
+
+          case 'pending':
+          case 'processing':
+            // Job still in progress, continue polling
+            if (pollCount >= maxPolls && !isInExtraPolls) {
+              // SOFT TIMEOUT: Give it breathing room to finish
+              console.log('⚠️ Max polls reached, giving 5 extra chances to complete...');
+              isInExtraPolls = true;
+              pollCount = 0; // Reset counter for extra polls
+              
+              // Schedule next poll immediately
+              setTimeout(poll, pollInterval);
+              return;
             }
-          } else {
-            throw new Error('No citation tree data in job result')
-          }
-          
-          setIsUploading(false)
-          setJobStatus('')
-          return
-        } else if (statusData.status === 'error') {
-          throw new Error(statusData.error || 'Job failed to complete')
-        } else if (attempts >= maxAttempts) {
-          throw new Error('Job processing timeout - please try again')
-        } else {
-          // Still processing, wait and try again
-          attempts++
-          setJobStatus(`Processing... (${attempts}/${maxAttempts})`)
-          setTimeout(poll, 6000) // Wait 6 seconds before next poll
+            
+            if (isInExtraPolls && pollCount >= 5) {
+              // Only now give up after extra polls
+              console.log('❌ Giving up after 5 extra polls');
+              setIsUploading(false);
+              setError('Job processing timeout - please try again');
+              return;
+            }
+            
+            // Schedule next poll
+            setTimeout(poll, pollInterval);
+            break;
+
+          default:
+            console.warn(`⚠️ Unknown job status: ${statusData.status}`);
+            if (pollCount >= maxPolls && !isInExtraPolls) {
+              // Same soft timeout logic for unknown status
+              console.log('⚠️ Max polls reached for unknown status, giving 5 extra chances...');
+              isInExtraPolls = true;
+              pollCount = 0;
+              setTimeout(poll, pollInterval);
+              return;
+            }
+            
+            if (isInExtraPolls && pollCount >= 5) {
+              setIsUploading(false);
+              setError('Job processing timeout - please try again');
+              return;
+            }
+            
+            setTimeout(poll, pollInterval);
         }
       } catch (err) {
-        console.error('Job polling error:', err)
-        setError(err.message || 'Failed to check job status')
-        setIsUploading(false)
+        console.error(`❌ Error polling citation job ${jobId}:`, err);
+        pollCount++;
+        
+        if (pollCount >= maxPolls && !isInExtraPolls) {
+          console.log('⚠️ Max polls reached with errors, giving 5 extra chances...');
+          isInExtraPolls = true;
+          pollCount = 0;
+          setTimeout(poll, pollInterval);
+          return;
+        }
+        
+        if (isInExtraPolls && pollCount >= 5) {
+          console.error("❌ Giving up after 5 extra polls with errors");
+          setIsUploading(false);
+          setError(err.message || 'Failed to check job status');
+          return;
+        }
+        
+        // Retry polling after interval
+        setTimeout(poll, pollInterval);
       }
     }
 
-    // Start polling
+    // Start polling immediately
     poll()
   }
 
