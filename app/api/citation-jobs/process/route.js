@@ -259,6 +259,10 @@ async function processPdfUploadInBackground(jobId, searchQuery) {
     // Try to process the PDF with fallback handling
     let citationTree;
     try {
+      // CRITICAL: Use setTimeout to defer heavy PDF processing
+      // This ensures the main request completes before heavy processing starts
+      await new Promise(resolve => setTimeout(resolve, 500));
+      
       citationTree = await buildCitationTreeFromContent(searchQuery);
     } catch (pdfError) {
       console.warn(`⚠️ [JOB ${jobId}] PDF processing failed, trying fallback: ${pdfError.message}`);
