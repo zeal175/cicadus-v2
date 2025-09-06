@@ -237,14 +237,14 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
     // This avoids the circular dependency and timeout issues
     
     if (jobType === 'research') {
-      // Import and run the research processing directly
-      const { processResearchJobInBackground } = await import('./process/route.js');
-      
       // Use setImmediate to ensure it runs after the response is sent
-      setImmediate(() => {
-        processResearchJobInBackground(jobId, title).catch(error => {
+      setImmediate(async () => {
+        try {
+          const { processResearchJobInBackground } = await import('./process/route.js');
+          await processResearchJobInBackground(jobId, title);
+        } catch (error) {
           console.error(`Research job processing failed for job ${jobId}:`, error);
-        });
+        }
       });
       
     } else if (jobType === 'citation_tree') {
@@ -255,30 +255,33 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
           throw new Error("pdfContent is required for PDF upload jobs");
         }
         
-        const { processPdfUploadInBackground } = await import('./process/route.js');
-        
-        setImmediate(() => {
-          processPdfUploadInBackground(jobId, { type: 'pdf_upload', title, content: pdfContent, filename: filename || 'uploaded.pdf' }).catch(error => {
+        setImmediate(async () => {
+          try {
+            const { processPdfUploadInBackground } = await import('./process/route.js');
+            await processPdfUploadInBackground(jobId, { type: 'pdf_upload', title, content: pdfContent, filename: filename || 'uploaded.pdf' });
+          } catch (error) {
             console.error(`PDF upload job processing failed for job ${jobId}:`, error);
-          });
+          }
         });
       } else {
-        const { processCitationTreeJobInBackground } = await import('./process/route.js');
-        
-        setImmediate(() => {
-          processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
+        setImmediate(async () => {
+          try {
+            const { processCitationTreeJobInBackground } = await import('./process/route.js');
+            await processCitationTreeJobInBackground(jobId, title, paperId);
+          } catch (error) {
             console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-          });
+          }
         });
       }
       
     } else if (jobType === 'chat') {
-      const { processChatJobInBackground } = await import('./process/route.js');
-      
-      setImmediate(() => {
-        processChatJobInBackground(jobId, title, messagePayload).catch(error => {
+      setImmediate(async () => {
+        try {
+          const { processChatJobInBackground } = await import('./process/route.js');
+          await processChatJobInBackground(jobId, title, messagePayload);
+        } catch (error) {
           console.error(`Chat job processing failed for job ${jobId}:`, error);
-        });
+        }
       });
     }
     
