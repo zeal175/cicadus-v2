@@ -240,6 +240,60 @@ async function processResearchJobInBackground(jobId, title) {
 }
 
 /**
+ * Continue citation tree processing after initial generation
+ * This handles the final steps that are common to all citation tree types
+ */
+async function continueCitationTreeProcessing(jobId, citationTree, startTime) {
+  try {
+    console.log(`🔄 [JOB ${jobId}] Continuing citation tree processing...`);
+    
+    // Update progress
+    await updateJobProgress(jobId, 95, 'Finalizing citation tree...');
+    
+    // Process large citation trees in chunks if needed
+    let finalCitationTree = citationTree;
+    if (citationTree.children && citationTree.children.length > 50) {
+      console.log(`📦 [JOB ${jobId}] Large citation tree detected (${citationTree.children.length} citations), processing in chunks...`);
+      finalCitationTree = await processLargeCitationTree(citationTree, jobId);
+    }
+    
+    // Prepare final result
+    const finalResult = {
+      citationTree: finalCitationTree,
+      processingTime: Date.now() - startTime,
+      processingMethod: 'direct_background'
+    };
+
+    // Sanitize the result to prevent Unicode escape sequence errors
+    const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
+    console.log(`🧹 Sanitized citation data for storage`);
+    
+    const { error: finalUpdateError } = await supabaseAdmin
+      .from('citation_jobs')
+      .update({
+        status: 'complete',
+        result_json: sanitizedResult
+      })
+      .eq('id', jobId);
+
+    if (finalUpdateError) {
+      throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
+    }
+
+    // Final progress update
+    await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
+    console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
+    
+    // Add a small delay to ensure frontend has time to start polling
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    
+  } catch (error) {
+    console.error(`❌ [JOB ${jobId}] Error in continueCitationTreeProcessing:`, error);
+    await updateJobError(jobId, error, startTime);
+  }
+}
+
+/**
  * Process citation tree job in background
  * Builds citation tree for a specific paper
  */
@@ -338,101 +392,118 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
       } else if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
-        // This is a PDF upload - process with robust error handling
-        console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${searchQuery.title}`);
+        // This is a PDF upload - defer processing to avoid Vercel timeout
+        console.log(`📄 [JOB ${jobId}] Deferring PDF upload processing to avoid timeout: ${searchQuery.title}`);
         
-        try {
-          console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload object`);
-          const startTime = Date.now();
-          
-          // Update progress to show we're processing
-          await updateJobProgress(jobId, 50, 'Processing PDF content...');
-          
-          // Try to process the PDF with fallback handling
+        // Update progress to show we're starting
+        await updateJobProgress(jobId, 50, 'Starting PDF processing...');
+        
+        // Defer the actual PDF processing using setImmediate to avoid Vercel timeout
+        // This matches the exact pattern used for normal citation trees
+        setImmediate(async () => {
           try {
-            citationTree = await buildCitationTreeFromContent(searchQuery);
-          } catch (pdfError) {
-            console.warn(`⚠️ [JOB ${jobId}] PDF processing failed, trying fallback: ${pdfError.message}`);
+            console.log(`📋 [JOB ${jobId}] Processing PDF upload in background: ${searchQuery.title}`);
+            const startTime = Date.now();
             
-            // Fallback: Create a basic citation tree without position-aware parsing
-            await updateJobProgress(jobId, 60, 'PDF processing failed, using fallback method...');
+            // Update progress to show we're processing
+            await updateJobProgress(jobId, 60, 'Processing PDF content...');
             
-            // Try to extract basic text from PDF using simple pdf-parse
-            let basicText = '';
+            // Try to process the PDF with fallback handling
+            let citationTree;
             try {
-              const pdf = await import('pdf-parse/lib/pdf-parse.js');
-              const pdfBuffer = Buffer.from(searchQuery.content, 'base64');
-              const data = await pdf.default(pdfBuffer);
-              basicText = data.text || '';
-              console.log(`📄 [JOB ${jobId}] Extracted ${basicText.length} characters using basic PDF parsing`);
-            } catch (basicError) {
-              console.warn(`⚠️ [JOB ${jobId}] Basic PDF parsing also failed: ${basicError.message}`);
+              citationTree = await buildCitationTreeFromContent(searchQuery);
+            } catch (pdfError) {
+              console.warn(`⚠️ [JOB ${jobId}] PDF processing failed, trying fallback: ${pdfError.message}`);
+              
+              // Fallback: Create a basic citation tree without position-aware parsing
+              await updateJobProgress(jobId, 70, 'PDF processing failed, using fallback method...');
+              
+              // Try to extract basic text from PDF using simple pdf-parse
+              let basicText = '';
+              try {
+                const pdf = await import('pdf-parse/lib/pdf-parse.js');
+                const pdfBuffer = Buffer.from(searchQuery.content, 'base64');
+                const data = await pdf.default(pdfBuffer);
+                basicText = data.text || '';
+                console.log(`📄 [JOB ${jobId}] Extracted ${basicText.length} characters using basic PDF parsing`);
+              } catch (basicError) {
+                console.warn(`⚠️ [JOB ${jobId}] Basic PDF parsing also failed: ${basicError.message}`);
+              }
+              
+              // Create a minimal citation tree for PDF uploads
+              citationTree = {
+                id: `pdf_${Date.now()}`,
+                title: searchQuery.title,
+                arxivId: null,
+                authors: ['PDF Upload'],
+                abstract: basicText ? basicText.substring(0, 500) + '...' : 'PDF content processed with fallback method',
+                year: new Date().getFullYear(),
+                venue: 'PDF Upload',
+                url: null,
+                doi: null,
+                children: [],
+                metadata: {
+                  source: 'pdf_upload',
+                  filename: searchQuery.filename,
+                  processingMethod: 'fallback',
+                  error: pdfError.message,
+                  fallbackReason: 'PDF.js worker or position-aware parsing failed',
+                  basicTextLength: basicText.length
+                }
+              };
+              
+              console.log(`🔄 [JOB ${jobId}] Created fallback citation tree for PDF upload`);
             }
             
-            // Create a minimal citation tree for PDF uploads
-            citationTree = {
-              id: `pdf_${Date.now()}`,
+            const endTime = Date.now();
+            console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
+            console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+            
+            // Update progress to show completion
+            await updateJobProgress(jobId, 90, 'Citation tree generation completed');
+            
+            // Continue with the rest of the processing (same as normal citation trees)
+            await continueCitationTreeProcessing(jobId, citationTree, startTime);
+            
+          } catch (genError) {
+            console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for PDF upload:`, genError);
+            console.error(`❌ [JOB ${jobId}] Error details:`, {
+              errorType: genError.constructor.name,
+              errorMessage: genError.message,
+              errorStack: genError.stack,
+              pdfTitle: searchQuery.title
+            });
+            
+            // Create a minimal error citation tree instead of failing completely
+            const citationTree = {
+              id: `pdf_error_${Date.now()}`,
               title: searchQuery.title,
               arxivId: null,
-              authors: ['PDF Upload'],
-              abstract: basicText ? basicText.substring(0, 500) + '...' : 'PDF content processed with fallback method',
+              authors: ['PDF Upload Error'],
+              abstract: 'PDF processing failed - unable to extract citations',
               year: new Date().getFullYear(),
-              venue: 'PDF Upload',
+              venue: 'PDF Upload Error',
               url: null,
               doi: null,
               children: [],
               metadata: {
-                source: 'pdf_upload',
+                source: 'pdf_upload_error',
                 filename: searchQuery.filename,
-                processingMethod: 'fallback',
-                error: pdfError.message,
-                fallbackReason: 'PDF.js worker or position-aware parsing failed',
-                basicTextLength: basicText.length
+                processingMethod: 'error_fallback',
+                error: genError.message,
+                errorType: genError.constructor.name
               }
             };
             
-            console.log(`🔄 [JOB ${jobId}] Created fallback citation tree for PDF upload`);
+            console.log(`🔄 [JOB ${jobId}] Created error fallback citation tree for PDF upload`);
+            
+            // Continue with the rest of the processing
+            await continueCitationTreeProcessing(jobId, citationTree, Date.now());
           }
-          
-          const endTime = Date.now();
-          console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
-          console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
-          
-          // Update progress to show completion
-          await updateJobProgress(jobId, 90, 'Citation tree generation completed');
-          
-        } catch (genError) {
-          console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for PDF upload:`, genError);
-          console.error(`❌ [JOB ${jobId}] Error details:`, {
-            errorType: genError.constructor.name,
-            errorMessage: genError.message,
-            errorStack: genError.stack,
-            pdfTitle: searchQuery.title
-          });
-          
-          // Create a minimal error citation tree instead of failing completely
-          citationTree = {
-            id: `pdf_error_${Date.now()}`,
-            title: searchQuery.title,
-            arxivId: null,
-            authors: ['PDF Upload Error'],
-            abstract: 'PDF processing failed - unable to extract citations',
-            year: new Date().getFullYear(),
-            venue: 'PDF Upload Error',
-            url: null,
-            doi: null,
-            children: [],
-            metadata: {
-              source: 'pdf_upload_error',
-              filename: searchQuery.filename,
-              processingMethod: 'error_fallback',
-              error: genError.message,
-              errorType: genError.constructor.name
-            }
-          };
-          
-          console.log(`🔄 [JOB ${jobId}] Created error fallback citation tree for PDF upload`);
-        }
+        });
+        
+        // Return early to avoid timeout - the actual processing happens in setImmediate
+        return;
       } else {
         // It's a paper title, we need to search for it first
         const searchTitle = typeof searchQuery === 'string' ? searchQuery : searchQuery.title;
@@ -532,59 +603,8 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
       
       console.log(`✅ [JOB ${jobId}] Citation tree generated with ${citationTree.children?.length || 0} citations`);
       
-      // Update progress with citation count
-      const citationCount = citationTree.children?.length || 0;
-      await updateJobProgress(jobId, 80, `Processing ${citationCount} citations...`);
-      
-      // Check if we need to chunk the job for very large citation trees
-      if (citationCount > JOB_CONFIG.limits.maxCitations) {
-        console.log(`⚠️ Large citation tree detected (${citationCount} citations), processing in chunks...`);
-        await updateJobProgress(jobId, 85, `Large citation tree detected, processing in chunks...`);
-        
-        // Process citations in chunks to avoid timeouts
-        const chunkedTree = await processLargeCitationTree(citationTree, jobId);
-        citationTree = chunkedTree;
-      }
-      
-      // Update progress before saving
-      await updateJobProgress(jobId, 90, 'Saving citation tree results...');
-      
-      // Save citation tree results
-      const finalResult = {
-        citationTree,
-        paperId,
-        title,
-        processingTime: Date.now() - startTime,
-        completedAt: new Date().toISOString(),
-        metadata: {
-          totalCitations: citationTree.children?.length || 0,
-          paperSource: (typeof paperId === 'string' && paperId.match(/\d{4}\.\d{4,5}/)) ? 'arxiv' : 'other',
-          processingMethod: 'direct_background'
-        }
-      };
-
-      // Sanitize the result to prevent Unicode escape sequence errors
-      const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
-      console.log(`🧹 Sanitized citation data for storage`);
-      
-      const { error: finalUpdateError } = await supabaseAdmin
-        .from('citation_jobs')
-        .update({
-          status: 'complete',
-          result_json: sanitizedResult
-        })
-        .eq('id', jobId);
-
-      if (finalUpdateError) {
-        throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
-      }
-
-      // Final progress update
-      await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
-      console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
-      
-      // Add a small delay to ensure frontend has time to start polling
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      // Continue with the rest of the processing (same as PDF uploads)
+      await continueCitationTreeProcessing(jobId, citationTree, startTime);
       
     } catch (processingError) {
       console.error(`❌ [JOB ${jobId}] Citation tree processing failed:`, processingError);
