@@ -250,10 +250,17 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
     } else if (jobType === 'citation_tree') {
       // Check if this is a PDF upload - handle separately
       if (paperId === 'pdf_upload') {
+        // Validate PDF content exists
+        if (!pdfContent) {
+          return NextResponse.json({ 
+            error: "pdfContent is required for PDF upload jobs" 
+          }, { status: 400 });
+        }
+        
         const { processPdfUploadInBackground } = await import('./process/route.js');
         
         setImmediate(() => {
-          processPdfUploadInBackground(jobId, { type: 'pdf_upload', title, content: pdfContent, filename }).catch(error => {
+          processPdfUploadInBackground(jobId, { type: 'pdf_upload', title, content: pdfContent, filename: filename || 'uploaded.pdf' }).catch(error => {
             console.error(`PDF upload job processing failed for job ${jobId}:`, error);
           });
         });
