@@ -335,18 +335,24 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
       } else if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
-        // This is a PDF upload - skip paper search and go directly to citation tree generation
-        console.log(`📄 [JOB ${jobId}] Processing PDF upload directly: ${searchQuery.title}`);
+        // This is a PDF upload - process synchronously for faster response
+        console.log(`📄 [JOB ${jobId}] Processing PDF upload synchronously: ${searchQuery.title}`);
         
         try {
           console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload object`);
           const startTime = Date.now();
+          
+          // Update progress to show we're processing
+          await updateJobProgress(jobId, 50, 'Processing PDF content...');
           
           citationTree = await buildCitationTreeFromContent(searchQuery);
           
           const endTime = Date.now();
           console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
           console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
+          
+          // Update progress to show completion
+          await updateJobProgress(jobId, 90, 'Citation tree generation completed');
           
         } catch (genError) {
           console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for PDF upload:`, genError);

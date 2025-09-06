@@ -127,7 +127,7 @@ export default function PDFUpload({ onTreeGenerated, className }) {
   }
 
   const pollJobStatus = async (jobId) => {
-    const maxAttempts = 60 // 5 minutes max (5 second intervals)
+    const maxAttempts = 20 // 2 minutes max (6 second intervals)
     let attempts = 0
 
     const poll = async () => {
@@ -172,7 +172,7 @@ export default function PDFUpload({ onTreeGenerated, className }) {
           // Still processing, wait and try again
           attempts++
           setJobStatus(`Processing... (${attempts}/${maxAttempts})`)
-          setTimeout(poll, 5000) // Wait 5 seconds before next poll
+          setTimeout(poll, 6000) // Wait 6 seconds before next poll
         }
       } catch (err) {
         console.error('Job polling error:', err)
