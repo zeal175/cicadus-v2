@@ -109,14 +109,7 @@ export async function POST(request) {
       if (researchJobId) {
         jobData.research_job_id = researchJobId;
       }
-      
-      // For PDF upload jobs, store PDF content in result_json for processing
-      if (cleanPaperId === 'pdf_upload') {
-        jobData.result_json = {
-          pdfContent: pdfContent,
-          filename: filename || 'uploaded.pdf'
-        };
-      }
+      // PDF content is passed in memory, not stored in database
     }
     // For chat jobs, we'll pass messagePayload through the processing trigger
     // No need to store in database since it's passed directly to processor
@@ -249,34 +242,22 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
       });
       
     } else if (jobType === 'citation_tree') {
-      // Check if this is a PDF upload - handle separately
-      if (paperId === 'pdf_upload') {
-        // Validate PDF content exists
-        if (!pdfContent) {
-          throw new Error("pdfContent is required for PDF upload jobs");
-        }
-        
-        setImmediate(() => {
-          // Import and run PDF processing without awaiting
-          import('./process/route.js').then(({ processPdfUploadInBackground }) => {
-            processPdfUploadInBackground(jobId, { type: 'pdf_upload', title, content: pdfContent, filename: filename || 'uploaded.pdf' }).catch(error => {
-              console.error(`PDF upload job processing failed for job ${jobId}:`, error);
-            });
-          }).catch(error => {
-            console.error(`Failed to import PDF processing module for job ${jobId}:`, error);
+      // Handle both ArXiv papers and PDF uploads in the same workflow
+      setImmediate(() => {
+        import('./process/route.js').then(({ processCitationTreeJobInBackground }) => {
+          // Pass PDF content as additional parameter if it's a PDF upload
+          const pdfData = paperId === 'pdf_upload' ? {
+            content: pdfContent,
+            filename: filename || 'uploaded.pdf'
+          } : null;
+          
+          processCitationTreeJobInBackground(jobId, title, paperId, pdfData).catch(error => {
+            console.error(`Citation tree job processing failed for job ${jobId}:`, error);
           });
+        }).catch(error => {
+          console.error(`Failed to import citation tree processing module for job ${jobId}:`, error);
         });
-      } else {
-        setImmediate(() => {
-          import('./process/route.js').then(({ processCitationTreeJobInBackground }) => {
-            processCitationTreeJobInBackground(jobId, title, paperId).catch(error => {
-              console.error(`Citation tree job processing failed for job ${jobId}:`, error);
-            });
-          }).catch(error => {
-            console.error(`Failed to import citation tree processing module for job ${jobId}:`, error);
-          });
-        });
-      }
+      });
       
     } else if (jobType === 'chat') {
       setImmediate(() => {
