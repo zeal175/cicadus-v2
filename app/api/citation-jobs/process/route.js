@@ -428,35 +428,12 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
     let searchQuery;
     let pdfContent = null;
     
-    if (paperId === 'pdf_upload') {
-      // This is a PDF upload job - get PDF content from job data
-      console.log(`📄 [JOB ${jobId}] Processing PDF upload job`);
-      
-      // Get the job data to retrieve PDF content
-      const { data: jobData, error: jobDataError } = await supabaseAdmin
-        .from('citation_jobs')
-        .select('result_json')
-        .eq('id', jobId)
-        .single();
-      
-      if (jobDataError || !jobData?.result_json?.pdfContent) {
-        throw new Error('PDF content not found in job data');
-      }
-      
-      pdfContent = jobData.result_json.pdfContent;
-      searchQuery = {
-        type: 'pdf_upload',
-        title: title,
-        content: pdfContent,
-        filename: jobData.result_json.filename || 'uploaded.pdf'
-      };
-      
-      console.log(`📄 [JOB ${jobId}] PDF upload: ${title} (${pdfContent.length} chars base64)`);
-    } else {
-      // This is a regular ArXiv ID or title search
-      searchQuery = paperId || title;
-      console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
-    }
+    // PDF uploads are now handled separately in the job creation route
+    // This function only handles normal citation tree jobs
+    
+    // This is a regular ArXiv ID or title search
+    searchQuery = paperId || title;
+    console.log(`🔍 [JOB ${jobId}] Using search query: ${searchQuery}`);
     
     // Update progress
     await updateJobProgress(jobId, 20, 'Preparing citation tree generation...');
@@ -502,23 +479,6 @@ async function processCitationTreeJobInBackground(jobId, title, paperId) {
           });
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
-      } else if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
-        // This is a PDF upload - defer processing to avoid Vercel timeout
-        console.log(`📄 [JOB ${jobId}] Deferring PDF upload processing to avoid timeout: ${searchQuery.title}`);
-        
-        // Update progress to show we're starting
-        await updateJobProgress(jobId, 50, 'Starting PDF processing...');
-        
-        // Defer the actual PDF processing using setImmediate to avoid Vercel timeout
-        // This matches the exact pattern used for normal citation trees
-        setImmediate(() => {
-          processPdfUploadInBackground(jobId, searchQuery).catch(error => {
-            console.error(`PDF upload job processing failed for job ${jobId}:`, error);
-          });
-        });
-        
-        // Return early to avoid timeout - the actual processing happens in setImmediate
-        return;
       } else {
         // It's a paper title, we need to search for it first
         const searchTitle = typeof searchQuery === 'string' ? searchQuery : searchQuery.title;
