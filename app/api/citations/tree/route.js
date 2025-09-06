@@ -3317,7 +3317,9 @@ async function searchForArxivId(title) {
 
 // New proper citation tree building function following the workflow diagrams
 export async function buildCitationTreeFromContent(paperInput) {
-  console.log(`🌳 Building citation tree for: "${paperInput}"`);
+  // Handle logging properly for both string and object inputs
+  const logTitle = typeof paperInput === 'object' ? paperInput.title : paperInput;
+  console.log(`🌳 Building citation tree for: "${logTitle}"`);
 
   // Step 1: Handle different input types
   let arxivId = null;
