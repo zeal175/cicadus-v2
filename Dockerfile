@@ -86,7 +86,6 @@ COPY --from=builder --chown=nextjs:nodejs /app/hooks ./hooks
 COPY --from=builder --chown=nextjs:nodejs /app/styles ./styles
 COPY --from=builder --chown=nextjs:nodejs /app/supabase ./supabase
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
-COPY --from=builder --chown=nextjs:nodejs /app/test-scripts ./test-scripts
 
 # Install system dependencies for PDF processing in production
 RUN apk add --no-cache \
