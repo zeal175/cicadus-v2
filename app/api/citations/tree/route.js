@@ -2437,7 +2437,31 @@ function findExactCitationMarkerContext(paperBody, citationNumber) {
     
     // Handle cases where citation might be followed by another sentence
     new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\.\\s*[^.]*)`, 'gi'),
-    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*\\.\\s*[^.]*)`, 'gi')
+    new RegExp(`([^.]*\\(${citationNumber}\\)[^.]*\\.\\s*[^.]*)`, 'gi'),
+    
+    // Additional comprehensive patterns for better context extraction
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+[a-z]\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[${citationNumber}[a-z]\\d+[a-z]\\d+\\][^.]*\\.)`, 'gi'),
+    
+    // Multi-citation formats
+    new RegExp(`([^.]*\\[${citationNumber}[,\\s]*\\d+[^\\]]*\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[\\d+[,\\s]*${citationNumber}[^\\]]*\\][^.]*\\.)`, 'gi'),
+    
+    // Range formats
+    new RegExp(`([^.]*\\[${citationNumber}-\\d+\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[\\d+-${citationNumber}\\][^.]*\\.)`, 'gi'),
+    
+    // Superscript formats
+    new RegExp(`([^.]*\\^${citationNumber}\\^[^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\^\\[${citationNumber}\\]\\^[^.]*\\.)`, 'gi'),
+    
+    // Parenthetical with additional context
+    new RegExp(`([^.]*\\([^)]*${citationNumber}[^)]*,\\s*[^)]+\\)[^.]*\\.)`, 'gi'),
+    
+    // Multiple citation markers in same sentence
+    new RegExp(`([^.]*\\[${citationNumber}\\][^.]*\\[\\d+\\][^.]*\\.)`, 'gi'),
+    new RegExp(`([^.]*\\[\\d+\\][^.]*\\[${citationNumber}\\][^.]*\\.)`, 'gi')
   ];
 
   for (const pattern of citationPatterns) {
@@ -3519,22 +3543,28 @@ export async function buildCitationTreeFromContent(paperInput) {
     }
   }
 
-  // Step 4.5: PHASE 1 - Find real reference section with position-aware priority
+  // Step 4.5: PHASE 1 - Find real reference section with CORRECTED priority
   console.log(`📊 Starting dynamic citation extraction workflow...`);
   let referenceData = null;
 
-  // PRIORITY 1: Use position-aware footnotes if available
-  if (positionAwareFootnotes) {
-    console.log('✅ Using position-aware footnotes as primary reference data');
-    referenceData = positionAwareFootnotes;
+  // PRIORITY 1: Try traditional reference section detection FIRST
+  referenceData = findRealReferenceSection(rawText);
+  
+  if (referenceData) {
+    console.log('✅ Found traditional reference section, using as primary reference data');
   } else {
-    // PRIORITY 2: Try traditional reference section detection
-    referenceData = findRealReferenceSection(rawText);
+    console.log('⚠️ No traditional reference section found');
   }
 
-  // FALLBACK: If no reference section found, check for footnote-style citations
+  // PRIORITY 2: Only use position-aware footnotes if no reference section found
+  if (!referenceData && positionAwareFootnotes) {
+    console.log('⚠️ No reference section found, using position-aware footnotes as fallback');
+    referenceData = positionAwareFootnotes;
+  }
+
+  // FALLBACK: If no reference section or footnotes found, check for footnote-style citations
   if (!referenceData) {
-    console.log('⚠️ No reference section found, checking for footnote-style citations...');
+    console.log('⚠️ No reference section or position-aware footnotes found, checking for footnote-style citations...');
     referenceData = extractCitationsFromFootnotes(rawText);
     
     // If no footnotes found, try to extract citations from main text
@@ -3590,7 +3620,7 @@ export async function buildCitationTreeFromContent(paperInput) {
   // Step 7: PHASE 3 - Extract contexts from paper body
   console.log(`🎯 PHASE 3: Extracting citation contexts from paper body...`);
   
-  // Handle different extraction methods for paper body
+  // Handle different extraction methods for paper body - ENHANCED for better context
   let paperBody;
   if (referenceData.isFootnoteExtraction) {
     // For footnotes, use the entire text since footnotes are scattered throughout
@@ -3600,6 +3630,13 @@ export async function buildCitationTreeFromContent(paperInput) {
     // For traditional references, use text before reference section
     paperBody = referenceData.startPos > 0 ? rawText.substring(0, referenceData.startPos) : rawText;
     console.log(`📝 Using text before reference section (${paperBody.length} chars)`);
+  }
+  
+  // ENHANCED: For PDF uploads, always use full text for better context extraction
+  // This matches the approach used for arXiv papers which works well
+  if (paperMetadata.type === 'pdf_upload') {
+    console.log(`📝 PDF Upload: Using full text for enhanced context extraction (${rawText.length} chars)`);
+    paperBody = rawText;
   }
   
   const citationsWithContext = await extractCitationContextsFromPaper(allCitations, paperBody);

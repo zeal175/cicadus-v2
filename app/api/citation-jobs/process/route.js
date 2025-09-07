@@ -51,11 +51,12 @@ async function processLargeCitationTree(citationTree, jobId) {
     
     await updateJobProgress(jobId, progress, `Processing chunk ${i + 1}/${chunks.length} (${chunk.length} citations)...`);
     
-    // Process each chunk with basic analysis to avoid timeouts
+    // Process each chunk - PRESERVE existing relationships
     const processedChunk = chunk.map(citation => ({
       ...citation,
-      // Add basic relationship analysis without complex AI calls
-      relationship: {
+      // PRESERVE existing relationships - don't overwrite them!
+      // Only add relationship if it doesn't exist
+      relationship: citation.relationship || {
         type: 'unknown',
         description: 'Basic analysis - detailed analysis skipped for large citation trees',
         confidence: 0.3,
@@ -499,12 +500,37 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       }
       
       // Update progress after successful generation
-      await updateJobProgress(jobId, 60, 'Citation tree generated successfully, processing citations...');
+      await updateJobProgress(jobId, 95, 'Citation tree generated successfully, finalizing...');
       
       console.log(`✅ [JOB ${jobId}] Citation tree generated with ${citationTree.children?.length || 0} citations`);
       
-      // Continue with the rest of the processing (same as PDF uploads)
-      await continueCitationTreeProcessing(jobId, citationTree, startTime);
+      // COMPLETE THE JOB IMMEDIATELY - Skip unnecessary processing
+      // The sequential analysis is already complete, so just save and finish
+      const finalResult = {
+        citationTree: citationTree,
+        processingTime: Date.now() - startTime,
+        processingMethod: 'direct_background'
+      };
+
+      // Sanitize the result to prevent Unicode escape sequence errors
+      const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
+      console.log(`🧹 Sanitized citation data for storage`);
+      
+      const { error: finalUpdateError } = await supabaseAdmin
+        .from('citation_jobs')
+        .update({
+          status: 'complete',
+          result_json: sanitizedResult
+        })
+        .eq('id', jobId);
+
+      if (finalUpdateError) {
+        throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
+      }
+
+      // Final progress update
+      await updateJobProgress(jobId, 100, 'Citation tree job completed successfully!');
+      console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
       
     } catch (processingError) {
       console.error(`❌ [JOB ${jobId}] Citation tree processing failed:`, processingError);
