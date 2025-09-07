@@ -36,6 +36,20 @@ RUN apk add --no-cache \
 # Install all dependencies (including dev dependencies for build)
 RUN npm ci --legacy-peer-deps
 
+# Build-time args with safe defaults
+ARG NEXT_PUBLIC_SUPABASE_URL="http://dummy.supabase.local"
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY="dummy-anon-key"
+ARG SUPABASE_SERVICE_ROLE_KEY="dummy-service-role"
+ARG GEMINI_API_KEY="dummy-gemini-key"
+ARG CRON_SECRET_KEY="dummy-cron-key"
+
+# Promote to ENV so `next build` sees them
+ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
+    NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY \
+    SUPABASE_SERVICE_ROLE_KEY=$SUPABASE_SERVICE_ROLE_KEY \
+    GEMINI_API_KEY=$GEMINI_API_KEY \
+    CRON_SECRET_KEY=$CRON_SECRET_KEY
+
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED 1
 RUN npm run build
