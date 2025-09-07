@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  # Main Next.js application
+  cicadus-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_SITE_URL=http://localhost:3000
+      # Add your environment variables here
+      # - GEMINI_API_KEY=your_gemini_api_key
+      # - SUPABASE_URL=your_supabase_url
+      # - SUPABASE_ANON_KEY=your_supabase_anon_key
+      # - SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+    volumes:
+      # Mount environment file if you have one
+      - ./.env.local:/app/.env.local:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Development version with hot reload
+  cicadus-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "3001:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_SITE_URL=http://localhost:3001
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+    command: npm run dev
+    profiles:
+      - dev
+
+  # Citation tree service (if you want to run it locally)
+  citation-tree-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.citation-service
+    ports:
+      - "8080:8080"
+    environment:
+      - NODE_ENV=production
+      - PORT=8080
+      # - GEMINI_API_KEY=your_gemini_api_key
+    volumes:
+      - ./.env.local:/app/.env.local:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    profiles:
+      - citation-service
+
+networks:
+  default:
+    name: cicadus-network
