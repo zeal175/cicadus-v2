@@ -1,117 +1,70 @@
 # Multi-stage build for Next.js application
 FROM node:18-alpine AS base
 
-# Install dependencies only when needed
+# ---------------------------
+# deps stage
+# ---------------------------
 FROM base AS deps
-# Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
 RUN apk add --no-cache libc6-compat
-
 WORKDIR /app
 
-# Install dependencies based on the preferred package manager
 COPY package.json package-lock.json* ./
 RUN npm ci --only=production --legacy-peer-deps
 
-# Rebuild the source code only when needed
+# ---------------------------
+# builder stage
+# ---------------------------
 FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Install system dependencies for PDF processing and native modules
+# System deps for PDF/native modules during build
 RUN apk add --no-cache \
-    python3 \
-    make \
-    g++ \
-    cairo-dev \
-    jpeg-dev \
-    pango-dev \
-    musl-dev \
-    giflib-dev \
-    pixman-dev \
-    pangomm-dev \
-    libjpeg-turbo-dev \
-    freetype-dev
+    python3 make g++ cairo-dev jpeg-dev pango-dev musl-dev \
+    giflib-dev pixman-dev pangomm-dev libjpeg-turbo-dev freetype-dev
 
-# Install all dependencies (including dev dependencies for build)
+# Install dev deps and build
 RUN npm ci --legacy-peer-deps
 
-# Build-time args with safe defaults
-ARG NEXT_PUBLIC_SUPABASE_URL="http://dummy.supabase.local"
-ARG NEXT_PUBLIC_SUPABASE_ANON_KEY="dummy-anon-key"
-ARG SUPABASE_SERVICE_ROLE_KEY="dummy-service-role"
-ARG GEMINI_API_KEY="dummy-gemini-key"
-ARG CRON_SECRET_KEY="dummy-cron-key"
-
-# Promote to ENV so `next build` sees them
-ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
-    NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY \
-    SUPABASE_SERVICE_ROLE_KEY=$SUPABASE_SERVICE_ROLE_KEY \
-    GEMINI_API_KEY=$GEMINI_API_KEY \
-    CRON_SECRET_KEY=$CRON_SECRET_KEY
-
-# Build the application
-ENV NEXT_TELEMETRY_DISABLED 1
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-# Production image, copy all the files and run next
+# ---------------------------
+# runner stage
+# ---------------------------
 FROM base AS runner
 WORKDIR /app
 
-ENV NODE_ENV production
-ENV NEXT_TELEMETRY_DISABLED 1
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
 
-# Create a non-root user
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Non-root user
+RUN addgroup --system --gid 1001 nodejs \
+ && adduser --system --uid 1001 nextjs
 
-# Copy the public folder
+# Public assets
 COPY --from=builder /app/public ./public
 
-# Set the correct permission for prerender cache
-RUN mkdir .next
-RUN chown nextjs:nodejs .next
-
-# Automatically leverage output traces to reduce image size
-# https://nextjs.org/docs/advanced-features/output-file-tracing
+# Next.js output (standalone)
+RUN mkdir .next && chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Copy additional files needed for the application
-COPY --from=builder --chown=nextjs:nodejs /app/citation-tree-service.js ./
-COPY --from=builder --chown=nextjs:nodejs /app/lib ./lib
-COPY --from=builder --chown=nextjs:nodejs /app/components ./components
-COPY --from=builder --chown=nextjs:nodejs /app/contexts ./contexts
-COPY --from=builder --chown=nextjs:nodejs /app/hooks ./hooks
-COPY --from=builder --chown=nextjs:nodejs /app/styles ./styles
-COPY --from=builder --chown=nextjs:nodejs /app/supabase ./supabase
-COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
-
-# Install system dependencies for PDF processing in production
+# Runtime system deps (if your PDF/native code needs them at runtime)
 RUN apk add --no-cache \
-    python3 \
-    make \
-    g++ \
-    cairo-dev \
-    jpeg-dev \
-    pango-dev \
-    musl-dev \
-    giflib-dev \
-    pixman-dev \
-    pangomm-dev \
-    libjpeg-turbo-dev \
-    freetype-dev
+    python3 make g++ cairo-dev jpeg-dev pango-dev musl-dev \
+    giflib-dev pixman-dev pangomm-dev libjpeg-turbo-dev freetype-dev
 
 USER nextjs
 
 EXPOSE 3000
+ENV PORT=3000
+ENV HOSTNAME="0.0.0.0"
 
-ENV PORT 3000
-ENV HOSTNAME "0.0.0.0"
-
-# Health check
+# Health check (ensure /api/health exists; else change to "/" or another path)
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1
 
-# Start the application
+# Start Next.js standalone server (server.js is provided by standalone output)
 CMD ["node", "server.js"]
