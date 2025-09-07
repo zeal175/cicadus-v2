@@ -1,66 +1,54 @@
+// next.config.mjs
+
 let userConfig = undefined
 try {
+  // Optional user overrides (kept from your original)
   userConfig = await import('./v0-user-next.config')
-} catch (e) {
-  // ignore error
-}
+} catch {}
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  images: {
-    unoptimized: true,
-  },
+  // ✅ Generate .next/standalone for Docker/Cloud Run
+  output: 'standalone',
+
+  eslint: { ignoreDuringBuilds: true },
+  typescript: { ignoreBuildErrors: true },
+
+  images: { unoptimized: true },
+
   experimental: {
     webpackBuildWorker: true,
     parallelServerBuildTraces: true,
     parallelServerCompiles: true,
-  },
-  // Add environment variables for runtime access
-  env: {
-    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
-  },
-  // Ensure proper URL handling in production
-  trailingSlash: false,
-  // Middleware configuration
-  middleware: {
-    // Optimize middleware performance
+    // If you previously relied on these middleware tunings, keep them here:
     skipMiddlewareUrlNormalize: true,
     skipTrailingSlashRedirect: true,
   },
-  webpack: (config, { isServer }) => {
-    // Ensure pdfjs-dist works with webpack
-    config.resolve.alias.canvas = false;
-    
-    return config;
+
+  // ⚠ Only expose PUBLIC vars here. Server-only secrets should be read via process.env at runtime.
+  env: {
+    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+  },
+
+  trailingSlash: false,
+
+  webpack: (config) => {
+    // Ensure pdfjs-dist doesn't try to pull native canvas
+    config.resolve.alias.canvas = false
+    return config
   },
 }
 
+// Merge optional user overrides
 mergeConfig(nextConfig, userConfig)
 
-function mergeConfig(nextConfig, userConfig) {
-  if (!userConfig) {
-    return
-  }
-
-  for (const key in userConfig) {
-    if (
-      typeof nextConfig[key] === 'object' &&
-      !Array.isArray(nextConfig[key])
-    ) {
-      nextConfig[key] = {
-        ...nextConfig[key],
-        ...userConfig[key],
-      }
+function mergeConfig(base, user) {
+  if (!user) return
+  for (const key in user) {
+    if (typeof base[key] === 'object' && base[key] !== null && !Array.isArray(base[key])) {
+      base[key] = { ...base[key], ...user[key] }
     } else {
-      nextConfig[key] = userConfig[key]
+      base[key] = user[key]
     }
   }
 }
