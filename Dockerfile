@@ -10,7 +10,7 @@ WORKDIR /app
 
 # Install dependencies based on the preferred package manager
 COPY package.json package-lock.json* ./
-RUN npm ci --only=production
+RUN npm ci --only=production --legacy-peer-deps
 
 # Rebuild the source code only when needed
 FROM base AS builder
@@ -34,7 +34,7 @@ RUN apk add --no-cache \
     freetype-dev
 
 # Install all dependencies (including dev dependencies for build)
-RUN npm ci
+RUN npm ci --legacy-peer-deps
 
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED 1
