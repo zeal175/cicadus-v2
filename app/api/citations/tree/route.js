@@ -40,7 +40,7 @@ async function extractTextFromPDF(pdfBuffer) {
 // NEW: Extract metadata from PDF text
 export function extractMetadataFromPDFText(text, filename) {
   console.log(`🔍 Extracting metadata from PDF text...`);
-  
+
   const metadata = {
     title: '',
     authors: [],
@@ -66,22 +66,22 @@ export function extractMetadataFromPDFText(text, filename) {
       // Pattern 3: Multi-line titles that span multiple lines
       /^[A-Z][^.!?\n]{15,}$/
     ];
-    
+
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const cleanLine = line.trim();
-      
+
       // Skip empty lines or very short lines
       if (!cleanLine || cleanLine.length < 10) continue;
-      
+
       console.log(`📄 Line ${i + 1}: "${cleanLine.substring(0, 80)}..."`);
-      
+
       // Look for title patterns - enhanced detection
       if (cleanLine.length > 15 && cleanLine.length < 400) {
         // Check if it looks like a title
         const nonTitleWords = ['abstract', 'introduction', 'method', 'result', 'conclusion', 'reference', 'figure', 'table', 'author', 'email', 'university', 'department', 'keywords', 'keyword', 'summary', 'overview'];
         const hasNonTitleWords = nonTitleWords.some(word => cleanLine.toLowerCase().includes(word));
-        
+
         // Title should start with capital letter and not contain problematic patterns
         const isEmailPattern = /@/.test(cleanLine);
         const isAuthorPattern = /university|department|college|institute|school|faculty/i.test(cleanLine);
@@ -89,7 +89,7 @@ export function extractMetadataFromPDFText(text, filename) {
         const isNumberPattern = /^\d+\.\d+/.test(cleanLine); // Skip arXiv IDs
         const isPageNumber = /^\d+$/.test(cleanLine);
         const isHeaderFooter = /page\s*\d+|vol\.?\s*\d+|issue\s*\d+/i.test(cleanLine);
-        
+
         if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && !isPageNumber && !isHeaderFooter) {
           // Enhanced title validation
           const wordCount = cleanLine.split(/\s+/).length;
@@ -102,9 +102,9 @@ export function extractMetadataFromPDFText(text, filename) {
             // Additional validation: should not be all caps (likely a header)
             const allCapsRatio = (cleanLine.match(/[A-Z]/g) || []).length / cleanLine.length;
             if (allCapsRatio < 0.8) { // Less than 80% caps
-            metadata.title = cleanLine;
-            console.log(`📝 Extracted title: ${metadata.title}`);
-            break;
+              metadata.title = cleanLine;
+              console.log(`📝 Extracted title: ${metadata.title}`);
+              break;
             }
           }
         }
@@ -163,7 +163,7 @@ export function extractMetadataFromPDFText(text, filename) {
 
     for (let i = 0; i < authorLines.length; i++) {
       const line = authorLines[i].trim();
-      
+
       // Skip empty lines or lines that are clearly not author sections
       if (!line || line.length < 3) continue;
 
@@ -198,7 +198,7 @@ export function extractMetadataFromPDFText(text, filename) {
 
           // Strict validation for author names
           if (authorName.length >= 4 && authorName.length <= 50) {
-        const nameParts = authorName.split(/\s+/);
+            const nameParts = authorName.split(/\s+/);
             const hasValidStructure = nameParts.length >= 2 && nameParts.length <= 4 && nameParts.every(part => part.length >= 2);
 
             // Additional validation
@@ -225,7 +225,7 @@ export function extractMetadataFromPDFText(text, filename) {
         const noSpecialChars = /^[\w\s\.,\-']+$/.test(author); // Allow common name characters
         const noConsecutiveCaps = !/[A-Z]{3,}/.test(author); // Avoid abbreviations
         const notAbstractContent = !/\b(paper|study|research|method|result|conclusion|approach|system|model|algorithm|analysis|propose|present|develop|investigate|demonstrate|novel|effective|efficient|proposed|framework|competition|laws|intellectual|property|legal|field|interrelation|principles|complementary|using|case|assistance|criterion|experiences|derived|economies|interdisciplinary|balance|known|promote|fair)\b/i.test(author);
-        
+
         return hasValidLength && hasAtLeastTwoWords && noSpecialChars && noConsecutiveCaps && notAbstractContent;
       })
       .slice(0, 8); // Reduced limit to 8 authors
@@ -235,7 +235,7 @@ export function extractMetadataFromPDFText(text, filename) {
       metadata.authors = [];
       console.log(`📝 No authors found - setting to empty array`);
     } else {
-    console.log(`📝 Extracted ${metadata.authors.length} authors: ${metadata.authors.join(', ')}`);
+      console.log(`📝 Extracted ${metadata.authors.length} authors: ${metadata.authors.join(', ')}`);
     }
 
     // Enhanced abstract extraction - multiple patterns and strategies
@@ -264,7 +264,7 @@ export function extractMetadataFromPDFText(text, filename) {
         let abstract = match[1]
           .replace(/\s+/g, ' ')
           .trim();
-        
+
         // Enhanced cleaning
         abstract = abstract.replace(/^abstract\s*[:\-]?\s*/i, ''); // Remove "Abstract:" prefix
         abstract = abstract.replace(/^(summary|overview|résumé|zusammenfassung|resumen)\s*[:\-]?\s*/i, '');
@@ -2158,21 +2158,11 @@ function extractDoiFromFootnote(text) {
   for (const pattern of doiPatterns) {
     const matches = [...text.matchAll(pattern)];
     for (const match of matches) {
-      let doi = match[1] || match[0];
+      const doi = match[1] || match[0];
       const cleanDoi = doi.replace(/[.,;)$]+$/, '').trim();
-      
-      // Ensure DOI starts with "10." for proper formatting
-      let finalDoi = cleanDoi;
-      if (cleanDoi.startsWith('10.')) {
-        finalDoi = cleanDoi;
-      } else if (cleanDoi.match(/^\d{4,5}\//)) {
-        // If it's missing the "10." prefix, add it
-        finalDoi = `10.${cleanDoi}`;
-      }
-      
-      if (finalDoi.length > 10 && finalDoi.length < 100) {
-        console.log(`🔗 Found DOI in footnote: ${finalDoi}`);
-        return finalDoi;
+      if (cleanDoi.length > 10 && cleanDoi.length < 100) {
+        console.log(`🔗 Found DOI in footnote: ${cleanDoi}`);
+        return cleanDoi;
       }
     }
   }
@@ -2296,21 +2286,10 @@ function parseAdvancedCitation(citationNumber, text) {
     for (const pattern of doiPatterns) {
       const matches = [...text.matchAll(pattern)];
       for (const match of matches) {
-        let doi = match[1] || match[0];
+        const doi = match[1] || match[0];
         const cleanDoi = doi.replace(/[.,;)$]+$/, '').trim();
-        
-        // Ensure DOI starts with "10." for proper formatting
-        let finalDoi = cleanDoi;
-        if (cleanDoi.startsWith('10.')) {
-          finalDoi = cleanDoi;
-        } else if (cleanDoi.match(/^\d{4,5}\//)) {
-          // If it's missing the "10." prefix, add it
-          finalDoi = `10.${cleanDoi}`;
-        }
-        
-        if (finalDoi.length > 10 && finalDoi.length < 100) {
-          foundDois.push(finalDoi);
-          console.log(`🔗 Found DOI: ${finalDoi}`);
+        if (cleanDoi.length > 10 && cleanDoi.length < 100) {
+          foundDois.push(cleanDoi);
         }
       }
     }
@@ -2337,11 +2316,8 @@ function parseAdvancedCitation(citationNumber, text) {
       citation.url = `https://arxiv.org/abs/${foundArxivIds[0]}`;
       citation.arxivId = foundArxivIds[0];
     } else if (foundDois.length > 0) {
-      // Ensure DOI URL uses proper format: https://doi.org/10.xxxxx
-      const doi = foundDois[0];
-      citation.url = `https://doi.org/${doi}`;
-      citation.doi = doi;
-      console.log(`🔗 Constructed DOI URL: ${citation.url}`);
+      citation.url = `https://doi.org/${foundDois[0]}`;
+      citation.doi = foundDois[0];
     } else if (foundUrls.length > 0) {
       citation.url = foundUrls[0];
     }
@@ -3503,18 +3479,18 @@ async function enrichCitationsWithMetadata(citations) {
     }
     
     const enrichedCitation = {
-    id: `citation-${index + 1}`,
-    title: citation.title || 'Unknown Title',
-    authors: Array.isArray(citation.authors) ? citation.authors : [],
-    year: citation.year || null,
-    semanticType: citation.semanticType || 'background',
-    relationship: citation.relationship || 'Related work',
-    context: citation.context || '',
-    arxivId: citation.arxivId || null,
-    doi: citation.doi || null,
+      id: `citation-${index + 1}`,
+      title: citation.title || 'Unknown Title',
+      authors: Array.isArray(citation.authors) ? citation.authors : [],
+      year: citation.year || null,
+      semanticType: citation.semanticType || 'background',
+      relationship: citation.relationship || 'Related work',
+      context: citation.context || '',
+      arxivId: citation.arxivId || null,
+      doi: citation.doi || null,
       url: finalUrl,
       links: links,
-    enrichedAt: new Date().toISOString()
+      enrichedAt: new Date().toISOString()
     };
     
     console.log(`🔍 Enriched citation ${index + 1}:`, {
@@ -3961,31 +3937,8 @@ export async function buildCitationTreeFromContent(paperInput) {
       abstract: extractedMetadata.abstract || paperMetadata.abstract,
       year: extractedMetadata.year || paperMetadata.year,
       doi: extractedMetadata.doi,
-      venue: extractedMetadata.venue,
-    // Include extracted links
-    links: extractedMetadata.links || null
-  };
-  
-  // Debug logging for extracted metadata
-  console.log(`🔍 DEBUG: Extracted metadata from PDF:`, {
-    title: extractedMetadata.title,
-    authors: extractedMetadata.authors,
-    abstract: extractedMetadata.abstract ? extractedMetadata.abstract.substring(0, 100) + "..." : "No abstract",
-    year: extractedMetadata.year,
-    doi: extractedMetadata.doi,
-    venue: extractedMetadata.venue,
-    links: extractedMetadata.links
-  });
-  
-  console.log(`🔍 DEBUG: Final paperMetadata:`, {
-    title: paperMetadata.title,
-    authors: paperMetadata.authors,
-    abstract: paperMetadata.abstract ? paperMetadata.abstract.substring(0, 100) + "..." : "No abstract",
-    year: paperMetadata.year,
-    doi: paperMetadata.doi,
-    venue: paperMetadata.venue,
-    links: paperMetadata.links
-  });
+      venue: extractedMetadata.venue
+    };
     
     // Update title if we found a better one
     if (extractedMetadata.title && extractedMetadata.title !== paperMetadata.title) {
@@ -4143,12 +4096,6 @@ export async function buildCitationTreeFromContent(paperInput) {
     // PDF upload specific metadata
     filename: paperMetadata.filename || null,
     uploadType: paperMetadata.type || 'arxiv',
-    // Mark as parent paper so it can be selected in UI
-    isParent: true,
-    // Include extracted links if available
-    links: paperMetadata.links || null,
-    // Include paper text content for recommendation analysis
-    rawText: rawText,
     metadata: {
       totalCitations: citationsWithRelationships.length,
       expectedCitations: referenceData.expectedCitations,
@@ -4180,21 +4127,6 @@ export async function buildCitationTreeFromContent(paperInput) {
       }
     }
   };
-
-  // Debug logging for final citation tree
-  console.log(`🔍 DEBUG: Final citation tree object:`, {
-    id: citationTree.id,
-    title: citationTree.title,
-    authors: citationTree.authors,
-    abstract: citationTree.abstract ? citationTree.abstract.substring(0, 100) + "..." : "No abstract",
-    year: citationTree.year,
-    isParent: citationTree.isParent,
-    links: citationTree.links,
-    childrenCount: citationTree.children.length,
-    hasRawText: !!citationTree.rawText,
-    rawTextLength: citationTree.rawText ? citationTree.rawText.length : 0,
-    rawTextPreview: citationTree.rawText ? citationTree.rawText.substring(0, 200) + "..." : "No rawText"
-  });
 
   console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
   return citationTree;

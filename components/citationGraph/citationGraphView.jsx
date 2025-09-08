@@ -316,23 +316,8 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         topics: overview.topics.slice(0, 8),
         focusAreas: overview.focusAreas,
         citationCount: overview.totalCitations,
-        categories: overview.categoryCounts,
-        // Include paper text content if available
-        paperContent: data.rawText || data.text || data.content || null
+        categories: overview.categoryCounts
       }
-
-      // Debug logging
-      console.log('🔍 DEBUG: Sending paper content to recommendation API:', {
-        hasTitle: !!paperContent.title,
-        hasAbstract: !!paperContent.abstract,
-        hasPaperContent: !!paperContent.paperContent,
-        paperContentLength: paperContent.paperContent ? paperContent.paperContent.length : 0,
-        paperContentPreview: paperContent.paperContent ? paperContent.paperContent.substring(0, 200) + '...' : 'No content',
-        dataKeys: Object.keys(data),
-        hasRawText: !!data.rawText,
-        hasText: !!data.text,
-        hasContent: !!data.content
-      })
 
       // Call Gemini API for intelligent recommendation
       const response = await fetch('/api/generate-paper-recommendation', {
@@ -354,11 +339,8 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       }
     } catch (error) {
       console.error('Error generating AI recommendation:', error)
-      // Fallback to simple recommendation based on available data
-      const topTopics = overview.topics.slice(0, 3)
-      const mainCategory = Object.entries(overview.categoryCounts).sort((a, b) => b[1] - a[1])[0]
-      
-      return `This paper explores <span class="text-[#7AB627] font-medium">${topTopics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${mainCategory ? mainCategory[0] : 'research'}</span> (${mainCategory ? mainCategory[1] : 0} citations). Essential for understanding <span class="text-[#7AB627] font-medium">${topTopics.join(', ')}</span> in this field.`
+      // Fallback to simple recommendation
+      return `This paper covers <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${overview.focusAreas[0] || 'research'}</span>. If you're interested in <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 3).join(', ')}</span>, this paper offers valuable insights.`
     }
   }, [])
 
@@ -686,10 +668,9 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
             {/* Detailed Overview */}
             <div className={cn(
               "overflow-hidden transition-all duration-300 ease-in-out",
-              showDetailedOverview ? "max-h-[600px] opacity-100" : "max-h-0 opacity-0"
+              showDetailedOverview ? "max-h-[800px] opacity-100" : "max-h-0 opacity-0"
             )}>
               <div className="mt-3 pt-3 border-t border-[#404040]">
-                
                 {/* Key Topics */}
                 {paperOverview.topics.length > 0 && (
                   <div className="mb-3 transition-all duration-500 ease-out">
@@ -740,7 +721,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
                   </div>
                 </div>
                 
-                {/* Concise Paper Recommendation */}
+                {/* Enhanced Paper Recommendation */}
                 <div 
                   className="mt-3 p-3 bg-[#000]/10 border border-[#7AB627]/30 rounded transition-all duration-500 ease-out transform hover:scale-[1.02]"
                   style={{
@@ -748,12 +729,12 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
                     animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
                   }}
                 >
-                  <div className="text-xs text-[#7AB627] font-medium mb-2 transition-opacity duration-300">Why This Paper:</div>
+                  <div className="text-xs text-[#7AB627] font-medium mb-2 transition-opacity duration-300">Paper Recommendation:</div>
                   <div className="text-xs text-white/80 transition-all duration-300">
                     {recommendationLoading ? (
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 border border-[#7AB627] border-t-transparent rounded-full animate-spin"></div>
-                        <span className="transition-opacity duration-300">Generating recommendation...</span>
+                        <span className="transition-opacity duration-300">Generating AI recommendation...</span>
                       </div>
                     ) : aiRecommendation ? (
                       <div className="transition-all duration-300 ease-in-out">

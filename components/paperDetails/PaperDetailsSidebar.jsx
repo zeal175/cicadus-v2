@@ -553,21 +553,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Abstract</h3>
             <div className="bg-black/20 p-4 rounded-lg text-sm text-gray-300 max-h-60 overflow-y-auto">
-              {(() => {
-                console.log("🔍 DEBUG: Abstract display check:", {
-                  hasAbstract: !!paper.abstract,
-                  abstractType: typeof paper.abstract,
-                  abstractLength: paper.abstract ? paper.abstract.length : 0,
-                  abstractPreview: paper.abstract ? paper.abstract.substring(0, 100) + "..." : "No abstract",
-                  abstractTrimmed: paper.abstract ? paper.abstract.trim() : "No abstract"
-                });
-                
-                if (paper.abstract && paper.abstract.trim()) {
-                  return paper.abstract;
-                } else {
-                  return "No abstract available.";
-                }
-              })()}
+              {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
             </div>
           </div>
 
