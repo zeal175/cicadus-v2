@@ -4147,6 +4147,8 @@ export async function buildCitationTreeFromContent(paperInput) {
     isParent: true,
     // Include extracted links if available
     links: paperMetadata.links || null,
+    // Include paper text content for recommendation analysis
+    rawText: rawText,
     metadata: {
       totalCitations: citationsWithRelationships.length,
       expectedCitations: referenceData.expectedCitations,

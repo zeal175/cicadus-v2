@@ -316,7 +316,9 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         topics: overview.topics.slice(0, 8),
         focusAreas: overview.focusAreas,
         citationCount: overview.totalCitations,
-        categories: overview.categoryCounts
+        categories: overview.categoryCounts,
+        // Include paper text content if available
+        paperContent: data.rawText || data.text || data.content || null
       }
 
       // Call Gemini API for intelligent recommendation
@@ -634,6 +636,124 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         </div>
       </div>
 
+      {/* Paper Overview */}
+      {paperOverview && (
+        <div className={cn(
+          "absolute top-16 z-20 transition-all duration-300 max-w-2xl",
+          showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
+        )}>
+          <div className="bg-[#2a2a2a] rounded-lg px-4 py-3 text-white shadow-lg border border-[#404040]">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <div className="w-2 h-2 bg-[#7AB627] rounded-full"></div>
+                <span className="text-sm font-medium text-[#7AB627]">Paper Overview</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowDetailedOverview(!showDetailedOverview)}
+                className="text-white/60 hover:text-white hover:bg-[#404040] p-1 h-6 w-6 transition-all duration-200 ease-in-out transform hover:scale-110"
+              >
+                <span className="transition-transform duration-200 ease-in-out">
+                  {showDetailedOverview ? '−' : '+'}
+                </span>
+              </Button>
+            </div>
+            
+            {/* Paper Type */}
+            <div className="mb-3 transition-all duration-300 ease-in-out">
+              <span className="text-sm text-white/80 transition-opacity duration-300">This is a </span>
+              <span className="text-sm font-semibold text-[#7AB627] transition-all duration-300 ease-in-out">{paperOverview.paperType}</span>
+              <span className="text-sm text-white/80 transition-opacity duration-300"> paper with {paperOverview.totalCitations} citations</span>
+            </div>
+            
+            {/* Detailed Overview */}
+            <div className={cn(
+              "overflow-hidden transition-all duration-300 ease-in-out",
+              showDetailedOverview ? "max-h-[600px] opacity-100" : "max-h-0 opacity-0"
+            )}>
+              <div className="mt-3 pt-3 border-t border-[#404040]">
+                
+                {/* Key Topics */}
+                {paperOverview.topics.length > 0 && (
+                  <div className="mb-3 transition-all duration-500 ease-out">
+                    <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Key Topics:</div>
+                    <div className="flex flex-wrap gap-1">
+                      {paperOverview.topics.map((topic, index) => (
+                        <span 
+                          key={index}
+                          className="px-2 py-1 bg-[#404040] rounded text-xs text-white/90 hover:bg-[#505050] transition-all duration-200 ease-in-out cursor-default transform hover:scale-105"
+                          title={topic}
+                          style={{
+                            animationDelay: `${index * 50}ms`,
+                            animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                          }}
+                        >
+                          {topic}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                
+                {/* Category Breakdown */}
+                <div className="mb-3 transition-all duration-500 ease-out">
+                  <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Citation Categories:</div>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(paperOverview.categoryCounts).map(([category, count], index) => (
+                      <div 
+                        key={category} 
+                        className="flex items-center gap-1 transition-all duration-300 ease-in-out transform hover:scale-105"
+                        style={{
+                          animationDelay: `${(index + paperOverview.topics.length) * 50}ms`,
+                          animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                        }}
+                      >
+                        <div className={cn(
+                          "w-2 h-2 rounded-full transition-all duration-200",
+                          category === 'background' && "bg-blue-400",
+                          category === 'methodology' && "bg-green-400",
+                          category === 'application' && "bg-purple-400",
+                          category === 'critique' && "bg-red-400",
+                          category === 'comparison' && "bg-yellow-400",
+                          !['background', 'methodology', 'application', 'critique', 'comparison'].includes(category) && "bg-gray-400"
+                        )}></div>
+                        <span className="text-white/80 capitalize text-xs">{category}: {count}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                
+                {/* Concise Paper Recommendation */}
+                <div 
+                  className="mt-3 p-3 bg-[#000]/10 border border-[#7AB627]/30 rounded transition-all duration-500 ease-out transform hover:scale-[1.02]"
+                  style={{
+                    animationDelay: `${(Object.keys(paperOverview.categoryCounts).length + paperOverview.topics.length) * 50}ms`,
+                    animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
+                  }}
+                >
+                  <div className="text-xs text-[#7AB627] font-medium mb-2 transition-opacity duration-300">Why This Paper:</div>
+                  <div className="text-xs text-white/80 transition-all duration-300">
+                    {recommendationLoading ? (
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 border border-[#7AB627] border-t-transparent rounded-full animate-spin"></div>
+                        <span className="transition-opacity duration-300">Generating recommendation...</span>
+                      </div>
+                    ) : aiRecommendation ? (
+                      <div className="transition-all duration-300 ease-in-out">
+                        {aiRecommendation}
+                      </div>
+                    ) : (
+                      <span className="text-white/60 transition-opacity duration-300">Unable to generate recommendation</span>
+                    )}
+                  </div>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Controls */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
