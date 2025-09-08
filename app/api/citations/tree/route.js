@@ -4190,7 +4190,10 @@ export async function buildCitationTreeFromContent(paperInput) {
     year: citationTree.year,
     isParent: citationTree.isParent,
     links: citationTree.links,
-    childrenCount: citationTree.children.length
+    childrenCount: citationTree.children.length,
+    hasRawText: !!citationTree.rawText,
+    rawTextLength: citationTree.rawText ? citationTree.rawText.length : 0,
+    rawTextPreview: citationTree.rawText ? citationTree.rawText.substring(0, 200) + "..." : "No rawText"
   });
 
   console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);

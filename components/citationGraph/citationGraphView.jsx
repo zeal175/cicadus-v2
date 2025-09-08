@@ -321,6 +321,19 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         paperContent: data.rawText || data.text || data.content || null
       }
 
+      // Debug logging
+      console.log('🔍 DEBUG: Sending paper content to recommendation API:', {
+        hasTitle: !!paperContent.title,
+        hasAbstract: !!paperContent.abstract,
+        hasPaperContent: !!paperContent.paperContent,
+        paperContentLength: paperContent.paperContent ? paperContent.paperContent.length : 0,
+        paperContentPreview: paperContent.paperContent ? paperContent.paperContent.substring(0, 200) + '...' : 'No content',
+        dataKeys: Object.keys(data),
+        hasRawText: !!data.rawText,
+        hasText: !!data.text,
+        hasContent: !!data.content
+      })
+
       // Call Gemini API for intelligent recommendation
       const response = await fetch('/api/generate-paper-recommendation', {
         method: 'POST',
@@ -341,8 +354,11 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       }
     } catch (error) {
       console.error('Error generating AI recommendation:', error)
-      // Fallback to simple recommendation
-      return `This paper covers <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${overview.focusAreas[0] || 'research'}</span>. If you're interested in <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 3).join(', ')}</span>, this paper offers valuable insights.`
+      // Fallback to simple recommendation based on available data
+      const topTopics = overview.topics.slice(0, 3)
+      const mainCategory = Object.entries(overview.categoryCounts).sort((a, b) => b[1] - a[1])[0]
+      
+      return `This paper explores <span class="text-[#7AB627] font-medium">${topTopics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${mainCategory ? mainCategory[0] : 'research'}</span> (${mainCategory ? mainCategory[1] : 0} citations). Essential for understanding <span class="text-[#7AB627] font-medium">${topTopics.join(', ')}</span> in this field.`
     }
   }, [])
 
