@@ -38,7 +38,7 @@ async function extractTextFromPDF(pdfBuffer) {
 }
 
 // NEW: Extract metadata from PDF text
-function extractMetadataFromPDFText(text, filename) {
+export function extractMetadataFromPDFText(text, filename) {
   console.log(`🔍 Extracting metadata from PDF text...`);
   
   const metadata = {
@@ -48,59 +48,92 @@ function extractMetadataFromPDFText(text, filename) {
     year: null,
     keywords: [],
     doi: null,
-    venue: ''
+    venue: '',
+    links: [] // Store any links found
   };
 
   try {
-    // Extract title - look for patterns in the first few lines
-    const lines = text.split('\n').slice(0, 30); // First 30 lines
+    // Extract title - enhanced patterns for better detection
+    const lines = text.split('\n').slice(0, 50); // First 50 lines for better coverage
     console.log(`🔍 Analyzing first ${lines.length} lines for title...`);
+
+    // Enhanced title detection patterns
+    const titlePatterns = [
+      // Pattern 1: Academic paper titles (capitalized, multiple words)
+      /^[A-Z][^.!?]*[.!?]$/,
+      // Pattern 2: Title-like patterns without ending punctuation
+      /^[A-Z][^.!?]{20,}[^.!?]$/,
+      // Pattern 3: Multi-line titles that span multiple lines
+      /^[A-Z][^.!?\n]{15,}$/
+    ];
     
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const cleanLine = line.trim();
       
-      // Skip empty lines
-      if (!cleanLine) continue;
+      // Skip empty lines or very short lines
+      if (!cleanLine || cleanLine.length < 10) continue;
       
-      console.log(`📄 Line ${i + 1}: "${cleanLine}"`);
+      console.log(`📄 Line ${i + 1}: "${cleanLine.substring(0, 80)}..."`);
       
-      // Look for title patterns - more flexible matching
-      if (cleanLine.length > 15 && cleanLine.length < 300) {
+      // Look for title patterns - enhanced detection
+      if (cleanLine.length > 15 && cleanLine.length < 400) {
         // Check if it looks like a title
-        const nonTitleWords = ['abstract', 'introduction', 'method', 'result', 'conclusion', 'reference', 'figure', 'table', 'author', 'email', 'university', 'department'];
+        const nonTitleWords = ['abstract', 'introduction', 'method', 'result', 'conclusion', 'reference', 'figure', 'table', 'author', 'email', 'university', 'department', 'keywords', 'keyword', 'summary', 'overview'];
         const hasNonTitleWords = nonTitleWords.some(word => cleanLine.toLowerCase().includes(word));
         
-        // Title should start with capital letter and not contain email patterns
+        // Title should start with capital letter and not contain problematic patterns
         const isEmailPattern = /@/.test(cleanLine);
-        const isAuthorPattern = /university|department|college|institute/i.test(cleanLine);
+        const isAuthorPattern = /university|department|college|institute|school|faculty/i.test(cleanLine);
         const isAbstractPattern = /^abstract/i.test(cleanLine);
-        const isNumberPattern = /^\d+\.\d+/.test(cleanLine); // Skip arXiv IDs like "2508.21803v1"
+        const isNumberPattern = /^\d+\.\d+/.test(cleanLine); // Skip arXiv IDs
+        const isPageNumber = /^\d+$/.test(cleanLine);
+        const isHeaderFooter = /page\s*\d+|vol\.?\s*\d+|issue\s*\d+/i.test(cleanLine);
         
-        if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && /^[A-Z]/.test(cleanLine)) {
-          // Additional check: title should have multiple words
+        if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && !isPageNumber && !isHeaderFooter) {
+          // Enhanced title validation
           const wordCount = cleanLine.split(/\s+/).length;
-          if (wordCount >= 3) {
+          const hasCapitalStart = /^[A-Z]/.test(cleanLine);
+
+          // Check for academic title characteristics
+          const hasAcademicWords = /\b(model|system|method|analysis|study|approach|framework|algorithm|network|learning|processing|detection|recognition|classification|prediction)\b/i.test(cleanLine);
+
+          if (hasCapitalStart && (wordCount >= 3 || hasAcademicWords || cleanLine.length > 50)) {
+            // Additional validation: should not be all caps (likely a header)
+            const allCapsRatio = (cleanLine.match(/[A-Z]/g) || []).length / cleanLine.length;
+            if (allCapsRatio < 0.8) { // Less than 80% caps
             metadata.title = cleanLine;
             console.log(`📝 Extracted title: ${metadata.title}`);
             break;
+            }
           }
         }
       }
     }
 
-    // Fallback: If no title found, try a more aggressive approach
+    // Enhanced fallback title detection
     if (!metadata.title) {
-      console.log(`🔍 No title found with standard patterns, trying fallback approach...`);
-      for (let i = 0; i < Math.min(lines.length, 10); i++) {
-        const line = lines[i].trim();
-        if (line.length > 20 && line.length < 200 && /^[A-Z]/.test(line)) {
+      console.log(`🔍 No title found with standard patterns, trying enhanced fallback approach...`);
+
+      // Try to find title in the first 100 characters of text (often contains title)
+      const firstChunk = text.substring(0, 500);
+      const sentences = firstChunk.split(/[.!?]+/).filter(s => s.trim().length > 20);
+
+      for (const sentence of sentences) {
+        const cleanSentence = sentence.trim();
+        if (cleanSentence.length > 25 && cleanSentence.length < 300 && /^[A-Z]/.test(cleanSentence)) {
           // Skip obvious non-titles
-          if (!line.includes('@') && !line.includes('University') && !line.includes('Abstract') && !/^\d+\.\d+/.test(line)) {
-            const wordCount = line.split(/\s+/).length;
-            if (wordCount >= 4) { // More words for fallback
-              metadata.title = line;
-              console.log(`📝 Fallback title found: ${metadata.title}`);
+          const skipPatterns = ['@', 'University', 'Abstract', 'Introduction', /^\d+\.\d+/, 'Keywords', 'Summary'];
+          const shouldSkip = skipPatterns.some(pattern => {
+            if (typeof pattern === 'string') return cleanSentence.includes(pattern);
+            return pattern.test(cleanSentence);
+          });
+
+          if (!shouldSkip) {
+            const wordCount = cleanSentence.split(/\s+/).length;
+            if (wordCount >= 4) {
+              metadata.title = cleanSentence;
+              console.log(`📝 Enhanced fallback title found: ${metadata.title}`);
               break;
             }
           }
@@ -108,127 +141,179 @@ function extractMetadataFromPDFText(text, filename) {
       }
     }
 
-    // Extract authors - look for author patterns in the first part of the document
-    console.log(`🔍 Looking for authors in first 50 lines...`);
-    const authorLines = text.split('\n').slice(0, 50);
-    
-    // Look for author patterns - more comprehensive approach
+    // Enhanced author extraction - more conservative approach to avoid abstract confusion
+    console.log(`🔍 Looking for authors in first 30 lines only...`);
+    const authorLines = text.split('\n').slice(0, 30); // Reduced scope to avoid abstract content
+
+    // More conservative author patterns - only look for clear author indicators
+    const authorPatterns = [
+      // Pattern 1: Full names with email addresses (Name (email@domain.com))
+      /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*\([^)]*@[^)]*\)/g,
+      // Pattern 2: Names followed by university/affiliation
+      /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*[,\s]*[A-Z][a-z]+\s+(?:University|College|Institute|Department|School|Faculty)/gi,
+      // Pattern 3: Academic affiliation patterns (University Name, Department)
+      /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*[,\s]*Department\s+of\s+[A-Z][a-z]+/gi,
+      // Pattern 4: Names in author lists with numbers (1. Author Name)
+      /^\d+\.\s*([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})*(?:\s+[A-Z]\.)*)/gm,
+      // Pattern 5: Names with middle initials (First M. Last)
+      /\b([A-Z][a-z]{1,20})\s+([A-Z]\.)\s+([A-Z][a-z]{1,20})\b/g
+    ];
+
+    const foundAuthors = new Set();
+
     for (let i = 0; i < authorLines.length; i++) {
       const line = authorLines[i].trim();
       
-      // Skip empty lines
-      if (!line) continue;
+      // Skip empty lines or lines that are clearly not author sections
+      if (!line || line.length < 3) continue;
+
+      // More aggressive filtering to avoid abstract content
+      const skipPatterns = [
+        'abstract', 'introduction', 'keywords', 'figure', 'table', 'summary', 'overview',
+        'method', 'result', 'conclusion', 'approach', 'system', 'model', 'algorithm',
+        'analysis', 'study', 'research', 'paper', 'present', 'develop', 'investigate',
+        'demonstrate', 'novel', 'effective', 'efficient', 'proposed', 'framework',
+        'competition', 'laws', 'intellectual', 'property', 'legal', 'field', 'interrelation',
+        'principles', 'complementary', 'yet', 'using', 'case', 'assistance', 'criterion',
+        'experiences', 'derived', 'economies', 'interdisciplinary', 'balance', 'known',
+        'promote', 'fair', 'http', 'www.', /^\d+\.\d+/, /^[A-Z][a-z]+\s+[A-Z][a-z]+\s+[A-Z][a-z]+/ // Avoid long academic phrases
+      ];
       
-      // Look for lines that might contain author names
-      // Pattern 1: Full names with email addresses - improved pattern
-      const emailPattern = /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*\([^)]*@[^)]*\)/g;
-      const emailMatches = [...line.matchAll(emailPattern)];
-      for (const match of emailMatches) {
-        const authorName = match[1].trim();
-        // Better validation - should have at least first and last name
+      const shouldSkip = skipPatterns.some(pattern => {
+        if (typeof pattern === 'string') return line.toLowerCase().includes(pattern);
+        return pattern.test(line);
+      });
+
+      if (shouldSkip) continue;
+
+      // Additional check: if line is too long, it's likely not an author line
+      if (line.length > 100) continue;
+
+      // Apply author patterns
+      for (const pattern of authorPatterns) {
+        let match;
+        while ((match = pattern.exec(line)) !== null) {
+          // Extract the author name (first captured group)
+          const authorName = match[1] ? match[1].trim() : match[0].trim();
+
+          // Strict validation for author names
+          if (authorName.length >= 4 && authorName.length <= 50) {
         const nameParts = authorName.split(/\s+/);
-        if (nameParts.length >= 2 && authorName.length > 5 && authorName.length < 50) {
-          metadata.authors.push(authorName);
-          console.log(`📝 Found author with email: ${authorName}`);
-        }
-      }
-      
-      // Pattern 2: Names followed by university/affiliation - improved pattern
-      const affiliationPattern = /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:\s+[A-Z]\.)*)\s*[,\s]*[A-Z][a-z]+\s+University/gi;
-      const affiliationMatches = [...line.matchAll(affiliationPattern)];
-      for (const match of affiliationMatches) {
-        const authorName = match[1].trim();
-        const nameParts = authorName.split(/\s+/);
-        if (nameParts.length >= 2 && authorName.length > 5 && authorName.length < 50) {
-          metadata.authors.push(authorName);
-          console.log(`📝 Found author with affiliation: ${authorName}`);
-        }
-      }
-      
-      // Pattern 3: Simple name patterns (First Last format)
-      const namePattern = /^([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\s*$/;
-      const nameMatch = line.match(namePattern);
-      if (nameMatch && !line.includes('@') && !line.includes('University') && !line.includes('Abstract')) {
-        const authorName = nameMatch[1].trim();
-        if (authorName.length > 2 && authorName.length < 50) {
-          metadata.authors.push(authorName);
-          console.log(`📝 Found author name: ${authorName}`);
-        }
-      }
-      
-      // Pattern 4: Comma-separated names
-      const commaPattern = /([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)(?:\s*,\s*([A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*))*/g;
-      const commaMatches = [...line.matchAll(commaPattern)];
-      for (const match of commaMatches) {
-        const authors = match[0].split(',').map(author => author.trim());
-        for (const author of authors) {
-          if (author.length > 2 && author.length < 50 && !author.includes('@') && !author.includes('University')) {
-            metadata.authors.push(author);
-            console.log(`📝 Found author in comma list: ${author}`);
+            const hasValidStructure = nameParts.length >= 2 && nameParts.length <= 4 && nameParts.every(part => part.length >= 2);
+
+            // Additional validation
+            const hasNumbers = /\d/.test(authorName);
+            const hasTooManyCaps = (authorName.match(/[A-Z]/g) || []).length > authorName.length * 0.4;
+            const isCommonWord = ['the', 'and', 'for', 'with', 'from', 'this', 'that', 'have', 'been', 'were', 'will', 'can', 'may', 'using', 'case', 'with', 'assistance', 'from', 'this', 'criterion', 'experiences', 'derived', 'these', 'economies', 'interdisciplinary', 'balance', 'competition', 'laws', 'known', 'promote', 'fair'].includes(authorName.toLowerCase());
+            const hasAcademicWords = /\b(paper|study|research|method|result|conclusion|approach|system|model|algorithm|analysis|propose|present|develop|investigate|demonstrate|novel|effective|efficient|proposed|framework|competition|laws|intellectual|property|legal|field|interrelation|principles|complementary|using|case|assistance|criterion|experiences|derived|economies|interdisciplinary|balance|known|promote|fair)\b/i.test(authorName);
+
+            if (!hasNumbers && !hasTooManyCaps && !isCommonWord && !hasAcademicWords && hasValidStructure) {
+              foundAuthors.add(authorName);
+              console.log(`📝 Found author: ${authorName}`);
+            }
           }
         }
       }
     }
 
-    // Remove duplicates and clean up authors
-    metadata.authors = [...new Set(metadata.authors)]
+    // Convert Set to Array and apply final filtering
+    metadata.authors = Array.from(foundAuthors)
       .filter(author => {
-        // Additional filtering
-        const hasNumbers = /\d/.test(author);
-        const isTooShort = author.length < 5; // Increased minimum length
-        const isTooLong = author.length > 50;
-        const hasSpecialChars = /[^\w\s\.]/.test(author); // Allow periods for initials
-        const isCommonWord = ['edu', 'com', 'org', 'net', 'university', 'department', 'college'].includes(author.toLowerCase());
+        // Final quality checks
+        const hasValidLength = author.length >= 4 && author.length <= 50;
         const hasAtLeastTwoWords = author.split(/\s+/).length >= 2;
+        const noSpecialChars = /^[\w\s\.,\-']+$/.test(author); // Allow common name characters
+        const noConsecutiveCaps = !/[A-Z]{3,}/.test(author); // Avoid abbreviations
+        const notAbstractContent = !/\b(paper|study|research|method|result|conclusion|approach|system|model|algorithm|analysis|propose|present|develop|investigate|demonstrate|novel|effective|efficient|proposed|framework|competition|laws|intellectual|property|legal|field|interrelation|principles|complementary|using|case|assistance|criterion|experiences|derived|economies|interdisciplinary|balance|known|promote|fair)\b/i.test(author);
         
-        return !hasNumbers && !isTooShort && !isTooLong && !hasSpecialChars && !isCommonWord && hasAtLeastTwoWords;
+        return hasValidLength && hasAtLeastTwoWords && noSpecialChars && noConsecutiveCaps && notAbstractContent;
       })
-      .slice(0, 10); // Limit to 10 authors
+      .slice(0, 8); // Reduced limit to 8 authors
 
+    // If no authors found, explicitly set to empty array
+    if (metadata.authors.length === 0) {
+      metadata.authors = [];
+      console.log(`📝 No authors found - setting to empty array`);
+    } else {
     console.log(`📝 Extracted ${metadata.authors.length} authors: ${metadata.authors.join(', ')}`);
+    }
 
-    // Extract abstract - look for abstract section
+    // Enhanced abstract extraction - multiple patterns and strategies
     console.log(`🔍 Looking for abstract section...`);
+
     const abstractPatterns = [
-      /(?:^|\n)\s*abstract\s*[:\-]?\s*\n([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i,
-      /(?:^|\n)\s*abstract\s*[:\-]?\s*([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i,
-      /abstract\s*[:\-]?\s*([^]*?)(?:\n\s*(?:introduction|1\.|keywords|key\s*words|index\s*terms|i\.|1\s+introduction)|\n\s*[A-Z][^a-z]|\n\s*\d+\.)/i
+      // Pattern 1: Abstract followed by Introduction or Keywords
+      /(?:^|\n)\s*abstract\s*[:\-]?\s*\n?\s*([^]*?)(?:\n\s*(?:introduction|keywords|key\s*words|1\.?\s*introduction|1\s+introduction|methods?|background)|\n\s*[A-Z][^a-z]{3,}|\n\s*\d+\.)/i,
+      // Pattern 2: Abstract without section headers
+      /(?:^|\n)\s*abstract\s*[:\-]?\s*\n?\s*([^]*?)(?:\n\s*(?:introduction|keywords|key\s*words)|\n\s*[A-Z][^a-z]{3,})/i,
+      // Pattern 3: Abstract at the beginning of document
+      /^([^]*?)(?:\n\s*(?:introduction|keywords|key\s*words|1\.?\s*introduction)|\n\s*[A-Z][^a-z]{3,})/i,
+      // Pattern 4: Summary or Overview sections
+      /(?:^|\n)\s*(?:summary|overview)\s*[:\-]?\s*\n?\s*([^]*?)(?:\n\s*(?:introduction|keywords)|\n\s*[A-Z][^a-z]{3,})/i,
+      // Pattern 5: Abstract in different languages
+      /(?:^|\n)\s*(?:abstract|résumé|zusammenfassung|resumen)\s*[:\-]?\s*\n?\s*([^]*?)(?:\n\s*(?:introduction|keywords)|\n\s*[A-Z][^a-z]{3,})/i
     ];
 
+    let foundAbstract = false;
+
     for (const pattern of abstractPatterns) {
+      if (foundAbstract) break;
+
       const match = text.match(pattern);
       if (match && match[1]) {
         let abstract = match[1]
           .replace(/\s+/g, ' ')
           .trim();
         
-        // Clean up the abstract
+        // Enhanced cleaning
         abstract = abstract.replace(/^abstract\s*[:\-]?\s*/i, ''); // Remove "Abstract:" prefix
+        abstract = abstract.replace(/^(summary|overview|résumé|zusammenfassung|resumen)\s*[:\-]?\s*/i, '');
         abstract = abstract.replace(/\n\s*\n/g, ' '); // Replace multiple newlines with space
-        
-        if (abstract.length > 50) { // Only use if it's substantial
-          metadata.abstract = abstract.substring(0, 1000); // Limit abstract length
-          console.log(`📝 Extracted abstract (${metadata.abstract.length} chars): ${metadata.abstract.substring(0, 100)}...`);
-          break;
+        abstract = abstract.replace(/\s*\n\s*/g, ' '); // Replace single newlines with space
+
+        // Validate abstract content
+        if (abstract.length > 100 && abstract.length < 3000) {
+          // Check if it contains academic/abstract-like content
+          const academicIndicators = ['paper', 'study', 'research', 'method', 'result', 'conclusion', 'approach', 'system', 'model', 'algorithm', 'analysis', 'propose', 'present', 'develop', 'investigate', 'demonstrate'];
+          const hasAcademicContent = academicIndicators.some(word => abstract.toLowerCase().includes(word));
+
+          // Avoid sections that are clearly not abstracts
+          const nonAbstractIndicators = ['figure', 'table', 'equation', 'proof', 'theorem', 'lemma', 'definition', 'acknowledgment', 'reference'];
+          const hasNonAbstractContent = nonAbstractIndicators.some(word => abstract.toLowerCase().includes(word));
+
+          if (hasAcademicContent && !hasNonAbstractContent) {
+            metadata.abstract = abstract.substring(0, 1500); // Increased limit for better abstracts
+            console.log(`📝 Extracted abstract (${metadata.abstract.length} chars): ${metadata.abstract.substring(0, 120)}...`);
+            foundAbstract = true;
+          }
         }
       }
     }
 
-    // Fallback: If no abstract found, try a more aggressive approach
+    // Enhanced fallback abstract extraction
     if (!metadata.abstract) {
-      console.log(`🔍 No abstract found with standard patterns, trying fallback approach...`);
-      // Look for any substantial text block that might be an abstract
-      const textBlocks = text.split(/\n\s*\n/);
-      for (const block of textBlocks) {
-        const cleanBlock = block.trim();
-        if (cleanBlock.length > 100 && cleanBlock.length < 2000) {
-          // Check if it looks like an abstract (contains common abstract words)
-          const abstractWords = ['paper', 'study', 'research', 'method', 'result', 'conclusion', 'approach', 'system', 'model', 'algorithm'];
-          const hasAbstractWords = abstractWords.some(word => cleanBlock.toLowerCase().includes(word));
-          
-          if (hasAbstractWords && !cleanBlock.includes('@') && !cleanBlock.includes('University')) {
-            metadata.abstract = cleanBlock.substring(0, 1000);
-            console.log(`📝 Fallback abstract found: ${metadata.abstract.substring(0, 100)}...`);
+      console.log(`🔍 No abstract found with standard patterns, trying enhanced fallback approach...`);
+
+      // Strategy 1: Look for substantial paragraphs in the first part of the document
+      const firstPortion = text.substring(0, 3000); // First 3000 characters
+      const paragraphs = firstPortion.split(/\n\s*\n/).filter(p => p.trim().length > 200);
+
+      for (const paragraph of paragraphs) {
+        const cleanParagraph = paragraph.trim();
+
+        if (cleanParagraph.length > 200 && cleanParagraph.length < 2000) {
+          // Enhanced validation for abstract-like content
+          const academicWords = ['paper', 'study', 'research', 'method', 'result', 'conclusion', 'approach', 'system', 'model', 'algorithm', 'analysis', 'propose', 'present', 'develop', 'investigate', 'demonstrate', 'novel', 'effective', 'efficient', 'proposed'];
+          const hasAcademicWords = academicWords.some(word => cleanParagraph.toLowerCase().includes(word));
+
+          // Avoid non-abstract content
+          const skipWords = ['@', 'university', 'department', 'introduction', 'figure', 'table', 'equation', 'proof', 'acknowledgment', 'reference', 'bibliography'];
+          const shouldSkip = skipWords.some(word => cleanParagraph.toLowerCase().includes(word));
+
+          if (hasAcademicWords && !shouldSkip && /^[A-Z]/.test(cleanParagraph)) {
+            metadata.abstract = cleanParagraph.substring(0, 1500);
+            console.log(`📝 Enhanced fallback abstract found (${metadata.abstract.length} chars): ${metadata.abstract.substring(0, 120)}...`);
+            foundAbstract = true;
             break;
           }
         }
@@ -266,7 +351,8 @@ function extractMetadataFromPDFText(text, filename) {
     const venuePatterns = [
       /(?:^|\n)\s*([A-Z][^.!?]*?)\s*,\s*\d{4}/g,
       /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\(\d{4}\)/g,
-      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\d{4}/g
+      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\d{4}/g,
+      /(?:^|\n)\s*([A-Z][^.!?]*?)\s*\d{4}\s*:/g // Journal Name 2020:
     ];
 
     for (const pattern of venuePatterns) {
@@ -282,13 +368,90 @@ function extractMetadataFromPDFText(text, filename) {
       if (metadata.venue) break;
     }
 
+    // Enhanced link extraction - URLs, DOIs, arXiv IDs
+    console.log(`🔗 Extracting links from PDF text...`);
+
+    // Extract URLs
+    const urlPatterns = [
+      /https?:\/\/[^\s<>"']+/gi,
+      /www\.[^\s<>"']+/gi,
+      /arxiv\.org\/(?:abs|pdf)\/[^\s<>"']+/gi
+    ];
+
+    const foundUrls = new Set();
+    for (const pattern of urlPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const url = match[0].trim();
+        if (url.length > 10 && url.length < 500) {
+          foundUrls.add(url);
+        }
+      }
+    }
+
+    // Extract DOIs
+    const doiPatterns = [
+      /doi:\s*([^\s\n]+)/gi,
+      /doi\.org\/([^\s\n]+)/gi,
+      /(?:DOI|doi):\s*([^\s\n]+)/gi,
+      /10\.\d{4,5}\/[^\s\n]+/g // DOI format starting with 10.
+    ];
+
+    const foundDois = new Set();
+    for (const pattern of doiPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const doi = match[1] || match[0];
+        const cleanDoi = doi.replace(/[.,;]$/, '').trim();
+        if (cleanDoi.length > 10 && cleanDoi.length < 100) {
+          foundDois.add(cleanDoi);
+          // Also store in metadata.doi if not already set
+          if (!metadata.doi) {
+            metadata.doi = cleanDoi;
+          }
+        }
+      }
+    }
+
+    // Extract arXiv IDs
+    const arxivPatterns = [
+      /arxiv:?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+      /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+      /(\d{4}\.\d{4,5}(?:v\d+)?)/g // Just the ID pattern
+    ];
+
+    const foundArxivIds = new Set();
+    for (const pattern of arxivPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const arxivId = match[1] || match[0];
+        if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(arxivId)) {
+          foundArxivIds.add(arxivId);
+        }
+      }
+    }
+
+    // Store extracted links in metadata
+    metadata.links = [
+      ...Array.from(foundUrls).map(url => ({ type: 'url', value: url })),
+      ...Array.from(foundDois).map(doi => ({ type: 'doi', value: doi })),
+      ...Array.from(foundArxivIds).map(id => ({ type: 'arxiv', value: id, url: `https://arxiv.org/abs/${id}` }))
+    ];
+
+    console.log(`🔗 Extracted ${metadata.links.length} links:`, {
+      urls: foundUrls.size,
+      dois: foundDois.size,
+      arxivIds: foundArxivIds.size
+    });
+
     console.log(`✅ Metadata extraction complete:`, {
       title: metadata.title ? 'Found' : 'Not found',
       authors: metadata.authors.length,
       abstract: metadata.abstract ? 'Found' : 'Not found',
       year: metadata.year || 'Not found',
       doi: metadata.doi || 'Not found',
-      venue: metadata.venue || 'Not found'
+      venue: metadata.venue || 'Not found',
+      links: metadata.links.length
     });
 
   } catch (error) {
@@ -309,15 +472,32 @@ export function findRealReferenceSection(text) {
   console.log(`📊 Found citation numbers: [${Math.min(...allCitationNumbers) || 0}] to [${maxCitationNumber}] (Total: ${allCitationNumbers.length} unique)`);
 
   // Step 2: Look for sections with consecutive citation lists
-  // IMPROVED: Prioritize patterns that are more likely to be at the beginning
+  // ENHANCED: More comprehensive patterns for reference section detection
   const referencePatterns = [
-    { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography|BIBLIOGRAPHY)\s*(?:\n|$)/i, priority: 10 },
-    { pattern: /(?:\n|^)\s*\d+\.?\s*(?:REFERENCES?|Bibliography)\s*(?:\n|$)/i, priority: 8 },
-    { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography)\s*[:\.]\s*(?:\n|$)/i, priority: 6 },
-    { pattern: /(?:\n|^)\s*\[1\]\s+[A-Z]/i, priority: 4 }, // First citation pattern
-    // NEW: Look for patterns that indicate the start of a reference list
-    { pattern: /(?:\n|^)\s*(?:References|Bibliography)\s*\[1\]/i, priority: 12 }, // References [1] pattern
-    { pattern: /(?:\n|^)\s*1\.\s*\[1\]/i, priority: 11 }, // 1. [1] pattern
+    // High priority patterns - most likely to be reference sections
+    { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography|BIBLIOGRAPHY|References Cited|Literature Cited)\s*(?:\n|$)/i, priority: 15 },
+    { pattern: /(?:\n|^)\s*(?:References|Bibliography)\s*\[1\]/i, priority: 14 }, // References [1] pattern
+    { pattern: /(?:\n|^)\s*1\.\s*\[1\]/i, priority: 13 }, // 1. [1] pattern
+    { pattern: /(?:\n|^)\s*\d+\.?\s*(?:REFERENCES?|Bibliography)\s*(?:\n|$)/i, priority: 12 },
+    { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography)\s*[:\.]\s*(?:\n|$)/i, priority: 11 },
+
+    // Medium priority patterns
+    { pattern: /(?:\n|^)\s*\[1\]\s+[A-Z]/i, priority: 9 }, // First citation pattern
+    { pattern: /(?:\n|^)\s*1\.\s+[A-Z]/i, priority: 8 }, // 1. Author pattern
+    { pattern: /(?:\n|^)\s*(?:REFERENCES?|Bibliography)\s*List\s*(?:\n|$)/i, priority: 7 },
+
+    // Lower priority patterns - could be false positives
+    { pattern: /(?:\n|^)\s*Citations?\s*(?:\n|$)/i, priority: 5 },
+    { pattern: /(?:\n|^)\s*Works Cited\s*(?:\n|$)/i, priority: 5 },
+
+    // Additional patterns for different formats
+    { pattern: /(?:\n|^)\s*R\s*e\s*f\s*e\s*r\s*e\s*n\s*c\s*e\s*s?\s*(?:\n|$)/i, priority: 6 }, // Spaced out "REFERENCES"
+    { pattern: /(?:\n|^)\s*B\s*i\s*b\s*l\s*i\s*o\s*g\s*r\s*a\s*p\s*h\s*y\s*(?:\n|$)/i, priority: 6 }, // Spaced out "BIBLIOGRAPHY"
+
+    // International variations
+    { pattern: /(?:\n|^)\s*(?:LITERATUR|Literatur|Bibliografie|Bibliographie)\s*(?:\n|$)/i, priority: 8 }, // German, Dutch, French
+    { pattern: /(?:\n|^)\s*(?:REFERENCIAS|Referências)\s*(?:\n|$)/i, priority: 8 }, // Spanish, Portuguese
+    { pattern: /(?:\n|^)\s*(?:СПИСОК ЛИТЕРАТУРЫ|ЛИТЕРАТУРА)\s*(?:\n|$)/i, priority: 8 }, // Russian
   ];
 
   let bestCandidate = null;
@@ -375,24 +555,56 @@ export function findRealReferenceSection(text) {
 
 // Helper: Count valid citations in a section (not math formulas)
 function countValidCitationsInSection(text) {
-  const lines = text.split('\n').slice(0, 100); // Check first 100 lines
+  const lines = text.split('\n').slice(0, 150); // Check first 150 lines for better coverage
   let validCount = 0;
+  let consecutiveValidLines = 0;
+  const maxConsecutiveValid = 5; // Require at least 5 consecutive valid citation lines
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.length < 20) continue;
+    if (trimmed.length < 15) continue;
 
-    // Check if line contains citation number AND looks like real citation
-    const hasCitationNumber = /\[\d+\]/.test(trimmed);
+    // Enhanced validation for citation lines
+    const hasCitationNumber = /\[\d+\]/.test(trimmed) || /^\d+\./.test(trimmed) || /^\d+\)\s/.test(trimmed);
     const hasAuthorPattern = /[A-Z][a-z]+(?:\s+[A-Z][a-z]*\.?)*/i.test(trimmed);
     const hasYear = /\b(19|20)\d{2}\b/.test(trimmed);
-    const notMathFormula = !/^[^a-zA-Z]*[\d\s\+\-\*\/\(\)\[\]∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩α β γ δ ε θ λ μ π σ φ ψ ω]+[^a-zA-Z]*$/.test(trimmed);
+    const hasTitleIndicators = /"[^"]*"|'[^']*'/.test(trimmed) || /\b[A-Z][^.!?]*[.!?]$/.test(trimmed);
+    const hasAcademicKeywords = /\b(vol|pp|no|issue|journal|conference|proceedings|transactions|letters|review)\b/i.test(trimmed);
 
-    if (hasCitationNumber && (hasAuthorPattern || hasYear) && notMathFormula) {
+    // Exclude lines that are clearly not citations
+    const notMathFormula = !/^[^a-zA-Z]*[\d\s\+\-\*\/\(\)\[\]∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩α β γ δ ε θ λ μ π σ φ ψ ω=<>]+[^a-zA-Z]*$/.test(trimmed);
+    const notHeaderFooter = !/\b(page|fig|table|equation|section|chapter)\b/i.test(trimmed);
+    const notEmailUrl = !/@|http|www\.|\.com|\.org|\.edu/i.test(trimmed);
+
+    // A line is considered a valid citation if it has:
+    // 1. A citation number OR
+    // 2. Author pattern + (year OR title indicators OR academic keywords)
+    const isValidCitation = (
+      (hasCitationNumber && (hasAuthorPattern || hasYear || hasTitleIndicators)) ||
+      (!hasCitationNumber && hasAuthorPattern && (hasYear || hasTitleIndicators || hasAcademicKeywords))
+    ) && notMathFormula && notHeaderFooter && notEmailUrl;
+
+    if (isValidCitation) {
       validCount++;
+      consecutiveValidLines++;
+
+      // If we have enough consecutive valid lines, this is likely a reference section
+      if (consecutiveValidLines >= maxConsecutiveValid) {
+        console.log(`✅ Found ${consecutiveValidLines} consecutive valid citation lines - likely reference section`);
+        return validCount;
+      }
+    } else {
+      // Reset consecutive counter if we hit a non-citation line
+      consecutiveValidLines = 0;
+    }
+
+    // Safety check: if we've processed many lines without finding consecutive citations, stop
+    if (lines.indexOf(line) > 100 && consecutiveValidLines < 3) {
+      break;
     }
   }
 
+  console.log(`📊 Found ${validCount} total valid citation lines, ${consecutiveValidLines} consecutive`);
   return validCount;
 }
 
@@ -1892,13 +2104,80 @@ function extractVenueFromFootnote(text) {
 }
 
 function extractUrlFromFootnote(text) {
-  const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
-  return urlMatch ? urlMatch[1] : null;
+  // Enhanced URL extraction using comprehensive patterns
+  const urlPatterns = [
+    /https?:\/\/[^\s\n,)]+/g,
+    /arxiv\.org\/[^\s\n,)]+/g,
+    /doi\.org\/[^\s\n,)]+/g,
+    /semanticscholar\.org\/[^\s\n,)]+/g,
+    /scholar\.google\.com\/[^\s\n,)]+/g,
+    /ieee\.org\/[^\s\n,)]+/g,
+    /acm\.org\/[^\s\n,)]+/g,
+    /springer\.com\/[^\s\n,)]+/g,
+    /elsevier\.com\/[^\s\n,)]+/g,
+    /wiley\.com\/[^\s\n,)]+/g,
+    /nature\.com\/[^\s\n,)]+/g,
+    /science\.org\/[^\s\n,)]+/g,
+    /pnas\.org\/[^\s\n,)]+/g,
+    /jstor\.org\/[^\s\n,)]+/g,
+    /researchgate\.net\/[^\s\n,)]+/g,
+    /academia\.edu\/[^\s\n,)]+/g,
+    /dblp\.org\/[^\s\n,)]+/g,
+    /pubmed\.ncbi\.nlm\.nih\.gov\/[^\s\n,)]+/g,
+    /ncbi\.nlm\.nih\.gov\/[^\s\n,)]+/g,
+    /trai\.gov\.in\/[^\s\n,)]+/g,
+    /gov\.in\/[^\s\n,)]+/g,
+    /\.pdf/g
+  ];
+
+  for (const pattern of urlPatterns) {
+    const matches = [...text.matchAll(pattern)];
+    for (const match of matches) {
+      let url = match[0].trim();
+      // Clean up URL
+      url = url.replace(/[.,;)$]+$/, ''); // Remove trailing punctuation and parentheses
+      if (url.length > 10 && url.length < 500) {
+        console.log(`🔗 Found URL in footnote: ${url}`);
+        return url;
+      }
+    }
+  }
+  
+  return null;
 }
 
 function extractDoiFromFootnote(text) {
-  const doiMatch = text.match(/10\.\d+\/[^\s]+/);
-  return doiMatch ? doiMatch[0] : null;
+  // Enhanced DOI extraction using comprehensive patterns
+  const doiPatterns = [
+    /doi:\s*([^\s\n,)]+)/gi,
+    /doi\.org\/([^\s\n,)]+)/gi,
+    /(?:DOI|doi):\s*([^\s\n,)]+)/gi,
+    /10\.\d{4,5}\/[^\s\n,)]+/g // DOI format starting with 10.
+  ];
+
+  for (const pattern of doiPatterns) {
+    const matches = [...text.matchAll(pattern)];
+    for (const match of matches) {
+      let doi = match[1] || match[0];
+      const cleanDoi = doi.replace(/[.,;)$]+$/, '').trim();
+      
+      // Ensure DOI starts with "10." for proper formatting
+      let finalDoi = cleanDoi;
+      if (cleanDoi.startsWith('10.')) {
+        finalDoi = cleanDoi;
+      } else if (cleanDoi.match(/^\d{4,5}\//)) {
+        // If it's missing the "10." prefix, add it
+        finalDoi = `10.${cleanDoi}`;
+      }
+      
+      if (finalDoi.length > 10 && finalDoi.length < 100) {
+        console.log(`🔗 Found DOI in footnote: ${finalDoi}`);
+        return finalDoi;
+      }
+    }
+  }
+  
+  return null;
 }
 
 // Extract a specific citation by its number
@@ -1963,12 +2242,124 @@ function parseAdvancedCitation(citationNumber, text) {
   };
 
   try {
-    // Extract URL/DOI (highest confidence)
-    const urlMatch = text.match(/(https?:\/\/[^\s,]+)/);
-    if (urlMatch) citation.url = urlMatch[1];
+    // Enhanced URL extraction using comprehensive patterns from pdfCitationExtractor.js
+    const foundUrls = [];
+    const foundDois = [];
+    const foundArxivIds = [];
 
-    const doiMatch = text.match(/(?:doi:?\s*|DOI:?\s*)([^\s,]+)/i);
-    if (doiMatch) citation.doi = doiMatch[1];
+    // Comprehensive URL patterns for academic platforms
+    const urlPatterns = [
+      /https?:\/\/[^\s\n,)]+/g,
+      /arxiv\.org\/[^\s\n,)]+/g,
+      /doi\.org\/[^\s\n,)]+/g,
+      /semanticscholar\.org\/[^\s\n,)]+/g,
+      /scholar\.google\.com\/[^\s\n,)]+/g,
+      /ieee\.org\/[^\s\n,)]+/g,
+      /acm\.org\/[^\s\n,)]+/g,
+      /springer\.com\/[^\s\n,)]+/g,
+      /elsevier\.com\/[^\s\n,)]+/g,
+      /wiley\.com\/[^\s\n,)]+/g,
+      /nature\.com\/[^\s\n,)]+/g,
+      /science\.org\/[^\s\n,)]+/g,
+      /pnas\.org\/[^\s\n,)]+/g,
+      /jstor\.org\/[^\s\n,)]+/g,
+      /researchgate\.net\/[^\s\n,)]+/g,
+      /academia\.edu\/[^\s\n,)]+/g,
+      /dblp\.org\/[^\s\n,)]+/g,
+      /pubmed\.ncbi\.nlm\.nih\.gov\/[^\s\n,)]+/g,
+      /ncbi\.nlm\.nih\.gov\/[^\s\n,)]+/g,
+      /trai\.gov\.in\/[^\s\n,)]+/g,
+      /gov\.in\/[^\s\n,)]+/g,
+      /\.pdf/g
+    ];
+
+    for (const pattern of urlPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        let url = match[0].trim();
+        // Clean up URL
+        url = url.replace(/[.,;)$]+$/, ''); // Remove trailing punctuation and parentheses
+        if (url.length > 10 && url.length < 500) {
+          foundUrls.push(url);
+        }
+      }
+    }
+
+    // Extract DOIs from the citation text
+    const doiPatterns = [
+      /doi:\s*([^\s\n,)]+)/gi,
+      /doi\.org\/([^\s\n,)]+)/gi,
+      /(?:DOI|doi):\s*([^\s\n,)]+)/gi,
+      /10\.\d{4,5}\/[^\s\n,)]+/g // DOI format starting with 10.
+    ];
+
+    for (const pattern of doiPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        let doi = match[1] || match[0];
+        const cleanDoi = doi.replace(/[.,;)$]+$/, '').trim();
+        
+        // Ensure DOI starts with "10." for proper formatting
+        let finalDoi = cleanDoi;
+        if (cleanDoi.startsWith('10.')) {
+          finalDoi = cleanDoi;
+        } else if (cleanDoi.match(/^\d{4,5}\//)) {
+          // If it's missing the "10." prefix, add it
+          finalDoi = `10.${cleanDoi}`;
+        }
+        
+        if (finalDoi.length > 10 && finalDoi.length < 100) {
+          foundDois.push(finalDoi);
+          console.log(`🔗 Found DOI: ${finalDoi}`);
+        }
+      }
+    }
+
+    // Extract arXiv IDs from the citation text
+    const arxivPatterns = [
+      /arxiv:?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+      /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+      /(\d{4}\.\d{4,5}(?:v\d+)?)/g // Just the ID pattern
+    ];
+
+    for (const pattern of arxivPatterns) {
+      const matches = [...text.matchAll(pattern)];
+      for (const match of matches) {
+        const arxivId = match[1] || match[0];
+        if (/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(arxivId)) {
+          foundArxivIds.push(arxivId);
+        }
+      }
+    }
+
+    // Prioritize URLs: arXiv > DOI > other URLs
+    if (foundArxivIds.length > 0) {
+      citation.url = `https://arxiv.org/abs/${foundArxivIds[0]}`;
+      citation.arxivId = foundArxivIds[0];
+    } else if (foundDois.length > 0) {
+      // Ensure DOI URL uses proper format: https://doi.org/10.xxxxx
+      const doi = foundDois[0];
+      citation.url = `https://doi.org/${doi}`;
+      citation.doi = doi;
+      console.log(`🔗 Constructed DOI URL: ${citation.url}`);
+    } else if (foundUrls.length > 0) {
+      citation.url = foundUrls[0];
+    }
+
+    // Store all found links for comprehensive access
+    citation.links = {
+      urls: foundUrls,
+      dois: foundDois,
+      arxivIds: foundArxivIds
+    };
+
+    console.log(`🔗 Enhanced URL extraction for citation ${citationNumber}:`, {
+      foundUrls: foundUrls.length,
+      foundDois: foundDois.length,
+      foundArxivIds: foundArxivIds.length,
+      finalUrl: citation.url,
+      links: citation.links
+    });
 
     // Extract year (4-digit)
     const yearMatch = text.match(/\b(19|20)\d{2}\b/);
@@ -3080,7 +3471,38 @@ async function enrichCitationsWithMetadata(citations) {
 
   // For now, just add IDs and clean up the data
   // In a full implementation, you'd call external APIs to get more metadata
-  const enriched = citations.map((citation, index) => ({
+  const enriched = citations.map((citation, index) => {
+    // Preserve extracted URLs and links
+    let finalUrl = null;
+    let links = null;
+    
+    // Priority 1: Use extracted URL from citation processing
+    if (citation.url) {
+      finalUrl = citation.url;
+      console.log(`🔗 Preserving extracted URL for citation ${index + 1}: ${finalUrl}`);
+    }
+    // Priority 2: Use arxivId to construct URL
+    else if (citation.arxivId) {
+      finalUrl = `https://arxiv.org/abs/${citation.arxivId}`;
+      console.log(`🔗 Using arXiv URL for citation ${index + 1}: ${finalUrl}`);
+    }
+    
+    // Preserve extracted links if available
+    if (citation.links) {
+      links = citation.links;
+      console.log(`🔗 Preserving extracted links for citation ${index + 1}:`, links);
+    }
+    
+    // If we have a URL but no links object, create one
+    if (finalUrl && !links) {
+      links = {
+        urls: [finalUrl],
+        dois: citation.doi ? [citation.doi] : [],
+        arxivIds: citation.arxivId ? [citation.arxivId] : []
+      };
+    }
+    
+    const enrichedCitation = {
     id: `citation-${index + 1}`,
     title: citation.title || 'Unknown Title',
     authors: Array.isArray(citation.authors) ? citation.authors : [],
@@ -3090,9 +3512,20 @@ async function enrichCitationsWithMetadata(citations) {
     context: citation.context || '',
     arxivId: citation.arxivId || null,
     doi: citation.doi || null,
-    url: citation.arxivId ? `https://arxiv.org/abs/${citation.arxivId}` : null,
+      url: finalUrl,
+      links: links,
     enrichedAt: new Date().toISOString()
-  }));
+    };
+    
+    console.log(`🔍 Enriched citation ${index + 1}:`, {
+      id: enrichedCitation.id,
+      title: enrichedCitation.title,
+      url: enrichedCitation.url,
+      links: enrichedCitation.links
+    });
+    
+    return enrichedCitation;
+  });
 
   console.log(`✅ Enriched ${enriched.length} citations`);
   return enriched;
@@ -3528,8 +3961,31 @@ export async function buildCitationTreeFromContent(paperInput) {
       abstract: extractedMetadata.abstract || paperMetadata.abstract,
       year: extractedMetadata.year || paperMetadata.year,
       doi: extractedMetadata.doi,
-      venue: extractedMetadata.venue
-    };
+      venue: extractedMetadata.venue,
+    // Include extracted links
+    links: extractedMetadata.links || null
+  };
+  
+  // Debug logging for extracted metadata
+  console.log(`🔍 DEBUG: Extracted metadata from PDF:`, {
+    title: extractedMetadata.title,
+    authors: extractedMetadata.authors,
+    abstract: extractedMetadata.abstract ? extractedMetadata.abstract.substring(0, 100) + "..." : "No abstract",
+    year: extractedMetadata.year,
+    doi: extractedMetadata.doi,
+    venue: extractedMetadata.venue,
+    links: extractedMetadata.links
+  });
+  
+  console.log(`🔍 DEBUG: Final paperMetadata:`, {
+    title: paperMetadata.title,
+    authors: paperMetadata.authors,
+    abstract: paperMetadata.abstract ? paperMetadata.abstract.substring(0, 100) + "..." : "No abstract",
+    year: paperMetadata.year,
+    doi: paperMetadata.doi,
+    venue: paperMetadata.venue,
+    links: paperMetadata.links
+  });
     
     // Update title if we found a better one
     if (extractedMetadata.title && extractedMetadata.title !== paperMetadata.title) {
@@ -3687,6 +4143,10 @@ export async function buildCitationTreeFromContent(paperInput) {
     // PDF upload specific metadata
     filename: paperMetadata.filename || null,
     uploadType: paperMetadata.type || 'arxiv',
+    // Mark as parent paper so it can be selected in UI
+    isParent: true,
+    // Include extracted links if available
+    links: paperMetadata.links || null,
     metadata: {
       totalCitations: citationsWithRelationships.length,
       expectedCitations: referenceData.expectedCitations,
@@ -3718,6 +4178,18 @@ export async function buildCitationTreeFromContent(paperInput) {
       }
     }
   };
+
+  // Debug logging for final citation tree
+  console.log(`🔍 DEBUG: Final citation tree object:`, {
+    id: citationTree.id,
+    title: citationTree.title,
+    authors: citationTree.authors,
+    abstract: citationTree.abstract ? citationTree.abstract.substring(0, 100) + "..." : "No abstract",
+    year: citationTree.year,
+    isParent: citationTree.isParent,
+    links: citationTree.links,
+    childrenCount: citationTree.children.length
+  });
 
   console.log(`✅ Citation tree generated with ${citationTree.children?.length || 0} citations`);
   return citationTree;

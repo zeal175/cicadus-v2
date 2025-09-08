@@ -138,10 +138,107 @@ const formatCitation = (paper, format) => {
     day: 'numeric' 
   })
 
-  // Determine source and URL based on paper type
+  // Determine source and URL based on paper type and extracted links
   const isPDF = isPDFUpload(paper)
-  const source = isPDF ? (paper.venue || 'Unpublished manuscript') : 'arXiv'
-  const sourceUrl = isPDF ? (paper.url || '#') : (arxivId ? `https://arxiv.org/abs/${arxivId}` : `https://arxiv.org/abs/${year}.xxxxx`)
+  
+  // Enhanced URL extraction - prioritize extracted links
+  const getBestUrl = (paper) => {
+    console.log("🔍 DEBUG: getBestUrl called with paper:", {
+      id: paper.id,
+      title: paper.title,
+      url: paper.url,
+      doi: paper.doi,
+      links: paper.links
+    });
+
+    // First, check if paper has extracted links
+    if (paper.links) {
+      console.log("🔍 Found paper.links:", paper.links);
+      
+      // Prioritize arXiv URLs
+      if (paper.links.arxivIds && paper.links.arxivIds.length > 0) {
+        const arxivUrl = `https://arxiv.org/abs/${paper.links.arxivIds[0]}`;
+        console.log("🔍 Using arXiv URL:", arxivUrl);
+        return arxivUrl;
+      }
+      // Then DOI URLs
+      if (paper.links.dois && paper.links.dois.length > 0) {
+        const doiUrl = `https://doi.org/${paper.links.dois[0]}`;
+        console.log("🔍 Using DOI URL:", doiUrl);
+        return doiUrl;
+      }
+      // Then other URLs (prioritize PDF URLs and academic URLs)
+      if (paper.links.urls && paper.links.urls.length > 0) {
+        // Look for PDF URLs first
+        const pdfUrl = paper.links.urls.find(url => url.includes('.pdf'));
+        if (pdfUrl) {
+          console.log("🔍 Using PDF URL:", pdfUrl);
+          return pdfUrl;
+        }
+        // Then use the first available URL
+        console.log("🔍 Using first available URL:", paper.links.urls[0]);
+        return paper.links.urls[0];
+      }
+    }
+    
+    // Fallback to existing URL logic
+    if (paper.url && paper.url !== '#') {
+      console.log("🔍 Using fallback paper.url:", paper.url);
+      return paper.url;
+    }
+    
+    // For arXiv papers, construct URL
+    if (arxivId) {
+      const constructedArxivUrl = `https://arxiv.org/abs/${arxivId}`;
+      console.log("🔍 Using constructed arXiv URL:", constructedArxivUrl);
+      return constructedArxivUrl;
+    }
+    
+    // For PDF uploads, try to construct URL from DOI
+    if (paper.doi) {
+      const constructedDoiUrl = `https://doi.org/${paper.doi}`;
+      console.log("🔍 Using constructed DOI URL:", constructedDoiUrl);
+      return constructedDoiUrl;
+    }
+    
+    console.log("🔍 No URL found, returning #");
+    return '#'
+  }
+  
+  const sourceUrl = getBestUrl(paper)
+  
+  // Enhanced source determination based on extracted links
+  const getSource = (paper, isPDF) => {
+    if (isPDF) {
+      // For PDF uploads, try to determine source from URL or venue
+      if (paper.links && paper.links.urls && paper.links.urls.length > 0) {
+        const url = paper.links.urls[0];
+        // Extract domain from URL for source
+        try {
+          const domain = new URL(url).hostname;
+          if (domain.includes('trai.gov.in')) return 'TRAI';
+          if (domain.includes('arxiv.org')) return 'arXiv';
+          if (domain.includes('ieee.org')) return 'IEEE';
+          if (domain.includes('acm.org')) return 'ACM';
+          if (domain.includes('springer.com')) return 'Springer';
+          if (domain.includes('elsevier.com')) return 'Elsevier';
+          if (domain.includes('wiley.com')) return 'Wiley';
+          if (domain.includes('nature.com')) return 'Nature';
+          if (domain.includes('science.org')) return 'Science';
+          if (domain.includes('pnas.org')) return 'PNAS';
+          if (domain.includes('jstor.org')) return 'JSTOR';
+          return domain;
+        } catch (e) {
+          // If URL parsing fails, use venue or fallback
+        }
+      }
+      return paper.venue || 'Unpublished manuscript';
+    } else {
+      return 'arXiv';
+    }
+  };
+  
+  const source = getSource(paper, isPDF);
   const referenceId = isPDF ? (paper.doi || paper.filename || paper.id) : (arxivId || `${year}.xxxxx`)
 
   switch (format) {
@@ -157,10 +254,27 @@ const formatCitation = (paper, format) => {
       // APA 7th edition: Author, A. A. (Year). Title in sentence case. Source. URL
       const sentenceCaseTitle = title.charAt(0).toUpperCase() + title.slice(1).toLowerCase()
       if (isPDF) {
-        const pdfReference = paper.doi ? `DOI: ${paper.doi}` : (paper.filename || 'Unpublished manuscript')
+        // Enhanced DOI/URL handling for PDF uploads
+        let pdfReference = 'Unpublished manuscript'
+        if (paper.doi) {
+          pdfReference = `DOI: ${paper.doi}`
+        } else if (paper.links && paper.links.dois && paper.links.dois.length > 0) {
+          pdfReference = `DOI: ${paper.links.dois[0]}`
+        } else if (paper.filename) {
+          pdfReference = paper.filename
+        } else if (paper.links && paper.links.urls && paper.links.urls.length > 0) {
+          // Use the actual URL as reference if no DOI or filename
+          pdfReference = paper.links.urls[0]
+        }
         return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>${source}</i> ${pdfReference}. ${sourceUrl}`
       } else {
-        const arxivReference = arxivId ? `arXiv:${arxivId}` : `${year}.xxxxx`
+        // Enhanced arXiv reference handling
+        let arxivReference = `${year}.xxxxx`
+        if (arxivId) {
+          arxivReference = `arXiv:${arxivId}`
+        } else if (paper.links && paper.links.arxivIds && paper.links.arxivIds.length > 0) {
+          arxivReference = `arXiv:${paper.links.arxivIds[0]}`
+        }
         return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>arXiv preprint</i> ${arxivReference}. ${sourceUrl}`
       }
     
@@ -178,18 +292,33 @@ const formatCitation = (paper, format) => {
       }
     
     case 'BibTeX':
-      // Standard BibTeX format
+      // Standard BibTeX format with enhanced URL/DOI handling
       const key = (authors[0] ? authors[0].split(' ').pop().toLowerCase() : 'unknown') + year + 'hash'
       if (isPDF) {
+        // Enhanced DOI handling for PDF uploads
+        let doiField = ''
+        if (paper.doi) {
+          doiField = `,\n  doi={${paper.doi}}`
+        } else if (paper.links && paper.links.dois && paper.links.dois.length > 0) {
+          doiField = `,\n  doi={${paper.links.dois[0]}}`
+        }
+        
         return `@misc{${key},
   title={${title}},
   author={${formattedAuthors}},
   year={${year}},
   note={${source}},
-  url={${sourceUrl}}${paper.doi ? `,\n  doi={${paper.doi}}` : ''}
+  url={${sourceUrl}}${doiField}
 }`
       } else {
-        const eprintValue = arxivId || `${year}.xxxxx`
+        // Enhanced arXiv handling
+        let eprintValue = `${year}.xxxxx`
+        if (arxivId) {
+          eprintValue = arxivId
+        } else if (paper.links && paper.links.arxivIds && paper.links.arxivIds.length > 0) {
+          eprintValue = paper.links.arxivIds[0]
+        }
+        
         return `@misc{${key},
   title={${title}},
   author={${formattedAuthors}},
@@ -223,6 +352,8 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     abstract: paper.abstract ? paper.abstract.substring(0, 50) + "..." : "No abstract",
     year: paper.year,
     url: paper.url,
+    doi: paper.doi,
+    links: paper.links, // Log the extracted links
     isParent: paper.isParent,
     relationship: paper.relationship
   });
@@ -253,38 +384,85 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
       // First click: expand the bookmark
       setBookmarkExpanded(true)
     } else {
-      // Second click: open the paper
-      if (paper.url && paper.url !== "#") {
-        // Extract arXiv ID and construct PDF URL
-        const extractArxivId = (paper) => {
-          // Check if paper.id is already an arXiv ID
-          if (paper.id && /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
-            return paper.id
-          }
-          
-          // Check for arXiv ID in URL
-          if (paper.url) {
-            const arxivMatch = paper.url.match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/)
-            if (arxivMatch) {
-              return arxivMatch[1]
+      // Second click: open the paper using extracted links
+      const getVisitUrl = (paper) => {
+        console.log("🔍 DEBUG: handleBookmarkClick - getting visit URL for paper:", {
+          id: paper.id,
+          title: paper.title,
+          url: paper.url,
+          links: paper.links
+        });
+
+        // First, check if paper has extracted links
+        if (paper.links) {
+          // Prioritize PDF URLs for direct access
+          if (paper.links.urls && paper.links.urls.length > 0) {
+            const pdfUrl = paper.links.urls.find(url => url.includes('.pdf'));
+            if (pdfUrl) {
+              console.log("🔍 Using extracted PDF URL for visit:", pdfUrl);
+              return pdfUrl;
             }
+            // Use first available URL
+            console.log("🔍 Using first extracted URL for visit:", paper.links.urls[0]);
+            return paper.links.urls[0];
           }
-          
-          // Check if paper.id contains arXiv ID
-          if (paper.id) {
-            const idMatch = paper.id.match(/(\d{4}\.\d{4,5}(?:v\d+)?)/)
-            if (idMatch) {
-              return idMatch[1]
-            }
+          // Then arXiv URLs
+          if (paper.links.arxivIds && paper.links.arxivIds.length > 0) {
+            const arxivUrl = `https://arxiv.org/pdf/${paper.links.arxivIds[0]}.pdf`;
+            console.log("🔍 Using extracted arXiv URL for visit:", arxivUrl);
+            return arxivUrl;
           }
-          
-          return null
+          // Then DOI URLs
+          if (paper.links.dois && paper.links.dois.length > 0) {
+            const doiUrl = `https://doi.org/${paper.links.dois[0]}`;
+            console.log("🔍 Using extracted DOI URL for visit:", doiUrl);
+            return doiUrl;
+          }
         }
         
-        const arxivId = extractArxivId(paper)
-        const pdfUrl = arxivId ? `https://arxiv.org/pdf/${arxivId}` : paper.url
+        // Fallback to existing logic
+        if (paper.url && paper.url !== "#") {
+          // Extract arXiv ID and construct PDF URL
+          const extractArxivId = (paper) => {
+            // Check if paper.id is already an arXiv ID
+            if (paper.id && /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(paper.id)) {
+              return paper.id
+            }
+            
+            // Check for arXiv ID in URL
+            if (paper.url) {
+              const arxivMatch = paper.url.match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/)
+              if (arxivMatch) {
+                return arxivMatch[1]
+              }
+            }
+            
+            // Check if paper.id contains arXiv ID
+            if (paper.id) {
+              const idMatch = paper.id.match(/(\d{4}\.\d{4,5}(?:v\d+)?)/)
+              if (idMatch) {
+                return idMatch[1]
+              }
+            }
+            
+            return null
+          }
+          
+          const arxivId = extractArxivId(paper)
+          const pdfUrl = arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : paper.url
+          console.log("🔍 Using fallback URL for visit:", pdfUrl);
+          return pdfUrl;
+        }
         
-        window.open(pdfUrl, "_blank")
+        console.log("🔍 No URL found for visit");
+        return null;
+      };
+      
+      const visitUrl = getVisitUrl(paper);
+      if (visitUrl) {
+        window.open(visitUrl, "_blank");
+      } else {
+        console.warn("No URL available to visit paper");
       }
     }
   }
@@ -367,13 +545,29 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
         <div className="p-6 space-y-4">
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
-            <p className="text-sm text-gray-300">{authorsString} ({paper.year})</p>
+            <p className="text-sm text-gray-300">
+              {authorsString || "No authors found"} {paper.year ? `(${paper.year})` : "(No year)"}
+            </p>
           </div>
           
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Abstract</h3>
             <div className="bg-black/20 p-4 rounded-lg text-sm text-gray-300 max-h-60 overflow-y-auto">
-              {paper.abstract || "No abstract available."}
+              {(() => {
+                console.log("🔍 DEBUG: Abstract display check:", {
+                  hasAbstract: !!paper.abstract,
+                  abstractType: typeof paper.abstract,
+                  abstractLength: paper.abstract ? paper.abstract.length : 0,
+                  abstractPreview: paper.abstract ? paper.abstract.substring(0, 100) + "..." : "No abstract",
+                  abstractTrimmed: paper.abstract ? paper.abstract.trim() : "No abstract"
+                });
+                
+                if (paper.abstract && paper.abstract.trim()) {
+                  return paper.abstract;
+                } else {
+                  return "No abstract available.";
+                }
+              })()}
             </div>
           </div>
 

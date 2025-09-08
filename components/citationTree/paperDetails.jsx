@@ -1,4 +1,4 @@
-import { FileText, Download, Share2, Route } from "lucide-react"
+import { FileText, Download, Share2, Route, ExternalLink, Link as LinkIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -13,8 +13,52 @@ function getRelationshipDescription(relationship) {
     "application": "Demonstrates practical uses or implementations related to the main paper.",
     "extension": "Builds upon or extends the concepts presented in the main paper.",
   };
-  
+
   return descriptions[relationship] || "Related to the main paper in various aspects.";
+}
+
+// Helper function to generate paper links
+function getPaperLinks(paper) {
+  const links = [];
+
+  // DOI link
+  if (paper.doi) {
+    if (paper.doi.startsWith('http')) {
+      links.push({ type: 'DOI', url: paper.doi, label: 'View on Publisher' });
+    } else {
+      links.push({ type: 'DOI', url: `https://doi.org/${paper.doi}`, label: 'View on DOI' });
+    }
+  }
+
+  // arXiv link (if available)
+  if (paper.url && paper.url.includes('arxiv.org')) {
+    links.push({ type: 'arXiv', url: paper.url, label: 'View on arXiv' });
+  }
+
+  // Semantic Scholar link (if DOI exists)
+  if (paper.doi) {
+    const semanticScholarUrl = paper.doi.startsWith('http')
+      ? `https://www.semanticscholar.org/search?q=${encodeURIComponent(paper.doi)}`
+      : `https://www.semanticscholar.org/search?q=${encodeURIComponent(paper.doi)}`;
+    links.push({ type: 'Semantic Scholar', url: semanticScholarUrl, label: 'View on Semantic Scholar' });
+  }
+
+  // Google Scholar link
+  const googleScholarUrl = `https://scholar.google.com/scholar?q=${encodeURIComponent(paper.title || '')}`;
+  links.push({ type: 'Google Scholar', url: googleScholarUrl, label: 'Search on Google Scholar' });
+
+  return links;
+}
+
+// Helper function to get paper URL for PDF download
+function getPaperPdfUrl(paper) {
+  if (paper.url && paper.url.includes('arxiv.org')) {
+    return paper.url.replace('/abs/', '/pdf/') + '.pdf';
+  }
+  if (paper.doi) {
+    return `https://doi.org/${paper.doi}`;
+  }
+  return null;
 }
 
 export default function PaperDetails({ paper }) {
@@ -48,9 +92,13 @@ export default function PaperDetails({ paper }) {
         <TabsContent value="details" className="mt-4 space-y-4">
           <div>
             <h2 className="text-lg font-medium text-white">{paper.title}</h2>
-            <p className="text-sm text-gray-400 mt-1">{paper.authors}</p>
+            <p className="text-sm text-gray-400 mt-1">
+              {paper.authors && paper.authors.length > 0 ? paper.authors : "No authors found"}
+            </p>
             <div className="flex items-center gap-2 mt-2 flex-wrap">
-              <Badge className="bg-gray-800 text-gray-300 hover:bg-gray-700">{paper.year}</Badge>
+              <Badge className="bg-gray-800 text-gray-300 hover:bg-gray-700">
+                {paper.year || "No year"}
+              </Badge>
               <Badge variant="outline" className="text-emerald-400 border-emerald-900">
                 {paper.citations} citations
               </Badge>
@@ -79,9 +127,46 @@ export default function PaperDetails({ paper }) {
             <p className="text-sm text-gray-300">{paper.journal}</p>
           </div>
 
+          {paper.doi && (
+            <div className="space-y-2">
+              <div className="text-xs text-gray-500 uppercase">DOI</div>
+              <div className="flex items-center gap-2">
+                <p className="text-sm text-gray-300 flex-1">{paper.doi}</p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 w-6 p-0 text-blue-400 hover:text-blue-300"
+                  onClick={() => window.open(paper.doi.startsWith('http') ? paper.doi : `https://doi.org/${paper.doi}`, '_blank')}
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Links Section */}
           <div className="space-y-2">
-            <div className="text-xs text-gray-500 uppercase">DOI</div>
-            <p className="text-sm text-gray-300">{paper.doi}</p>
+            <div className="text-xs text-gray-500 uppercase flex items-center gap-1">
+              <LinkIcon className="h-3 w-3" />
+              Links
+            </div>
+            <div className="space-y-1">
+              {getPaperLinks(paper).map((link, index) => (
+                <Button
+                  key={index}
+                  variant="ghost"
+                  size="sm"
+                  className="w-full justify-start text-xs text-blue-400 hover:text-blue-300 hover:bg-gray-800/50 p-2 h-8"
+                  onClick={() => window.open(link.url, '_blank')}
+                >
+                  <ExternalLink className="h-3 w-3 mr-2 flex-shrink-0" />
+                  <span className="truncate">{link.label}</span>
+                  <Badge variant="outline" className="ml-auto text-xs py-0 px-1 h-4 border-gray-600 text-gray-400">
+                    {link.type}
+                  </Badge>
+                </Button>
+              ))}
+            </div>
           </div>
           
           {paper.relationship && (
@@ -110,9 +195,16 @@ export default function PaperDetails({ paper }) {
           )}
 
           <div className="pt-4 flex gap-2">
-            <Button variant="outline" size="sm" className="border-gray-700 bg-gray-800 hover:bg-gray-700 text-xs">
-              <Download className="h-3.5 w-3.5 mr-1" /> Download PDF
-            </Button>
+            {getPaperPdfUrl(paper) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-gray-700 bg-gray-800 hover:bg-gray-700 text-xs"
+                onClick={() => window.open(getPaperPdfUrl(paper), '_blank')}
+              >
+                <Download className="h-3.5 w-3.5 mr-1" /> Download PDF
+              </Button>
+            )}
             <Button variant="outline" size="sm" className="border-gray-700 bg-gray-800 hover:bg-gray-700 text-xs">
               <Share2 className="h-3.5 w-3.5 mr-1" /> Share
             </Button>
@@ -121,7 +213,9 @@ export default function PaperDetails({ paper }) {
 
         <TabsContent value="abstract" className="mt-4">
           <div className="text-xs text-gray-500 uppercase mb-2">Abstract</div>
-          <p className="text-sm text-gray-300 leading-relaxed">{paper.abstract}</p>
+          <p className="text-sm text-gray-300 leading-relaxed">
+            {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
+          </p>
         </TabsContent>
 
         <TabsContent value="metrics" className="mt-4">
