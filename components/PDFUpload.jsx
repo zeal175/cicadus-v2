@@ -421,56 +421,6 @@ export default function PDFUpload({ onTreeGenerated, className }) {
           )}
         </div>
 
-        {/* Extracted Metadata Display */}
-        {extractedMetadata && (
-          <div className="space-y-3 p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border">
-            <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
-              📄 Extracted Information
-            </h4>
-
-            {extractedMetadata.authors && extractedMetadata.authors.length > 0 && (
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-600 dark:text-gray-400">Authors</Label>
-                <div className="text-sm text-gray-800 dark:text-gray-200">
-                  {extractedMetadata.authors.join(', ')}
-                </div>
-              </div>
-            )}
-
-            {extractedMetadata.abstract && (
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-600 dark:text-gray-400">Abstract</Label>
-                <div className="text-sm text-gray-800 dark:text-gray-200 line-clamp-3">
-                  {extractedMetadata.abstract}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-4 text-xs">
-              {extractedMetadata.year && (
-                <div>
-                  <Label className="text-gray-600 dark:text-gray-400">Year</Label>
-                  <div className="text-gray-800 dark:text-gray-200">{extractedMetadata.year}</div>
-                </div>
-              )}
-              {extractedMetadata.doi && (
-                <div>
-                  <Label className="text-gray-600 dark:text-gray-400">DOI</Label>
-                  <div className="text-gray-800 dark:text-gray-200 truncate">{extractedMetadata.doi}</div>
-                </div>
-              )}
-            </div>
-
-            {extractedMetadata.links && extractedMetadata.links.length > 0 && (
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-600 dark:text-gray-400">Links Found</Label>
-                <div className="text-xs text-gray-600 dark:text-gray-400">
-                  {extractedMetadata.links.length} links extracted
-                </div>
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Job Status Display */}
         {jobStatus && (
