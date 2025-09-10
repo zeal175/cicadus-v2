@@ -286,6 +286,10 @@ export function AuthProvider({ children }) {
       try {
         // Clear any cached auth data before starting OAuth to ensure clean state
         sessionStorage.removeItem('cachedUser');
+        localStorage.removeItem('lastHandledUserId');
+        
+        // Force clear Supabase client cache by creating a fresh instance
+        const freshSupabase = createClientComponentClient();
         
         const redirectTo = getOAuthRedirectUrl();
       
@@ -296,7 +300,7 @@ export function AuthProvider({ children }) {
           currentUrl: typeof window !== 'undefined' ? window.location.href : 'server-side',
         });
       
-        const result = await supabase.auth.signInWithOAuth({
+        const result = await freshSupabase.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo,
