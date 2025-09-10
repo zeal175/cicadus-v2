@@ -285,13 +285,15 @@ export function AuthProvider({ children }) {
     signInWithGoogle: async () => {
       try {
         // Clear any cached auth data before starting OAuth to ensure clean state
-        sessionStorage.removeItem('cachedUser');
-        localStorage.removeItem('lastHandledUserId');
+        sessionStorage.clear();
+        localStorage.clear();
         
         // Force clear Supabase client cache by creating a fresh instance
         const freshSupabase = createClientComponentClient();
         
         const redirectTo = getOAuthRedirectUrl();
+        
+        console.log('🧹 Cleared all caches and using redirect URL:', redirectTo);
       
         console.log('🔁 Starting Google OAuth with:', {
           redirectTo,
@@ -299,6 +301,10 @@ export function AuthProvider({ children }) {
           provider: 'google',
           currentUrl: typeof window !== 'undefined' ? window.location.href : 'server-side',
         });
+        
+        // Log the actual OAuth URL that will be generated
+        console.log('🔗 OAuth URL will redirect to:', redirectTo);
+        console.log('🌐 Current window location:', window.location.href);
       
         const result = await freshSupabase.auth.signInWithOAuth({
           provider: 'google',

@@ -323,64 +323,87 @@ export default function PDFUpload({ onTreeGenerated, className }) {
   }
 
   return (
-    <Card className={cn("w-full max-w-2xl mx-auto", className)}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FileText className="h-5 w-5" />
-          Upload PDF for Citation Tree
-        </CardTitle>
-        <CardDescription>
-          Upload your own PDF to generate a citation tree. The system will extract and analyze all citations in the document.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* File Upload Area */}
-        <div className="space-y-2">
-          <Label htmlFor="pdf-upload">PDF File</Label>
+    <div className={cn("w-full max-w-2xl mx-auto", className)}>
+      {/* Generating Overlay */}
+      {isUploading && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-[#2a2a2a] border border-[#404040] rounded-lg p-8 max-w-md mx-4">
+            <div className="text-center space-y-4">
+              <h3 className="text-xl font-semibold text-white">Generating</h3>
+              <div className="w-full bg-gray-700 rounded-full h-2">
+                <div 
+                  className="bg-[#7AB627] h-2 rounded-full transition-all duration-300"
+                  style={{ 
+                    width: jobStatus.includes('complete') ? '100%' : 
+                           jobStatus.includes('processing') ? '60%' : 
+                           jobStatus.includes('pending') ? '20%' : '10%'
+                  }}
+                />
+              </div>
+              <p className="text-sm text-gray-400">This may take a few minutes</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Upload Modal */}
+      <div className="bg-[#2a2a2a] border border-[#404040] rounded-lg p-8">
+        <div className="text-center space-y-6">
+          {/* Header */}
+          <div className="space-y-2">
+            <h2 className="text-2xl font-semibold text-white">Visualize your paper</h2>
+            <p className="text-gray-400">Upload your paper to create a graph</p>
+          </div>
+
+          {/* File Upload Area */}
           <div
             className={cn(
-              "border-2 border-dashed rounded-lg p-6 text-center transition-colors",
+              "border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer",
               dragActive 
-                ? "border-blue-500 bg-blue-50 dark:bg-blue-950" 
-                : "border-gray-300 dark:border-gray-600",
+                ? "border-[#7AB627] bg-[#7AB627]/10" 
+                : "border-gray-600 hover:border-gray-500",
               file 
-                ? "border-green-500 bg-green-50 dark:bg-green-950" 
-                : "hover:border-gray-400 dark:hover:border-gray-500"
+                ? "border-[#7AB627] bg-[#7AB627]/10" 
+                : ""
             )}
             onDrop={handleDrop}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
+            onClick={() => fileInputRef.current?.click()}
           >
             {file ? (
-              <div className="space-y-2">
-                <FileText className="h-8 w-8 mx-auto text-green-600" />
-                <div className="text-sm font-medium text-green-700 dark:text-green-300">
+              <div className="space-y-3">
+                <FileText className="h-12 w-12 mx-auto text-[#7AB627]" />
+                <div className="text-lg font-medium text-white">
                   {file.name}
                 </div>
-                <div className="text-xs text-gray-500">
+                <div className="text-sm text-gray-400">
                   {formatFileSize(file.size)}
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={removeFile}
-                  className="mt-2"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    removeFile()
+                  }}
+                  className="mt-3 bg-transparent border-gray-600 text-gray-300 hover:bg-gray-700"
                 >
                   <X className="h-4 w-4 mr-1" />
                   Remove
                 </Button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <Upload className="h-8 w-8 mx-auto text-gray-400" />
-                <div className="text-sm text-gray-600 dark:text-gray-400">
-                  <span className="font-medium text-blue-600 dark:text-blue-400">
-                    Click to upload
+              <div className="space-y-3">
+                <Upload className="h-12 w-12 mx-auto text-gray-400" />
+                <div className="text-lg text-gray-300">
+                  <span className="font-medium text-[#7AB627]">
+                    click to upload
                   </span>{" "}
                   or drag and drop
                 </div>
-                <div className="text-xs text-gray-500">
-                  PDF files up to 50MB
+                <div className="text-sm text-gray-500">
+                  Supported Format : PDF
                 </div>
                 <Input
                   ref={fileInputRef}
@@ -390,82 +413,50 @@ export default function PDFUpload({ onTreeGenerated, className }) {
                   onChange={(e) => handleFileSelect(e.target.files[0])}
                   className="hidden"
                 />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload className="h-4 w-4 mr-1" />
-                  Choose File
-                </Button>
               </div>
             )}
           </div>
-        </div>
 
-        {/* Title Input */}
-        <div className="space-y-2">
-          <Label htmlFor="title">Paper Title</Label>
-          <Input
-            id="title"
-            type="text"
-            placeholder="Enter the title of the paper"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            disabled={isUploading}
-          />
-          {extractedMetadata?.title && extractedMetadata.title !== title && (
-            <div className="text-xs text-green-600 dark:text-green-400">
-              ✅ Auto-detected: "{extractedMetadata.title}"
+          {/* Title Input - Only show when file is selected */}
+          {file && (
+            <div className="space-y-2 text-left">
+              <label className="text-sm font-medium text-gray-300">Paper Title</label>
+              <Input
+                id="title"
+                type="text"
+                placeholder="Enter the title of the paper"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                disabled={isUploading}
+                className="bg-[#1a1a1a] border-gray-600 text-white placeholder-gray-400 focus:border-[#7AB627]"
+              />
+              {extractedMetadata?.title && extractedMetadata.title !== title && (
+                <div className="text-xs text-[#7AB627]">
+                  ✅ Auto-detected: "{extractedMetadata.title}"
+                </div>
+              )}
             </div>
           )}
-        </div>
 
-
-        {/* Job Status Display */}
-        {jobStatus && (
-          <div className="p-3 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-md">
-            <div className="text-sm text-blue-700 dark:text-blue-300 flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {jobStatus}
+          {/* Error Display */}
+          {error && (
+            <div className="p-3 bg-red-900/20 border border-red-500/50 rounded-md">
+              <div className="text-sm text-red-300">
+                {error}
+              </div>
             </div>
-          </div>
-        )}
-
-        {/* Error Display */}
-        {error && (
-          <div className="p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-md">
-            <div className="text-sm text-red-700 dark:text-red-300">
-              {error}
-            </div>
-          </div>
-        )}
-
-        {/* Upload Button */}
-        <Button
-          onClick={handleUpload}
-          disabled={!file || !title.trim() || isUploading}
-          className="w-full"
-        >
-          {isUploading ? (
-            <>
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              Processing PDF...
-            </>
-          ) : (
-            <>
-              <FileText className="h-4 w-4 mr-2" />
-              Generate Citation Tree
-            </>
           )}
-        </Button>
 
-        {/* Info Text */}
-        <div className="text-xs text-gray-500 text-center">
-          The system will extract citations from your PDF and analyze their relationships using AI.
-          Processing may take a few minutes depending on the document size.
+          {/* Generate Button */}
+          <Button
+            onClick={handleUpload}
+            disabled={!file || !title.trim() || isUploading}
+            className="w-full bg-[#7AB627] hover:bg-[#7AB627]/90 text-white font-medium py-3 px-6 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Generate
+          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   )
 }

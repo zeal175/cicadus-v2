@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,6 +8,7 @@ import { debugOAuthConfig } from '@/lib/config'
 
 export default function DebugOAuth() {
   const [logs, setLogs] = useState([])
+  const [config, setConfig] = useState(null)
   const { signInWithGoogle, user } = useAuth()
 
   const addLog = (message, type = 'info') => {
@@ -15,15 +16,28 @@ export default function DebugOAuth() {
     setLogs(prev => [...prev, { timestamp, message, type }])
   }
 
+  const fetchConfig = async () => {
+    try {
+      const response = await fetch('/api/debug/supabase-config')
+      const data = await response.json()
+      setConfig(data)
+      addLog('Configuration fetched successfully', 'success')
+    } catch (error) {
+      addLog(`Failed to fetch config: ${error.message}`, 'error')
+    }
+  }
+
   const handleDebugConfig = () => {
     addLog('Running OAuth configuration debug...')
     debugOAuthConfig()
     addLog('Check browser console for detailed configuration info')
+    fetchConfig()
   }
 
   const handleTestOAuth = async () => {
     try {
       addLog('Testing Google OAuth flow...', 'info')
+      addLog('This will redirect to Google OAuth. Watch the URL for redirect issues.', 'info')
       const result = await signInWithGoogle()
       addLog(`OAuth result: ${JSON.stringify(result)}`, 'success')
     } catch (error) {
@@ -34,6 +48,10 @@ export default function DebugOAuth() {
   const clearLogs = () => {
     setLogs([])
   }
+
+  useEffect(() => {
+    fetchConfig()
+  }, [])
 
   return (
     <div className="min-h-screen bg-[#191919] p-8">
@@ -61,6 +79,21 @@ export default function DebugOAuth() {
             </div>
           </CardContent>
         </Card>
+
+        {config && (
+          <Card className="bg-[#2a2a2a] border-[#404040]">
+            <CardHeader>
+              <CardTitle className="text-white">Current Configuration</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="bg-black p-4 rounded-lg">
+                <pre className="text-green-400 text-sm overflow-x-auto">
+                  {JSON.stringify(config, null, 2)}
+                </pre>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         <Card className="bg-[#2a2a2a] border-[#404040]">
           <CardHeader>
