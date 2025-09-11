@@ -1089,7 +1089,7 @@ export function ChatForm() {
 
         {/* Sidebar Container */}
         <div
-          className={`fixed left-0 top-0 z-40 h-full bg-[#101010] overflow-y-auto border-r border-transparent transition-all duration-300 ease-in-out no-scrollbar ${
+          className={`fixed left-0 top-0 z-40 h-full bg-[#101010] overflow-y-auto border-r border-transparent transition-all duration-500 ease-in-out no-scrollbar ${
             sidebarCollapsed 
               ? 'w-20' 
               : 'w-[85vw] sm:w-[320px] md:w-[256px]'
@@ -1148,26 +1148,31 @@ export function ChatForm() {
             </div>
             {/* Conversations List - make only this scrollable */}
             <div className="flex-1 flex flex-col min-h-0">
-              {conversations.length > 0 && (
-                <>
-                  <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 xl:mb-4 flex-shrink-0">Recent</h2>
-                  {error && (
-                    <div className="bg-red-500/10 border border-red-500 text-red-500  lg:text-xs xl:text-sm p-2 lg:p-2 p-3 rounded mb-3 lg:mb-3 mb-4 w-full flex-shrink-0">
-                      {error}
-                    </div>
-                  )}
-                  <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-hide min-h-0">
-                    {conversations.map((conv) => {
+              <div className={`transition-all duration-300 ease-in-out ${!sidebarCollapsed && conversations.length > 0 ? 'opacity-100 max-h-full' : 'opacity-0 max-h-0 overflow-hidden'}`}>
+                {!sidebarCollapsed && conversations.length > 0 && (
+                  <>
+                    <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 xl:mb-4 flex-shrink-0 transition-all duration-300 ease-in-out">Recent</h2>
+                    {error && (
+                      <div className="bg-red-500/10 border border-red-500 text-red-500  lg:text-xs xl:text-sm p-2 lg:p-2 p-3 rounded mb-3 lg:mb-3 mb-4 w-full flex-shrink-0">
+                        {error}
+                      </div>
+                    )}
+                    <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-hide min-h-0">
+                    {conversations.map((conv, index) => {
                       const customTitle = conv.title || "New Chat";
                       return (
                         <div
                           key={conv.id}
                           className={cn(
-                            "flex items-center justify-between px-2.5 py-1.5 rounded-2xl lg:rounded-2xl rounded-3xl cursor-pointer group",
+                            "flex items-center justify-between px-2.5 py-1.5 rounded-2xl lg:rounded-2xl rounded-3xl cursor-pointer group transition-all duration-200 ease-in-out",
                             currentConversationId === conv.id
                               ? "bg-[#B7FF77]/50 "
                               : "hover:bg-[#1B1B1B]"
                           )}
+                          style={{
+                            animationDelay: `${index * 50}ms`,
+                            animation: !sidebarCollapsed ? 'fadeInUp 0.3s ease-out forwards' : 'none'
+                          }}
                           onClick={() => {
                             setCurrentConversationId(conv.id);
                           }}
@@ -1224,7 +1229,8 @@ export function ChatForm() {
                     })}
                   </div>
                 </>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Settings Button - sticky at bottom */}
@@ -1305,7 +1311,7 @@ export function ChatForm() {
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-5xl lg:text-4xl text-transparent bg-clip-text font-poppins font-medium bg-gradient-to-r from-[#F0FFCE] via-[#B7FF77] to-[#67FFAA] mb-8 lg:mb-6 mb-8 tracking-wide">
+                <h1 className="text-5xl lg:text-4xl text-[#B7FF77] font-poppins font-normal mb-8 lg:mb-6 mb-8 tracking-wide">
                   Hi, {displayName}
                 </h1>
                 <div className="w-full max-w-3xl lg:max-w-2xl max-w-3xl relative">
@@ -1650,12 +1656,9 @@ export function ChatForm() {
         {/* PDF Upload Modal */}
         {showPDFUpload && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white dark:bg-gray-900 rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="bg-white dark:bg-transparent rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
               <div className="p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                    Upload PDF for Citation Tree
-                  </h2>
                   <button
                     onClick={() => setShowPDFUpload(false)}
                     className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"

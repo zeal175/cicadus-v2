@@ -3384,11 +3384,12 @@ async function validateAndRepairResponse(response, chunkIndex) {
   }
 }
 
-// Helper function to deduplicate citations - balanced approach for accuracy
+// Helper function to deduplicate citations - allows same citation with different contexts
 function deduplicateCitations(allCitations) {
-  console.log(`🔄 Deduplicating ${allCitations.length} citations`);
+  console.log(`🔄 Processing ${allCitations.length} citations for context-aware deduplication`);
 
-  const unique = [];
+  const citationGroups = new Map();
+  const processed = [];
 
   for (const citation of allCitations) {
     // Skip if completely empty or very short
@@ -3397,48 +3398,82 @@ function deduplicateCitations(allCitations) {
       continue;
     }
 
-    // More precise deduplication to avoid false citations
+    // Normalize title for grouping
     const normalizedTitle = citation.title.toLowerCase().trim()
       .replace(/[^\w\s]/g, '') // Remove punctuation
       .replace(/\s+/g, ' '); // Normalize whitespace
 
-    // Check for duplicates with better similarity detection
-    let isDuplicate = false;
-    for (const existingCitation of unique) {
-      const existingNormalized = (existingCitation.title || '').toLowerCase().trim()
+    // Check if we have a similar citation already
+    let foundGroup = false;
+    for (const [groupKey, group] of citationGroups) {
+      const groupNormalized = group[0].title.toLowerCase().trim()
         .replace(/[^\w\s]/g, '')
         .replace(/\s+/g, ' ');
 
       // Check for exact match
-      if (normalizedTitle === existingNormalized) {
-        isDuplicate = true;
-        console.log(`📝 Found exact duplicate: "${citation.title}"`);
-        break;
+      if (normalizedTitle === groupNormalized) {
+        // Same citation - check if context is different
+        const hasDifferentContext = group.every(existing => 
+          !existing.context || !citation.context || 
+          existing.context !== citation.context
+        );
+        
+        if (hasDifferentContext) {
+          group.push(citation);
+          console.log(`📝 Added citation with different context: "${citation.title}"`);
+          foundGroup = true;
+          break;
+        } else {
+          console.log(`📝 Skipping duplicate citation with same context: "${citation.title}"`);
+          foundGroup = true;
+          break;
+        }
       }
 
       // Check for partial duplicates (90%+ word overlap)
       const words1 = normalizedTitle.split(' ').filter(w => w.length > 2);
-      const words2 = existingNormalized.split(' ').filter(w => w.length > 2);
+      const words2 = groupNormalized.split(' ').filter(w => w.length > 2);
 
       if (words1.length > 0 && words2.length > 0) {
         const commonWords = words1.filter(w => words2.includes(w));
         const similarity = (commonWords.length * 2) / (words1.length + words2.length);
 
         if (similarity > 0.9) {
-          isDuplicate = true;
-          console.log(`📝 Found similar duplicate (${Math.round(similarity * 100)}%): "${citation.title}"`);
-          break;
+          // Similar citation - check if context is different
+          const hasDifferentContext = group.every(existing => 
+            !existing.context || !citation.context || 
+            existing.context !== citation.context
+          );
+          
+          if (hasDifferentContext) {
+            group.push(citation);
+            console.log(`📝 Added similar citation (${Math.round(similarity * 100)}%) with different context: "${citation.title}"`);
+            foundGroup = true;
+            break;
+          } else {
+            console.log(`📝 Skipping similar duplicate (${Math.round(similarity * 100)}%) with same context: "${citation.title}"`);
+            foundGroup = true;
+            break;
+          }
         }
       }
     }
 
-    if (!isDuplicate) {
-      unique.push(citation);
+    // If no group found, create a new one
+    if (!foundGroup) {
+      const groupKey = normalizedTitle;
+      citationGroups.set(groupKey, [citation]);
+      console.log(`📝 Created new citation group: "${citation.title}"`);
     }
   }
 
-  console.log(`✅ Deduplicated to ${unique.length} unique citations`);
-  return unique;
+  // Flatten all groups into final array
+  for (const group of citationGroups.values()) {
+    processed.push(...group);
+  }
+
+  console.log(`✅ Processed to ${processed.length} citations (${citationGroups.size} unique titles with multiple contexts allowed)`);
+  return processed;
 }
 
 // Helper function to enrich citations with metadata
@@ -4048,7 +4083,9 @@ export async function buildCitationTreeFromContent(paperInput) {
     paperBody = rawText;
   }
   
-  const citationsWithContext = await extractCitationContextsFromPaper(allCitations, paperBody);
+  // Use the improved context extractor with better chunking
+  const { extractCitationContexts } = await import("@/lib/paper_search/contextExtractor");
+  const citationsWithContext = await extractCitationContexts(paperBody, allCitations);
   console.log(`✅ Added contexts to ${citationsWithContext.filter(c => c.context).length}/${citationsWithContext.length} citations`);
 
   // Step 8: Deduplicate and Consolidate Citations
@@ -4072,7 +4109,7 @@ export async function buildCitationTreeFromContent(paperInput) {
     throw new Error('SequentialCitationProcessor initialization failed for relationship analysis');
   }
   
-  const citationsWithRelationships = await processor.processCitationsSequentially(enrichedCitations);
+  const citationsWithRelationships = await processor.processCitationsSequentially(enrichedCitations, paperBody);
   
   console.log(`✅ Sequential relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
 
