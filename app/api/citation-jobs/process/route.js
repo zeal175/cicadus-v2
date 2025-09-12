@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getPaperResults } from "@/lib/paper_search/aggregator";
 import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
+import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/chatMemoryConfig";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
@@ -544,8 +545,162 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
 }
 
 /**
+ * Smart chat memory management utilities
+ */
+class ChatMemoryManager {
+  constructor() {
+    this.config = getMemoryConfig();
+    validateMemoryConfig(this.config);
+    
+    if (this.config.enableLogging) {
+      console.log('🧠 ChatMemoryManager initialized with config:', this.config);
+    }
+  }
+
+  /**
+   * Estimate token count for a message (rough approximation)
+   */
+  estimateTokens(text) {
+    if (!text) return 0;
+    // Use configurable token estimation ratio
+    return Math.ceil(text.length / this.config.tokenEstimationRatio);
+  }
+
+  /**
+   * Estimate total tokens for a conversation
+   */
+  estimateConversationTokens(messages) {
+    return messages.reduce((total, msg) => {
+      return total + this.estimateTokens(msg.content);
+    }, 0);
+  }
+
+  /**
+   * Truncate message content if it's too long
+   */
+  truncateMessage(message) {
+    if (message.content.length <= this.config.maxMessageLength) {
+      return message;
+    }
+    
+    return {
+      ...message,
+      content: message.content.substring(0, this.config.maxMessageLength) + '...'
+    };
+  }
+
+  /**
+   * Create a summary of older messages
+   */
+  async createConversationSummary(messages, genAI) {
+    if (messages.length === 0) return "";
+
+    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    
+    // Create a condensed version of the conversation
+    const conversationText = messages.map((msg, index) => {
+      const role = msg.role === "user" ? "User" : "Assistant";
+      const content = msg.content.length > 200 ? msg.content.substring(0, 200) + "..." : msg.content;
+      return `${role}: ${content}`;
+    }).join('\n\n');
+
+    const summaryPrompt = `Please provide a concise summary of this conversation history. Focus on key topics, decisions made, and important context that should be remembered for future responses. Keep it under 300 words:
+
+${conversationText}`;
+
+    try {
+      const result = await model.generateContent({
+        contents: [{ role: "user", parts: [{ text: summaryPrompt }] }],
+        generationConfig: { 
+          temperature: this.config.summaryTemperature, 
+          maxOutputTokens: this.config.maxSummaryTokens 
+        }
+      });
+
+      return await result.response.text();
+    } catch (error) {
+      console.error('Error creating conversation summary:', error);
+      // Fallback to a simple truncation
+      return `[Previous conversation had ${messages.length} messages. Key topics: ${messages.slice(0, 3).map(m => m.content.substring(0, 50)).join(', ')}...]`;
+    }
+  }
+
+  /**
+   * Manage conversation memory by truncating and summarizing as needed
+   */
+  async manageConversationMemory(messages, genAI) {
+    // Don't apply memory management if we have fewer than the minimum threshold
+    if (messages.length <= this.config.minMessagesForManagement) {
+      if (this.config.enableLogging) {
+        console.log(`🧠 No memory management needed: ${messages.length} messages (threshold: ${this.config.minMessagesForManagement})`);
+      }
+      return { messages, summary: null };
+    }
+
+    // Check if we need to apply memory management
+    const needsManagement = messages.length > this.config.maxMessages || 
+                           this.estimateConversationTokens(messages) > this.config.maxTokens;
+
+    if (!needsManagement) {
+      if (this.config.enableLogging) {
+        console.log(`🧠 No memory management needed: ${messages.length} messages, ${this.estimateConversationTokens(messages)} tokens`);
+      }
+      return { messages, summary: null };
+    }
+
+    if (this.config.enableLogging) {
+      console.log(`🧠 Managing chat memory: ${messages.length} messages, ${this.estimateConversationTokens(messages)} tokens, applying smart truncation`);
+    }
+
+    // Keep the most recent messages
+    const recentMessages = messages.slice(-this.config.maxMessages);
+    const olderMessages = messages.slice(0, -this.config.maxMessages);
+
+    // Create summary of older messages
+    const summary = await this.createConversationSummary(olderMessages, genAI);
+
+    if (this.config.enableLogging) {
+      console.log(`📝 Created conversation summary for ${olderMessages.length} older messages`);
+    }
+
+    return {
+      messages: recentMessages,
+      summary: summary
+    };
+  }
+
+  /**
+   * Prepare the final prompt with memory management
+   */
+  async preparePromptWithMemory(messages, fileContent, fileName, genAI) {
+    const { messages: managedMessages, summary } = await this.manageConversationMemory(messages, genAI);
+    
+    const latestMessage = managedMessages[managedMessages.length - 1];
+    let prompt = latestMessage.content;
+
+    // Add file content if present
+    if (fileContent) {
+      prompt = `File: ${fileName}\n\nContent:\n${fileContent}\n\nUser Question: ${prompt}`;
+    }
+
+    return {
+      prompt,
+      managedMessages: managedMessages.slice(0, -1), // Exclude the latest message as it becomes the prompt
+      summary
+    };
+  }
+
+  /**
+   * Get memory management statistics
+   */
+  getMemoryStats(originalCount, managedCount, hasSummary) {
+    return getMemoryStats(originalCount, managedCount, hasSummary);
+  }
+}
+
+/**
  * Process chat job in background
- * Handles complex chat conversations with Gemini API
+ * Handles complex chat conversations with Gemini API with smart memory management
  */
 async function processChatJobInBackground(jobId, title, messagePayload) {
   const startTime = Date.now();
@@ -558,6 +713,7 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    const memoryManager = new ChatMemoryManager();
 
     // Extract messagePayload from title if it's stored as JSON, otherwise use passed parameter
     let actualMessagePayload = messagePayload;
@@ -584,8 +740,13 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
       throw new Error('No messages provided in messagePayload');
     }
 
-    const latestMessage = messages[messages.length - 1];
-    let prompt = latestMessage.content;
+    // Apply smart memory management
+    const { prompt, managedMessages, summary } = await memoryManager.preparePromptWithMemory(
+      messages, 
+      fileContent, 
+      fileName, 
+      genAI
+    );
 
     // Add system instructions similar to the chat API
     const SYSTEM_INSTRUCTIONS = `
@@ -610,28 +771,29 @@ You are not just an answer bot—you help users *learn*, *explore*, and *connect
 If a user ever asks something vague like "help me with research," guide them toward refining the topic or uploading a paper.
 `;
 
-    // Format messages for Gemini API
-    const formattedMessages = messages.slice(0, -1).map(msg => ({
+    // Format messages for Gemini API with memory management
+    const formattedMessages = managedMessages.map(msg => ({
       role: msg.role === "user" ? "user" : "model",
       parts: [{ text: msg.content }]
     }));
 
     let responseText;
 
-    if (fileContent) {
-      // Handle file content in the prompt
-      prompt = `File: ${fileName}\n\nContent:\n${fileContent}\n\nUser Question: ${prompt}`;
+    // Build the system prompt with conversation summary if available
+    let systemPrompt = SYSTEM_INSTRUCTIONS;
+    if (summary) {
+      systemPrompt += `\n\n[CONVERSATION SUMMARY - Previous context to maintain continuity:]\n${summary}\n\n[End of conversation summary - continue with recent conversation below:]`;
     }
 
-    if (messages.length === 1) {
-      // First message in conversation
+    if (managedMessages.length === 0) {
+      // First message in conversation (or after summarization)
       const result = await model.generateContent({
         contents: [
           {
             role: "user",
             parts: [
               {
-                text: SYSTEM_INSTRUCTIONS + "\n\n" + prompt,
+                text: systemPrompt + "\n\n" + prompt,
               },
             ],
           },
@@ -641,12 +803,12 @@ If a user ever asks something vague like "help me with research," guide them tow
 
       responseText = await result.response.text();
     } else {
-      // Continuation of existing conversation
+      // Continuation of existing conversation with managed memory
       const chat = model.startChat({
         history: [
           {
             role: "user",
-            parts: [{ text: SYSTEM_INSTRUCTIONS }],
+            parts: [{ text: systemPrompt }],
           },
           ...formattedMessages,
         ],
@@ -679,7 +841,7 @@ If a user ever asks something vague like "help me with research," guide them tow
           userQuery: prompt,
           responseContent: responseText,
           hasFileContent: !!fileContent,
-          messageCount: messages.length
+          messageCount: managedMessages.length + 1 // +1 for the current message
         })
       });
 
@@ -695,7 +857,16 @@ If a user ever asks something vague like "help me with research," guide them tow
     // Append the dynamic conclusion to the response
     const finalContent = responseText + "\n\n" + dynamicConclusion;
 
-    // Save successful result
+    // Calculate memory management statistics
+    const originalMessageCount = messages.length;
+    const managedMessageCount = managedMessages.length;
+    const memoryManagementStats = memoryManager.getMemoryStats(originalMessageCount, managedMessageCount, !!summary);
+
+    if (memoryManager.config.enableLogging) {
+      console.log(`🧠 Memory management stats:`, memoryManagementStats);
+    }
+
+    // Save successful result with memory management info
     const { error: updateError } = await supabaseAdmin
       .from('citation_jobs')
       .update({
@@ -706,8 +877,10 @@ If a user ever asks something vague like "help me with research," guide them tow
           dynamicConclusion,
           processingTime,
           completedAt: new Date().toISOString(),
-          messageCount: messages.length,
-          hasFileContent: !!fileContent
+          messageCount: managedMessageCount + 1, // +1 for the current message
+          hasFileContent: !!fileContent,
+          memoryManagement: memoryManagementStats,
+          conversationSummary: summary || null
         }
       })
       .eq('id', jobId);
