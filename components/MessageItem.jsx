@@ -603,7 +603,7 @@ const MessageItem = memo(({
         
       return (
         <div className="flex justify-start w-full py-2 animate-fadeIn">
-          <div className="bg-[#111111] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
+          <div className="bg-[#1B1B1B] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
             <div className="flex items-center space-x-3">
                <CircularProgress size="sm" className="text-[#B7FF77]" />
                <div className="text-white text-sm">{loadingMessage}</div>
@@ -825,7 +825,7 @@ const MessageItem = memo(({
             <div className={`${
                 message.role === "user" 
                     ? "inline-block bg-[#282928] text-white rounded-3xl rounded-tr-sm px-4 py-4 max-w-[60%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh] mt-16"
-                    : `bg-[#111111] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
+                    : `bg-[#1B1B1B] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
                        ${message.role === "assistant" ? `transition-all duration-500 ease-in-out 
                        ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''}`
             }`}>

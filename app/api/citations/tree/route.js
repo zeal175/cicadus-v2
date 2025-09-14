@@ -645,22 +645,112 @@ function extractAllCitationNumbers(text) {
     if (!isNaN(num) && num > 0) allNumbers.add(num);
   });
   
+  // ENHANCED: Extract numbers from standalone superscript patterns (^1, ^23, etc.)
+  const standaloneSuperscriptMatches = text.match(/\^(\d{1,3})/g) || [];
+  standaloneSuperscriptMatches.forEach(match => {
+    const num = parseInt(match.replace(/\^/g, ''));
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from inline superscript patterns (text^1, word^23)
+  const inlineSuperscriptMatches = text.match(/\w+\^(\d{1,3})/g) || [];
+  inlineSuperscriptMatches.forEach(match => {
+    const num = parseInt(match.match(/\^(\d{1,3})/)[1]);
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from sentence-end citations (IPR.43, text.44, etc.)
+  const sentenceEndMatches = text.match(/\w+\.(\d{1,3})/g) || [];
+  sentenceEndMatches.forEach(match => {
+    const num = parseInt(match.match(/\.(\d{1,3})/)[1]);
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from paragraph-end citations (text.43, word.44)
+  const paragraphEndMatches = text.match(/[a-zA-Z]+\.(\d{1,3})\s/g) || [];
+  paragraphEndMatches.forEach(match => {
+    const num = parseInt(match.match(/\.(\d{1,3})/)[1]);
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from any standalone number (1-100) that could be a citation
+  const standaloneNumbers = text.match(/\b(\d{1,3})\b/g) || [];
+  standaloneNumbers.forEach(match => {
+    const num = parseInt(match);
+    if (!isNaN(num) && num > 0 && num <= 100) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from footnote patterns (39, 40, 41, etc.)
+  const footnoteNumbers = text.match(/^(\d{1,3})\s+/gm) || [];
+  footnoteNumbers.forEach(match => {
+    const num = parseInt(match.trim());
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from any line starting with number (more aggressive)
+  const lineStartNumbers = text.match(/^(\d{1,3})/gm) || [];
+  lineStartNumbers.forEach(match => {
+    const num = parseInt(match.trim());
+    if (!isNaN(num) && num > 0) allNumbers.add(num);
+  });
+  
+  // ENHANCED: Extract numbers from any standalone number in text
+  const allStandaloneNumbers = text.match(/\b(\d{1,3})\b/g) || [];
+  allStandaloneNumbers.forEach(match => {
+    const num = parseInt(match);
+    if (!isNaN(num) && num > 0 && num <= 100) allNumbers.add(num);
+  });
+  
   // Convert to array and sort
   const validNumbers = Array.from(allNumbers).filter(num => !isNaN(num) && num > 0);
   
   // Additional filtering: Remove numbers that are likely years or other non-citation numbers
   const filteredNumbers = validNumbers.filter(num => {
-    // Exclude years (1900-2024) unless they appear in bracket format [2020]
+  // ENHANCED: For footnote papers, be much more lenient
     if (num >= 1900 && num <= 2024) {
-      // Only keep if it appears in bracket format (likely a citation number)
+    // Keep if it appears in any citation format
       const bracketPattern = new RegExp(`\\[${num}\\]`, 'g');
-      return bracketPattern.test(text);
+    const superscriptPattern = new RegExp(`\\^${num}`, 'g');
+    const sentenceEndPattern = new RegExp(`\\w+\\.${num}`, 'g');
+    const footnotePattern = new RegExp(`^${num}\\s+`, 'gm');
+    const standalonePattern = new RegExp(`\\b${num}\\b`, 'g');
+    return bracketPattern.test(text) || superscriptPattern.test(text) || 
+           sentenceEndPattern.test(text) || footnotePattern.test(text) || 
+           standalonePattern.test(text);
+  }
+  // ENHANCED: For footnote papers, be more lenient with higher numbers
+  if (num > 100) {
+    // Only exclude very high numbers, but keep reasonable citation numbers
+    return num <= 1000;
+  }
+  // ENHANCED: For numbers 1-100, be very permissive
+  if (num >= 1 && num <= 100) {
+    return true;
     }
     // Keep all other numbers
     return true;
   });
   
-  return filteredNumbers.sort((a, b) => a - b);
+  // ENHANCED: Fallback detection for any missed citations
+  const fallbackNumbers = new Set();
+  
+  // Look for any number that appears in the text that we might have missed
+  const allTextNumbers = text.match(/\b(\d{1,3})\b/g) || [];
+  allTextNumbers.forEach(match => {
+    const num = parseInt(match);
+    if (!isNaN(num) && num > 0 && num <= 100) {
+      // Check if this number appears in a citation-like context
+      const contextPattern = new RegExp(`[^\\d]${num}[^\\d]`, 'g');
+      if (contextPattern.test(text)) {
+        fallbackNumbers.add(num);
+      }
+    }
+  });
+  
+  // Merge fallback numbers with filtered numbers
+  const finalNumbers = new Set([...filteredNumbers, ...fallbackNumbers]);
+  
+  return Array.from(finalNumbers).sort((a, b) => a - b);
 }
 
 // Fallback: Find citation-dense areas with improved detection
@@ -761,7 +851,64 @@ function extractCitationsFromFootnotes(text) {
     /^(\d{1,3})\]\s+(.+)$/,
     
     // Pattern 16: Very flexible pattern for any number at start of line
-    /^(\d{1,3})[\.\s\-:\)\]]\s*(.+)$/
+    /^(\d{1,3})[\.\s\-:\)\]]\s*(.+)$/,
+    
+    // Pattern 17: ENHANCED: Superscript footnote patterns (^1, ^23, etc.)
+    /^(\d{1,3})\s+(.+)$/,
+    
+    // Pattern 18: ENHANCED: Footnotes with various separators
+    /^(\d{1,3})[\.\s\-:\)\]\s]*\s*(.+)$/,
+    
+    // Pattern 19: ENHANCED: Footnotes that might be indented
+    /^\s*(\d{1,3})\s+(.+)$/,
+    
+    // Pattern 20: ENHANCED: Footnotes with multiple spaces
+    /^(\d{1,3})\s{2,}(.+)$/,
+    
+    // Pattern 21: ENHANCED: Footnotes that start with number and have proper academic format
+    /^(\d{1,3})\s+([A-Z][^,]+,\s*[^,]+,\s*\d+\s+[A-Z\s]+,)/,
+    
+    // Pattern 22: ENHANCED: Footnotes with author names and titles
+    /^(\d{1,3})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*,\s*[^,]+)/,
+    
+    // Pattern 23: ENHANCED: Footnotes with legal citations
+    /^(\d{1,3})\s+([A-Z][^,]+(?:Act|Code|Law)[^,]*)/,
+    
+    // Pattern 24: ENHANCED: Footnotes with Ibid
+    /^(\d{1,3})\s+(Ibid)/,
+    
+    // Pattern 25: ENHANCED: Footnotes with URLs
+    /^(\d{1,3})\s+([^,]+,\s*[^,]+,\s*[^,]+,\s*https?:\/\/[^\s]+)/,
+    
+    // Pattern 26: ENHANCED: Any line starting with number followed by text
+    /^(\d{1,3})\s+(.+)$/,
+    
+    // Pattern 27: ENHANCED: Footnotes with multiple lines (academic format)
+    /^(\d{1,3})\s+([A-Z][^,]+,\s*[^,]+,\s*\d+\s+[A-Z\s]+,.*?)(?=^\d{1,3}\s|$)/ms,
+    
+    // Pattern 28: ENHANCED: Footnotes with legal citations and sections
+    /^(\d{1,3})\s+([A-Z][^,]+(?:Act|Code|Law|Act,|Code,|Law,)[^,]*)/,
+    
+    // Pattern 29: ENHANCED: Footnotes with Ibid or similar
+    /^(\d{1,3})\s+(Ibid|ibid|Ibid\.|ibid\.)/,
+    
+    // Pattern 30: ENHANCED: Footnotes with incomplete URLs
+    /^(\d{1,3})\s+([^,]+,\s*[^,]+,\s*[^,]+,\s*https?:\/\/[^\s]*)/,
+    
+    // Pattern 31: ENHANCED: Footnotes with just author and title
+    /^(\d{1,3})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*,\s*[^,]+)/,
+    
+    // Pattern 32: ENHANCED: Footnotes with journal citations
+    /^(\d{1,3})\s+([^,]+,\s*[^,]+,\s*\d+\s+[A-Z\s]+,)/,
+    
+    // Pattern 33: ENHANCED: Footnotes with newspaper/blog citations
+    /^(\d{1,3})\s+([^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*https?:\/\/[^\s]+)/,
+    
+    // Pattern 34: ENHANCED: Footnotes with any text after number
+    /^(\d{1,3})\s+(.+?)(?=\n|$)/,
+    
+    // Pattern 35: ENHANCED: Footnotes with indented text
+    /^\s*(\d{1,3})\s+(.+)$/
   ];
   
   let footnoteCitations = [];
@@ -2009,25 +2156,15 @@ function extractCitationsFromFootnotesData(referenceData) {
 
 // Helper functions for extracting metadata from footnotes
 function extractTitleFromFootnote(text) {
-  // For URLs, use the domain as title
-  if (text.includes('http')) {
-    const urlMatch = text.match(/https?:\/\/([^\/\s]+)/);
-    if (urlMatch) {
-      return urlMatch[1].replace('www.', '');
-    }
+  if (!text || typeof text !== 'string') return 'Unknown Title';
+  
+  // ENHANCED: For journal citations (e.g., "9 JOURNAL OF LEGAL STUDIES AND RESEARCH 451 (2023)")
+  const journalMatch = text.match(/^\d+\s+([A-Z\s]+)\s+\d+\s+\([^)]+\)/);
+  if (journalMatch) {
+    return journalMatch[1].trim();
   }
   
-  // For Ibid citations, use "Ibid" as title
-  if (text.trim() === 'Ibid') {
-    return 'Ibid';
-  }
-  
-  // For author names, use as title with "Author" suffix
-  if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(text.trim())) {
-    return `${text.trim()} (Author)`;
-  }
-  
-  // For legal citations, extract the act/law name
+  // ENHANCED: For legal citations, extract the act/law name
   if (text.includes('Act') || text.includes('Code') || text.includes('§')) {
     const actMatch = text.match(/([A-Z][^,]+(?:Act|Code|Law)[^,]*)/);
     if (actMatch) {
@@ -2035,10 +2172,129 @@ function extractTitleFromFootnote(text) {
     }
   }
   
-  // For academic citations, try to extract title
+  // ENHANCED: For academic citations, try to extract title
+  // Pattern: "Author, Title, Journal, Vol, Pages (Year)"
+  const academicMatch = text.match(/^[^,]+,\s*([^,]+),\s*\d+\s+[A-Z\s]+,/);
+  if (academicMatch) {
+    return academicMatch[1].trim();
+  }
+  
+  // ENHANCED: For newspaper/blog citations (e.g., "Prashant Reddy, Interim justice: Troubling trend, Business Standard (Mar. 30, 2013)")
+  if (text.includes('Business Standard') || text.includes('Taylor Wessing') || text.includes('Mar.') || text.includes('Jan.') || text.includes('Feb.') || text.includes('Apr.') || text.includes('May') || text.includes('Jun.') || text.includes('Jul.') || text.includes('Aug.') || text.includes('Sep.') || text.includes('Oct.') || text.includes('Nov.') || text.includes('Dec.')) {
+    // Pattern: "Author, Title, Publication (Date)"
+    const newspaperMatch = text.match(/^[^,]+,\s*([^,]+),\s*[^,]+/);
+    if (newspaperMatch) {
+      return newspaperMatch[1].trim();
+    }
+  }
+  
+  // ENHANCED: For URL-only citations, extract title from filename or URL path
+  if (text.includes('http') && !text.includes(',')) {
+    const urlMatch = text.match(/https?:\/\/[^\/]+\/([^\/]+)/);
+    if (urlMatch) {
+      const filename = urlMatch[1];
+      // Decode URL-encoded characters
+      const decodedFilename = decodeURIComponent(filename);
+      // Remove file extension and clean up
+      const title = decodedFilename.replace(/\.[^/.]+$/, '').replace(/%20/g, ' ').replace(/-/g, ' ');
+      if (title.length > 5) {
+        return title;
+      }
+    }
+    
+    // ENHANCED: Extract title from URL path segments
+    const pathSegments = text.match(/https?:\/\/[^\/]+\/([^\/\s]+)/g);
+    if (pathSegments) {
+      for (const segment of pathSegments) {
+        const cleanSegment = segment.replace(/https?:\/\/[^\/]+\//, '');
+        const decodedSegment = decodeURIComponent(cleanSegment);
+        const title = decodedSegment.replace(/\.[^/.]+$/, '').replace(/%20/g, ' ').replace(/-/g, ' ');
+        if (title.length > 10 && title.length < 100) {
+          return title;
+        }
+      }
+    }
+    
+    // ENHANCED: Extract title from URL query parameters or fragments
+    const queryMatch = text.match(/[?&](?:title|name|article)=([^&]+)/i);
+    if (queryMatch) {
+      const title = decodeURIComponent(queryMatch[1]).replace(/-/g, ' ');
+      if (title.length > 5) {
+        return title;
+      }
+    }
+    
+    // Fallback to domain name
+    const domainMatch = text.match(/https?:\/\/([^\/\s]+)/);
+    if (domainMatch) {
+      const domain = domainMatch[1].replace('www.', '');
+      const domainParts = domain.split('.');
+      if (domainParts.length >= 2) {
+        const siteName = domainParts[0];
+        if (siteName.length > 3) {
+          return siteName.charAt(0).toUpperCase() + siteName.slice(1) + ' Article';
+        }
+      }
+      return domain;
+    }
+  }
+  
+  // ENHANCED: For URLs with other content, extract title from context
+  if (text.includes('http')) {
+    const urlMatch = text.match(/https?:\/\/([^\/\s]+)/);
+    if (urlMatch) {
+      const domain = urlMatch[1].replace('www.', '');
+      const domainParts = domain.split('.');
+      if (domainParts.length >= 2) {
+        const siteName = domainParts[0];
+        if (siteName.length > 3) {
+          return siteName.charAt(0).toUpperCase() + siteName.slice(1) + ' Article';
+        }
+      }
+      return domain;
+    }
+  }
+  
+  // ENHANCED: For Ibid citations, use "Ibid" as title
+  if (text.trim().toLowerCase() === 'ibid' || text.trim().toLowerCase() === 'ibid.') {
+    return 'Ibid (Previous Citation)';
+  }
+  
+  // ENHANCED: For author names, use as title with "Author" suffix
+  if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(text.trim())) {
+    return `${text.trim()} (Author)`;
+  }
+  
+  // ENHANCED: For general citations, try to extract meaningful title
   const titleMatch = text.match(/,\s*([^,]+),\s*\d+/);
   if (titleMatch) {
     return titleMatch[1].trim();
+  }
+  
+  // ENHANCED: Look for the most descriptive part
+  const parts = text.split(',');
+  if (parts.length > 1) {
+    for (let i = 1; i < parts.length; i++) {
+      const part = parts[i].trim();
+      if (part.length > 10 && !part.includes('http') && !part.match(/^\d+$/)) {
+        return part;
+      }
+    }
+  }
+  
+  // ENHANCED: For incomplete titles, try to extract from URL or domain
+  if (text.includes('http')) {
+    const urlMatch = text.match(/https?:\/\/([^\/\s]+)/);
+    if (urlMatch) {
+      const domain = urlMatch[1];
+      const domainParts = domain.split('.');
+      if (domainParts.length >= 2) {
+        const siteName = domainParts[0];
+        if (siteName.length > 3) {
+          return siteName.charAt(0).toUpperCase() + siteName.slice(1) + ' Article';
+        }
+      }
+    }
   }
   
   // Fallback: use first part of text
@@ -2046,14 +2302,54 @@ function extractTitleFromFootnote(text) {
 }
 
 function extractAuthorsFromFootnote(text) {
+  if (!text || typeof text !== 'string') return ['Unknown'];
+  
   // For Ibid citations, no specific author
-  if (text.trim() === 'Ibid') {
+  if (text.trim().toLowerCase() === 'ibid' || text.trim().toLowerCase() === 'ibid.') {
     return ['Ibid'];
   }
   
-  // For URLs, no specific author
-  if (text.includes('http')) {
-    return ['Unknown'];
+  // ENHANCED: For academic citations, extract author names properly
+  // Pattern: "Author, Title, Journal, Vol, Pages (Year)"
+  const academicAuthorMatch = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),/);
+  if (academicAuthorMatch) {
+    return [academicAuthorMatch[1].trim()];
+  }
+  
+  // ENHANCED: For newspaper/blog citations (e.g., "Prashant Reddy, Interim justice: Troubling trend, Business Standard")
+  if (text.includes('Business Standard') || text.includes('Taylor Wessing') || text.includes('Mar.') || text.includes('Jan.') || text.includes('Feb.') || text.includes('Apr.') || text.includes('May') || text.includes('Jun.') || text.includes('Jul.') || text.includes('Aug.') || text.includes('Sep.') || text.includes('Oct.') || text.includes('Nov.') || text.includes('Dec.')) {
+    const authorMatch = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),/);
+    if (authorMatch) {
+      return [authorMatch[1].trim()];
+    }
+  }
+  
+  // ENHANCED: For journal citations (e.g., "Kapil Mudgil, IPR and Competition Law: The Power Couple Demystified, 9 JOURNAL OF LEGAL STUDIES AND RESEARCH 451 (2023)")
+  const journalAuthorMatch = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[^,]+,\s*\d+\s+[A-Z\s]+/);
+  if (journalAuthorMatch) {
+    return [journalAuthorMatch[1].trim()];
+  }
+  
+  // ENHANCED: For legal citations, try to extract author if present
+  if (text.includes('Act') || text.includes('Code') || text.includes('§')) {
+    const authorMatch = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),/);
+    if (authorMatch) {
+      return [authorMatch[1].trim()];
+    }
+  }
+  
+  // ENHANCED: For URL-only citations, try to extract author from filename or context
+  if (text.includes('http') && !text.includes(',')) {
+    // Try to extract author from URL path or filename
+    const urlMatch = text.match(/https?:\/\/[^\/]+\/([^\/]+)/);
+    if (urlMatch) {
+      const filename = urlMatch[1];
+      // Look for author names in filename
+      const authorInFilename = filename.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)/);
+      if (authorInFilename) {
+        return [authorInFilename[1].trim()];
+      }
+    }
   }
   
   // For author names, extract them
@@ -2106,6 +2402,7 @@ function extractVenueFromFootnote(text) {
 function extractUrlFromFootnote(text) {
   // Enhanced URL extraction using comprehensive patterns
   const urlPatterns = [
+    /(https?:\/\/[^\s]+)/g,
     /https?:\/\/[^\s\n,)]+/g,
     /arxiv\.org\/[^\s\n,)]+/g,
     /doi\.org\/[^\s\n,)]+/g,
@@ -2365,25 +2662,44 @@ function parseAdvancedCitation(citationNumber, text) {
 function extractAuthorsAdvanced(text) {
   const authors = [];
 
-  // Pattern 1: "Last, First" format
+  // ENHANCED: Pattern 1: "First Last" format at beginning (e.g., "Prashant Reddy, Interim justice")
+  const firstLastPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),/;
+  const firstMatch = text.match(firstLastPattern);
+  if (firstMatch) {
+    authors.push(firstMatch[1].trim());
+    return authors; // Return early for this common pattern
+  }
+
+  // ENHANCED: Pattern 2: "Last, First" format
   const lastFirstPattern = /([A-Z][a-z]+(?:-[A-Z][a-z]+)?),\s*([A-Z][a-z]*\.?)/g;
   let match;
   while ((match = lastFirstPattern.exec(text)) !== null) {
     authors.push(`${match[1]}, ${match[2]}`);
   }
 
-  // Pattern 2: "First Last" format at beginning
+  // ENHANCED: Pattern 3: Journal citations (e.g., "Kapil Mudgil, IPR and Competition Law")
   if (authors.length === 0) {
-    const firstLastPattern = /^([A-Z][a-z]+(?:\s+[A-Z]\.?)*\s+[A-Z][a-z]+)/;
-    const firstMatch = text.match(firstLastPattern);
-    if (firstMatch) authors.push(firstMatch[1]);
+    const journalAuthorPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[^,]+,\s*\d+\s+[A-Z\s]+/;
+    const journalMatch = text.match(journalAuthorPattern);
+    if (journalMatch) {
+      authors.push(journalMatch[1].trim());
+    }
   }
 
-  // Pattern 3: "Author et al." format
+  // ENHANCED: Pattern 4: "Author et al." format
   if (authors.length === 0) {
     const etAlPattern = /([A-Z][a-z]+(?:\s+[A-Z]\.?)*)\s+et\s+al\.?/i;
     const etAlMatch = text.match(etAlPattern);
     if (etAlMatch) authors.push(etAlMatch[1] + ' et al.');
+  }
+
+  // ENHANCED: Pattern 5: Single author name at start
+  if (authors.length === 0) {
+    const singleAuthorPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\s/;
+    const singleMatch = text.match(singleAuthorPattern);
+    if (singleMatch) {
+      authors.push(singleMatch[1].trim());
+    }
   }
 
   return authors.slice(0, 5); // Max 5 authors
@@ -2391,13 +2707,60 @@ function extractAuthorsAdvanced(text) {
 
 // Advanced title extraction  
 function extractTitleAdvanced(text, authors, year) {
-  // Strategy 1: Title in quotes
+  // ENHANCED: Strategy 1: Newspaper/blog citations (e.g., "Prashant Reddy, Interim justice: Troubling trend, Business Standard")
+  const newspaperMatch = text.match(/^[^,]+,\s*([^,]+),\s*[^,]+/);
+  if (newspaperMatch && newspaperMatch[1].length > 5) {
+    return newspaperMatch[1].trim();
+  }
+
+  // ENHANCED: Strategy 2: Journal citations (e.g., "Kapil Mudgil, IPR and Competition Law: The Power Couple Demystified, 9 JOURNAL OF LEGAL STUDIES AND RESEARCH")
+  const journalMatch = text.match(/^[^,]+,\s*([^,]+),\s*\d+\s+[A-Z\s]+/);
+  if (journalMatch && journalMatch[1].length > 5) {
+    return journalMatch[1].trim();
+  }
+
+  // ENHANCED: Strategy 3: URL-only citations - extract title from filename
+  if (text.includes('http') && !text.includes(',')) {
+    // ENHANCED: Extract title from URL path segments
+    const pathSegments = text.match(/https?:\/\/[^\/]+\/([^\/\s]+)/g);
+    if (pathSegments) {
+      for (const segment of pathSegments) {
+        const cleanSegment = segment.replace(/https?:\/\/[^\/]+\//, '');
+        const decodedSegment = decodeURIComponent(cleanSegment);
+        const title = decodedSegment.replace(/\.[^/.]+$/, '').replace(/%20/g, ' ').replace(/-/g, ' ');
+        if (title.length > 10 && title.length < 100) {
+          return title;
+        }
+      }
+    }
+    
+    // ENHANCED: Extract title from URL query parameters or fragments
+    const queryMatch = text.match(/[?&](?:title|name|article)=([^&]+)/i);
+    if (queryMatch) {
+      const title = decodeURIComponent(queryMatch[1]).replace(/-/g, ' ');
+      if (title.length > 5) {
+        return title;
+      }
+    }
+    
+    const urlMatch = text.match(/https?:\/\/[^\/]+\/([^\/]+)/);
+    if (urlMatch) {
+      const filename = urlMatch[1];
+      const decodedFilename = decodeURIComponent(filename);
+      const title = decodedFilename.replace(/\.[^/.]+$/, '').replace(/%20/g, ' ').replace(/-/g, ' ');
+      if (title.length > 5) {
+        return title;
+      }
+    }
+  }
+
+  // Strategy 4: Title in quotes
   const quotedMatch = text.match(/["'""]([^"'"]+)["'"]/);
   if (quotedMatch && quotedMatch[1].length > 5) {
     return quotedMatch[1].trim();
   }
 
-  // Strategy 2: After authors, before year/venue
+  // Strategy 5: After authors, before year/venue
   if (authors.length > 0) {
     const authorText = authors[0].split(',')[0]; // Get last name
     const afterAuthorPattern = new RegExp(`${escapeRegex(authorText)}[^.]*?\\.\\s*([^.]+?)\\s*(?:${year}|\\.|,|$)`, 'i');
@@ -2407,7 +2770,7 @@ function extractTitleAdvanced(text, authors, year) {
     }
   }
 
-  // Strategy 3: Between punctuation marks
+  // Strategy 6: Between punctuation marks
   const segments = text.split(/[.;]/).filter(seg => seg.trim().length > 10 && seg.trim().length < 200);
   if (segments.length > 0) {
     return segments[0].trim();
@@ -3418,13 +3781,19 @@ function deduplicateCitations(allCitations) {
           existing.context !== citation.context
         );
         
-        if (hasDifferentContext) {
+        // ENHANCED: Also check if citation markers are different (different usage contexts)
+        const hasDifferentMarkers = group.every(existing => 
+          !existing.citationMarker || !citation.citationMarker || 
+          existing.citationMarker !== citation.citationMarker
+        );
+        
+        if (hasDifferentContext || hasDifferentMarkers) {
           group.push(citation);
-          console.log(`📝 Added citation with different context: "${citation.title}"`);
+          console.log(`📝 Added citation with different context/marker: "${citation.title}" (context: ${hasDifferentContext}, marker: ${hasDifferentMarkers})`);
           foundGroup = true;
           break;
         } else {
-          console.log(`📝 Skipping duplicate citation with same context: "${citation.title}"`);
+          console.log(`📝 Skipping duplicate citation with same context and marker: "${citation.title}"`);
           foundGroup = true;
           break;
         }
@@ -3445,13 +3814,19 @@ function deduplicateCitations(allCitations) {
             existing.context !== citation.context
           );
           
-          if (hasDifferentContext) {
+          // ENHANCED: Also check if citation markers are different
+          const hasDifferentMarkers = group.every(existing => 
+            !existing.citationMarker || !citation.citationMarker || 
+            existing.citationMarker !== citation.citationMarker
+          );
+          
+          if (hasDifferentContext || hasDifferentMarkers) {
             group.push(citation);
-            console.log(`📝 Added similar citation (${Math.round(similarity * 100)}%) with different context: "${citation.title}"`);
+            console.log(`📝 Added similar citation (${Math.round(similarity * 100)}%) with different context/marker: "${citation.title}" (context: ${hasDifferentContext}, marker: ${hasDifferentMarkers})`);
             foundGroup = true;
             break;
           } else {
-            console.log(`📝 Skipping similar duplicate (${Math.round(similarity * 100)}%) with same context: "${citation.title}"`);
+            console.log(`📝 Skipping similar duplicate (${Math.round(similarity * 100)}%) with same context and marker: "${citation.title}"`);
             foundGroup = true;
             break;
           }
@@ -3987,131 +4362,99 @@ export async function buildCitationTreeFromContent(paperInput) {
     }
   }
 
-  // Step 4.5: PHASE 1 - Find real reference section with CORRECTED priority
-  console.log(`📊 Starting dynamic citation extraction workflow...`);
-  let referenceData = null;
-
-  // PRIORITY 1: Try traditional reference section detection FIRST
-  referenceData = findRealReferenceSection(rawText);
+  // Step 4.5: NEW CITATION EXTRACTION PIPELINE
+  console.log(`🚀 Starting new citation extraction pipeline...`);
   
-  if (referenceData) {
-    console.log('✅ Found traditional reference section, using as primary reference data');
-  } else {
-    console.log('⚠️ No traditional reference section found');
-  }
-
-  // PRIORITY 2: Only use position-aware footnotes if no reference section found
-  if (!referenceData && positionAwareFootnotes) {
-    console.log('⚠️ No reference section found, using position-aware footnotes as fallback');
-    referenceData = positionAwareFootnotes;
-  }
-
-  // FALLBACK: If no reference section or footnotes found, check for footnote-style citations
-  if (!referenceData) {
-    console.log('⚠️ No reference section or position-aware footnotes found, checking for footnote-style citations...');
-    referenceData = extractCitationsFromFootnotes(rawText);
+  // Import the new citation extractor
+  const { CitationExtractor } = await import('@/lib/citationExtractor.js');
+  const citationExtractor = new CitationExtractor(process.env.GEMINI_API_KEY);
+  
+  // Extract citations using the new blueprint
+  let allCitations = [];
+  try {
+    allCitations = await citationExtractor.extractCitations(rawText, paperMetadata);
+    console.log(`✅ Successfully extracted ${allCitations.length} citations using new pipeline`);
+  } catch (error) {
+    console.error(`❌ New citation extraction failed: ${error.message}`);
+    console.log('🔄 Falling back to legacy extraction...');
     
-    // If no footnotes found, try to extract citations from main text
-    if (!referenceData) {
-      console.log('⚠️ No footnote citations found, attempting fallback citation extraction from main text...');
-      referenceData = extractCitationsFromMainText(rawText);
-      
-      if (!referenceData) {
-        throw new Error('No citations found in the document - neither in reference section, footnotes, nor in main text');
-      }
+    // Fallback to legacy extraction if new pipeline fails
+    // Create text chunks for the legacy method
+    const chunkSize = 8000;
+    const textChunks = [];
+    for (let i = 0; i < rawText.length; i += chunkSize) {
+      textChunks.push(rawText.substring(i, i + chunkSize));
     }
     
-    if (referenceData.isFootnoteExtraction) {
-      console.log('✅ Footnote extraction successful: Found citations in footnotes');
-    } else {
-      console.log('✅ Fallback successful: Found citations in main text');
-    }
-  }
-
-  console.log(`📈 Reference Section Analysis:`);
-  console.log(`   • Total text length: ${rawText.length} characters`);
-  console.log(`   • Reference section found: ${referenceData.isMainTextFallback ? 'No (using fallback)' : 'Yes'}`);
-  console.log(`   • Reference section length: ${referenceData.section.length} characters`);
-  console.log(`   • Expected citations: ${referenceData.expectedCitations}`);
-  console.log(`   • Section starts at position: ${referenceData.startPos}`);
-  if (referenceData.isMainTextFallback) {
-    console.log(`   • ⚠️ Using main text fallback - citations extracted from entire document`);
-    if (referenceData.scatteredCitations) {
-      console.log(`   • 📄 Scattered citations detected - processing citations throughout text`);
-    }
-    if (referenceData.pageBasedReferences && referenceData.pageBasedReferences.length > 0) {
-      console.log(`   • 📚 Page-based references found: ${referenceData.pageBasedReferences.length} references`);
-    }
-  }
-
-  // Step 5: Split Text into Manageable Chunks
-  console.log(`✂️ Splitting text into manageable chunks...`);
-  const textChunks = splitTextIntoChunks(rawText);
-  console.log(`📦 Created ${textChunks.length} text chunks`);
-
-  // Step 6: PHASE 2 - Extract ALL citations from reference section
-  console.log(`🎯 PHASE 2: Extracting citations from reference section...`);
-  let allCitations = extractAllCitationsFromReference(referenceData);
-
-  if (allCitations.length === 0) {
-    console.log(`❌ No citations extracted, falling back to AI-based extraction`);
-    // Fallback to AI-based extraction using NEW sequential processor
     allCitations = await processCitationsSequentially(textChunks, arxivId, title);
-  } else {
-    console.log(`✅ Successfully extracted ${allCitations.length} citations from reference section`);
   }
 
-  // Step 7: PHASE 3 - Extract contexts from paper body
-  console.log(`🎯 PHASE 3: Extracting citation contexts from paper body...`);
+  // Step 5: Process citations (contexts already extracted by new pipeline)
+  console.log(`📊 Citation Analysis:`);
+  console.log(`   • Total text length: ${rawText.length} characters`);
+  console.log(`   • Citations extracted: ${allCitations.length}`);
+  console.log(`   • Citations with context: ${allCitations.filter(c => c.context).length}`);
   
-  // Handle different extraction methods for paper body - ENHANCED for better context
-  let paperBody;
-  if (referenceData.isFootnoteExtraction) {
-    // For footnotes, use the entire text since footnotes are scattered throughout
-    paperBody = rawText;
-    console.log(`📝 Using full text for footnote context extraction (${paperBody.length} chars)`);
-  } else {
-    // For traditional references, use text before reference section
-    paperBody = referenceData.startPos > 0 ? rawText.substring(0, referenceData.startPos) : rawText;
-    console.log(`📝 Using text before reference section (${paperBody.length} chars)`);
-  }
-  
-  // ENHANCED: For PDF uploads, always use full text for better context extraction
-  // This matches the approach used for arXiv papers which works well
-  if (paperMetadata.type === 'pdf_upload') {
-    console.log(`📝 PDF Upload: Using full text for enhanced context extraction (${rawText.length} chars)`);
-    paperBody = rawText;
-  }
-  
-  // Use the improved context extractor with better chunking
-  const { extractCitationContexts } = await import("@/lib/paper_search/contextExtractor");
-  const citationsWithContext = await extractCitationContexts(paperBody, allCitations);
-  console.log(`✅ Added contexts to ${citationsWithContext.filter(c => c.context).length}/${citationsWithContext.length} citations`);
+  // Citations already have context from the new pipeline
+  const citationsWithContext = allCitations;
 
-  // Step 8: Deduplicate and Consolidate Citations
-  console.log(`🔄 Deduplicating and consolidating citations...`);
-  const uniqueCitations = deduplicateCitations(citationsWithContext);
-
-  // Step 9: Enrich Citations with Additional Metadata
-  console.log(`🔍 Enriching citations with additional metadata...`);
-  const enrichedCitations = await enrichCitationsWithMetadata(uniqueCitations);
-
-  // Step 10: NEW - Analyze Semantic Relationships using Sequential Intelligent Processing
-  console.log(`🧠 NEW: Analyzing semantic relationships using sequential intelligent processing...`);
+  // Step 6: Process citations for final format
+  console.log(`🔄 Processing citations for final format...`);
   
-  // Use the new sequential processor for relationship analysis
+  // Convert new citation format to expected format
+  const processedCitations = citationsWithContext.map((citation, index) => {
+    const reference = citation.references?.[0]; // Use first reference if multiple matches
+    if (!reference) return null;
+    
+    return {
+      id: `citation-${index + 1}`,
+      title: reference.title || 'Unknown Title',
+      authors: reference.authors || ['Unknown'],
+      year: reference.year || null,
+      venue: reference.venue || '',
+      url: reference.url || '',
+      doi: reference.doi || '',
+      rawText: reference.rawText || '',
+      context: citation.context || '',
+      contextConfidence: citation.contextConfidence || 0,
+      confidence: citation.confidence || 0.5,
+      source: 'new_pipeline',
+      citationMarker: `[${index + 1}]`,
+      relationship: {
+        type: 'unknown',
+        description: 'Citation extracted using new pipeline',
+        confidence: citation.confidence || 0.5,
+        method: 'new_pipeline'
+      }
+    };
+  }).filter(c => c !== null);
+  
+  console.log(`✅ Processed ${processedCitations.length} citations`);
+
+  // Step 7: AI Relationship Analysis (Optional)
+  console.log(`🧠 Analyzing semantic relationships...`);
+  
+  let citationsWithRelationships = processedCitations;
+  
+  // Only run AI analysis if Gemini API key is available and we have citations
+  if (process.env.GEMINI_API_KEY && processedCitations.length > 0) {
+    try {
   console.log(`🔑 Using Gemini API key for relationship analysis: ${process.env.GEMINI_API_KEY.substring(0, 10)}...`);
   const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
   
-  // Debug: Check if processor is properly initialized
-  if (!processor || !processor.validator || !processor.validator.model) {
-    console.error('❌ SequentialCitationProcessor not properly initialized for relationship analysis');
-    throw new Error('SequentialCitationProcessor initialization failed for relationship analysis');
+      if (processor && processor.validator && processor.validator.model) {
+        citationsWithRelationships = await processor.processCitationsSequentially(processedCitations, rawText);
+        console.log(`✅ AI relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
+      } else {
+        console.log('⚠️ SequentialCitationProcessor not properly initialized, skipping AI analysis');
+      }
+    } catch (error) {
+      console.error(`❌ AI relationship analysis failed: ${error.message}`);
+      console.log('🔄 Continuing without AI analysis...');
+    }
+  } else {
+    console.log('⚠️ No Gemini API key or no citations, skipping AI analysis');
   }
-  
-  const citationsWithRelationships = await processor.processCitationsSequentially(enrichedCitations, paperBody);
-  
-  console.log(`✅ Sequential relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
 
   // Step 10: Create final citation tree structure
   // Generate unique ID for the citation tree
@@ -4135,13 +4478,8 @@ export async function buildCitationTreeFromContent(paperInput) {
     uploadType: paperMetadata.type || 'arxiv',
     metadata: {
       totalCitations: citationsWithRelationships.length,
-      expectedCitations: referenceData.expectedCitations,
-      hasReferenceSection: !!referenceData.section,
-      hasFootnoteCitations: !!referenceData.isFootnoteExtraction,
-      extractionMethod: referenceData.extractionMethod || 'reference_section',
-      referenceSectionLength: referenceData.section ? referenceData.section.length : 0,
+      extractionMethod: 'new_pipeline',
       pdfSize: pdfBuffer.length,
-      chunksProcessed: textChunks.length,
       rawTextLength: rawText.length,
       // Include paper metadata in metadata section as well
       paper: {
@@ -4154,12 +4492,8 @@ export async function buildCitationTreeFromContent(paperInput) {
         pdfDownloaded: true,
         textExtracted: rawText.length > 0,
         metadataExtracted: !!(paperMetadata.title && paperMetadata.authors && paperMetadata.abstract),
-        referenceSectionFound: !!referenceData.section,
-        footnoteExtractionUsed: !!referenceData.isFootnoteExtraction,
-        chunksCreated: textChunks.length,
         citationsExtracted: allCitations.length,
-        citationsDeduplicated: uniqueCitations.length,
-        citationsEnriched: enrichedCitations.length,
+        citationsProcessed: processedCitations.length,
         relationshipsAnalyzed: citationsWithRelationships.filter(c => c.relationship && c.relationship.type !== 'unknown').length
       }
     }

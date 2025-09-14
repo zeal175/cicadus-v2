@@ -975,7 +975,7 @@ export function ChatForm() {
     ),
 
     blockquote: ({ children }) => (
-      <blockquote className="border-l-4 border-lime-500 pl-4 text-[#AAAAAA] italic mb-6 bg-gradient-to-r from-[#1f1f1f] to-[#2c2c2c] rounded-md py-2 px-3">
+      <blockquote className="border-l-4 border-lime-500 pl-4 text-[#AAAAAA] italic mb-6 bg-gradient-to-r from-[#1B1B1B] to-[#2c2c2c] rounded-md py-2 px-3">
         {children}
       </blockquote>
     ),
@@ -983,7 +983,7 @@ export function ChatForm() {
     code: ({ children, className }) => {
       const isInline = !className;
       return isInline ? (
-        <code className="bg-[#111111] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
+        <code className="bg-[#1B1B1B] text-lime-300 px-1.5 py-0.5 rounded-md text-sm font-mono">
           {children}
         </code>
       ) : (
@@ -1012,7 +1012,7 @@ export function ChatForm() {
       </div>
     ),
 
-    thead: ({ children }) => <thead className="bg-[#111111]">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-[#1B1B1B]">{children}</thead>,
 
     tbody: ({ children }) => <tbody>{children}</tbody>,
 
@@ -1100,11 +1100,11 @@ export function ChatForm() {
 
   return (
     <TooltipProvider>
-      <div className="min-h-screen flex flex-col font-poppins sm:flex-row relative bg-[#111111]">
+      <div className="min-h-screen flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B]">
 
         {/* Sidebar Container */}
         <div
-          className={`fixed left-0 top-0 z-50 h-screen bg-[#101010] border-r border-transparent transition-all duration-300 ease-in-out ${
+          className={`fixed left-0 top-0 z-50 h-screen bg-[#121212] border-r border-transparent transition-all duration-300 ease-in-out ${
             sidebarCollapsed 
               ? 'w-20' 
               : 'w-[85vw] sm:w-[320px] md:w-[256px]'
@@ -1123,7 +1123,7 @@ export function ChatForm() {
             />
           )}
           
-          <div className="flex flex-col h-full p-3 lg:p-3 p-4  relative z-50 bg-[#1e1e1e]">
+          <div className="flex flex-col h-full p-3 lg:p-3 p-4  relative z-50 bg-[#121212]">
             {/* Sidebar Header */}
             <div className="flex justify-between items-center mb-6 lg:mb-6 mb-8">
               <button
@@ -1274,7 +1274,7 @@ export function ChatForm() {
 
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col bg-[#111111] transition-all duration-200 ease-out ${
+          className={`flex-1 flex flex-col bg-[#1B1B1B] transition-all duration-200 ease-out ${
             // On mobile, always full width. On md+, adjust based on sidebar state
             'ml-0 md:ml-20 md:transition-all md:duration-200 md:ease-out'
           } ${
@@ -1282,7 +1282,7 @@ export function ChatForm() {
           }`}
         >
           {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#111111] text-white mb-20 ">
+            <div className="flex flex-col h-full bg-[#1B1B1B] text-white mb-15 ">
               <header className="flex items-center justify-end p-4 relative">
                 <div className="flex items-center gap-2">
                   <button
@@ -1308,7 +1308,7 @@ export function ChatForm() {
                       </div>
                       <div className="py-2">
                         <button
-                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#111111] flex items-center gap-2 transition-colors duration-200"
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
                           onClick={handleSignOut}
                         >
                           <LogOutIcon className="w-4 h-4" />
@@ -1320,7 +1320,7 @@ export function ChatForm() {
                 </div>
               </header>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-5xl lg:text-3xl text-[#8BFF7D] font-poppins font-normal mb-8 lg:mb-6 mb-8 tracking-wide">
+                <h1 className="text-5xl lg:text-4xl text-[#8BFF7D] font-poppins font-normal mb-8 lg:mb-6 mb-8 tracking-wide">
                   Hi, {displayName}
                 </h1>
                 <div className="w-full max-w-3xl  lg:max-w-2xl max-w-3xl relative">
@@ -1432,7 +1432,7 @@ export function ChatForm() {
               className={cn(
                 "h-full flex flex-col relative",
                 isDragging &&
-                "after:absolute after:inset-0 after:bg-[#111111] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
+                "after:absolute after:inset-0 after:bg-[#1B1B1B] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
               )}
               onDragEnter={handleDragEnter}
               onDragLeave={handleDragLeave}
@@ -1447,7 +1447,7 @@ export function ChatForm() {
                 </div>
               )}
               {/* Top Bar with Avatar */}
-              <div className="h-16 lg:h-14 border-b border-transparent flex items-center justify-between px-4 lg:px-3 sticky top-0 bg-[#111111] z-10">
+              <div className="h-16 lg:h-14 border-b border-transparent flex items-center justify-between px-4 lg:px-3 sticky top-0 bg-[#1B1B1B] z-10">
                 <div className="flex items-center gap-4 lg:gap-3">
                   {/* Mobile hamburger menu button */}
                   <button
@@ -1461,13 +1461,13 @@ export function ChatForm() {
                   </div>
                 </div>
                 <div className="flex items-center gap-3 lg:gap-2">
-                  <button className="flex items-center gap-2 px-3 lg:px-2 py-1.5 lg:py-1 bg-[#111111] text-sm lg:text-xs font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
+                  <button className="flex items-center gap-2 px-3 lg:px-2 py-1.5 lg:py-1 bg-[#1B1B1B] text-sm lg:text-xs font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
                     <Share className="h-4 w-4 lg:h-3 lg:w-3" />
                     <span>Share</span>
                   </button>
                   <button
                     onClick={() => deleteConversation(currentConversationId)}
-                    className="p-2 lg:p-1.5 bg-[#111111] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
+                    className="p-2 lg:p-1.5 bg-[#1B1B1B] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
                   >
                     <Trash2Icon className="h-4 w-4 lg:h-3 lg:w-3" />
                   </button>
@@ -1494,7 +1494,7 @@ export function ChatForm() {
                       </div>
                       <div className="py-2">
                         <button
-                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#111111] flex items-center gap-2 transition-colors duration-200"
+                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
                           onClick={handleSignOut}
                         >
                           <LogOutIcon className="w-4 h-4" />
@@ -1539,7 +1539,7 @@ export function ChatForm() {
                   </div>
                 )}
               </div>
-              <div className={`fixed bottom-0 left-0 right-0 bg-[#111111] py-6 lg:py-4 transition-all duration-300 ease-in-out ${
+              <div className={`fixed bottom-0 left-0 right-0 bg-[#1B1B1B] py-6 lg:py-4 transition-all duration-300 ease-in-out ${
                 // On mobile, full width. On md+, adjust based on sidebar state
                 'md:left-20'
               } ${
@@ -1704,6 +1704,7 @@ export function ChatForm() {
                       }
                     }));
                   }}
+                  onClose={() => setShowPDFUpload(false)}
                 />
               </div>
             </div>

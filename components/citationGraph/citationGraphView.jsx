@@ -780,6 +780,45 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         )}
       </div>
 
+      {/* Relationship Legend */}
+      {data && data.children && data.children.length > 0 && (
+        <div className="absolute bottom-24 left-4 z-20">
+          <div className="bg-[#2a2a2a]/95 backdrop-blur-sm rounded-lg px-4 py-3 shadow-lg border border-[#404040]/50">
+            <div className="text-xs text-white/60 mb-3 font-medium">Relationship Types</div>
+            <div className="flex flex-wrap gap-3">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-blue-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Background</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-purple-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Methodology</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-lime-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Application</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-amber-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Comparison</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-red-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Critique</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-emerald-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Builds Upon</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-gray-400 border border-white/20"></div>
+                <span className="text-xs text-white/80">Unknown</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <div className="relative w-full h-full z-10">
         {loading ? (
