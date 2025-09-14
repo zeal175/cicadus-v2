@@ -20,10 +20,11 @@ const nextConfig = {
     webpackBuildWorker: true,
     parallelServerBuildTraces: true,
     parallelServerCompiles: true,
-    // If you previously relied on these middleware tunings, keep them here:
-    skipMiddlewareUrlNormalize: true,
-    skipTrailingSlashRedirect: true,
   },
+  
+  // Move deprecated options to root level
+  skipMiddlewareUrlNormalize: true,
+  skipTrailingSlashRedirect: true,
 
   // ⚠ Only expose PUBLIC vars here. Server-only secrets should be read via process.env at runtime.
   env: {

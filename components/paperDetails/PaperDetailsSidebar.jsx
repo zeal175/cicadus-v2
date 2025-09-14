@@ -339,6 +339,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   const [selectedFormat, setSelectedFormat] = useState('APA')
   const [copied, setCopied] = useState(false)
   const [bookmarkExpanded, setBookmarkExpanded] = useState(false)
+  const [showContext, setShowContext] = useState(false) // Toggle between reason and context
 
   if (!paper) return null
 
@@ -564,7 +565,69 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                 <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-semibold px-3 py-1`}>
                   {paper.relationship.type?.toUpperCase()}
                 </Badge>
-                <p className="text-sm text-gray-300">{paper.relationship.description}</p>
+                
+                {/* Toggle between Reason and Context */}
+                <div className="w-full">
+                  <div className="flex gap-1 mb-2">
+                    <Button
+                      onClick={() => setShowContext(false)}
+                      variant="outline"
+                      size="sm"
+                      className={`text-xs px-3 py-1 h-7 ${
+                        !showContext 
+                          ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
+                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
+                      }`}
+                    >
+                      Reason
+                    </Button>
+                    <Button
+                      onClick={() => setShowContext(true)}
+                      variant="outline"
+                      size="sm"
+                      className={`text-xs px-3 py-1 h-7 ${
+                        showContext 
+                          ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
+                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
+                      }`}
+                    >
+                      Context
+                    </Button>
+                  </div>
+                  
+                  {/* Content area */}
+                  <div className="bg-black/20 p-3 rounded-lg border border-gray-700/30">
+                    {!showContext ? (
+                      // Show reason/description (usual flow)
+                      <div>
+                        <p className="text-xs text-gray-400 mb-1">Reasoning:</p>
+                        <p className="text-sm text-gray-300 leading-relaxed">
+                          {paper.relationship.description || paper.relationship.reasoning || 'No reasoning available.'}
+                        </p>
+                      </div>
+                    ) : (
+                      // Show context text from JSON
+                      <div>
+                        <p className="text-xs text-gray-400 mb-1">Context:</p>
+                        <div className="text-sm text-gray-300 leading-relaxed">
+                          {paper.context && paper.context.text ? (
+                            <div>
+                              <p className="mb-2">{paper.context.text}</p>
+                              {paper.context.callout && (
+                                <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
+                                  <p className="text-lime-300 font-medium text-xs mb-1">Citation:</p>
+                                  <p className="text-lime-200">{paper.context.callout}</p>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-gray-500 italic">No context available.</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           )}

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X } from "lucide-react"
+import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X, Info } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
@@ -81,6 +81,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       year: actual.year || "",
       url: actual.url || "#",
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
+      context: actual.context || null, // Include context data
       isParent,
       index,
     }
@@ -624,13 +625,29 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         </div>
       )}
       
-      {/* Title */}
+      {/* Title with Beta Info Icon */}
       <div className={cn(
         "absolute top-4 z-20 transition-all duration-300",
         showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
       )}>
-        <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
-          {data?.title || "Untitled"}
+        <div className="flex items-center">
+          <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
+            {data?.title || "Untitled"}
+          </div>
+          <div className="ml-3">
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Info className="w-4 h-4 text-amber-400 hover:text-amber-300 transition-colors cursor-help" />
+                </TooltipTrigger>
+                <TooltipContent side="right" className="bg-[#2a2a2a] border-[#404040] text-white max-w-xs">
+                  <div className="text-sm text-white/80">
+                    <span className="font-medium text-amber-400">Cicadus is in Beta</span> - Results may vary from actual paper content
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
         </div>
       </div>
 
@@ -662,7 +679,7 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
             <div className="mb-3 transition-all duration-300 ease-in-out">
               <span className="text-sm text-white/80 transition-opacity duration-300">This is a </span>
               <span className="text-sm font-semibold text-[#7AB627] transition-all duration-300 ease-in-out">{paperOverview.paperType}</span>
-              <span className="text-sm text-white/80 transition-opacity duration-300"> paper with {paperOverview.totalCitations} citations</span>
+              <span className="text-sm text-white/80 transition-opacity duration-300"> paper with {paperOverview.totalCitations} Callouts </span>
             </div>
             
             {/* Detailed Overview */}

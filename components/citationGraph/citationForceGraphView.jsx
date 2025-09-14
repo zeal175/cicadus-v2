@@ -133,6 +133,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       year: actual.year || "",
       url: actual.url || "#",
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
+      context: actual.context || null, // Include context data
       isParent,
       index,
     }

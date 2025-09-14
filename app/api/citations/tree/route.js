@@ -4374,6 +4374,24 @@ export async function buildCitationTreeFromContent(paperInput) {
   try {
     allCitations = await citationExtractor.extractCitations(rawText, paperMetadata);
     console.log(`✅ Successfully extracted ${allCitations.length} citations using new pipeline`);
+    
+    // Log the reference list for debugging
+    console.log(`📚 REFERENCE LIST DEBUG:`);
+    if (allCitations.length > 0) {
+      console.log(`📖 Total references found: ${allCitations.length}`);
+      console.log(`📝 First 10 references:`);
+      allCitations.slice(0, 10).forEach((citation, index) => {
+        const ref = citation.references?.[0];
+        if (ref) {
+          console.log(`   ${index + 1}. ${ref.authors?.join(', ')} (${ref.year}) - "${ref.title?.substring(0, 50)}..."`);
+        }
+      });
+      if (allCitations.length > 10) {
+        console.log(`   ... and ${allCitations.length - 10} more references`);
+      }
+    } else {
+      console.log(`❌ No references found in the extracted citations`);
+    }
   } catch (error) {
     console.error(`❌ New citation extraction failed: ${error.message}`);
     console.log('🔄 Falling back to legacy extraction...');
