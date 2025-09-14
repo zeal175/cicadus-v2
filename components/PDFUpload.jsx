@@ -456,7 +456,7 @@ export default function PDFUpload({ onTreeGenerated, className, onClose }) {
         onClick={handleBackgroundClick}
       >
       <div className={cn("w-full max-w-2xl mx-auto", className)} onClick={(e) => e.stopPropagation()}>
-        {/* Manual Toggle for Testing */}
+        {/* Manual Toggle for Testing 
         <div className="mb-4 flex justify-center">
           <button
             onClick={() => setManualToggle(!manualToggle)}
@@ -465,6 +465,7 @@ export default function PDFUpload({ onTreeGenerated, className, onClose }) {
             {manualToggle ? 'Show Upload UI' : 'Show Generating UI'}
           </button>
         </div>
+        */}
 
         {/* Single morphing container that transforms between states */}
         <div
