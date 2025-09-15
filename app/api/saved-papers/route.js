@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 
 // Helper function to get authenticated user
 async function getAuthenticatedUser() {
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
   const { data: { user }, error } = await supabase.auth.getUser();
   
