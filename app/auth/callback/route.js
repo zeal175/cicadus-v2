@@ -2,6 +2,13 @@ import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
+// Helper function to get the correct site URL
+function getSiteUrl() {
+  return process.env.NODE_ENV === 'development' 
+    ? 'http://localhost:3000' 
+    : (process.env.NEXT_PUBLIC_SITE_URL || 'https://app.cicadus.com')
+}
+
 export async function GET(request) {
   const requestUrl = new URL(request.url)
   const code = requestUrl.searchParams.get('code')
@@ -16,7 +23,7 @@ export async function GET(request) {
 
   if (error) {
     console.error('❌ OAuth error received:', error)
-    return NextResponse.redirect(new URL(`/login?error=${error}`, requestUrl.origin))
+    return NextResponse.redirect(new URL(`/login?error=${error}`, getSiteUrl()))
   }
 
   if (code) {
@@ -41,7 +48,7 @@ export async function GET(request) {
       
       if (exchangeError) {
         console.error('❌ OAuth exchange error:', exchangeError)
-        return NextResponse.redirect(new URL('/login?error=auth_failed', requestUrl.origin))
+        return NextResponse.redirect(new URL('/login?error=auth_failed', getSiteUrl()))
       }
       
       console.log('✅ OAuth exchange successful')
@@ -64,12 +71,14 @@ export async function GET(request) {
       
     } catch (error) {
       console.error('❌ OAuth callback exception:', error)
-      return NextResponse.redirect(new URL('/login?error=auth_failed', requestUrl.origin))
+      return NextResponse.redirect(new URL('/login?error=auth_failed', getSiteUrl()))
     }
   } else {
     console.log('⚠️ No code received in OAuth callback')
   }
 
   // URL to redirect to after sign in process completes
-  return NextResponse.redirect(requestUrl.origin)
+  const siteUrl = getSiteUrl()
+  console.log('🔄 Redirecting to:', siteUrl)
+  return NextResponse.redirect(siteUrl)
 } 

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X, Info } from "lucide-react"
+import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X, Info, ChevronDown } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
@@ -40,6 +40,9 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
   
   // Notes functionality state
   const [showNotesPanel, setShowNotesPanel] = useState(false)
+  
+  // Legend expand state
+  const [legendExpanded, setLegendExpanded] = useState(false)
   
   // Paper overview state
   const [paperOverview, setPaperOverview] = useState(null)
@@ -799,37 +802,51 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
 
       {/* Relationship Legend */}
       {data && data.children && data.children.length > 0 && (
-        <div className="absolute bottom-24 left-4 z-20">
-          <div className="bg-[#2a2a2a]/95 backdrop-blur-sm rounded-lg px-4 py-3 shadow-lg border border-[#404040]/50">
-            <div className="text-xs text-white/60 mb-3 font-medium">Relationship Types</div>
-            <div className="flex flex-wrap gap-3">
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-blue-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Background</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-purple-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Methodology</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-lime-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Application</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-amber-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Comparison</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-red-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Critique</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-emerald-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Builds Upon</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-gray-400 border border-white/20"></div>
-                <span className="text-xs text-white/80">Unknown</span>
+        <div className="absolute bottom-24 right-4 z-20">
+          <div className="bg-[#2a2a2a]/95 backdrop-blur-sm rounded-lg px-4 py-3 shadow-lg border border-[#404040]/50 min-w-[200px]">
+            <div 
+              className="flex items-center justify-between cursor-pointer hover:bg-[#404040]/30 rounded px-2 py-1 -mx-2 -my-1 transition-colors"
+              onClick={() => setLegendExpanded(!legendExpanded)}
+            >
+              <div className="text-xs text-white/60 font-medium">Relationship Types</div>
+              <ChevronDown 
+                className={`w-4 h-4 text-white/60 transition-transform duration-200 ${
+                  legendExpanded ? 'rotate-180' : ''
+                }`} 
+              />
+            </div>
+            <div className={`overflow-hidden transition-all duration-300 ease-in-out ${
+              legendExpanded ? 'max-h-64 opacity-100 mt-3' : 'max-h-0 opacity-0'
+            }`}>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-blue-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Background</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-purple-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Methodology</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-lime-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Application</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-amber-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Comparison</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-red-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Critique</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-emerald-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Builds Upon</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-gray-400 border border-white/20"></div>
+                  <span className="text-xs text-white/80">Unknown</span>
+                </div>
               </div>
             </div>
           </div>
