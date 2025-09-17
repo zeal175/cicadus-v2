@@ -24,8 +24,15 @@ export function AuthProvider({ children }) {
     if (cachedUser) {
       try {
         const parsedUser = JSON.parse(cachedUser)
-        setUser(parsedUser)
-        setLoading(false)
+        // Validate that the cached user has required fields
+        if (parsedUser && parsedUser.id && parsedUser.email) {
+          console.log('📦 Using cached user:', parsedUser.email);
+          setUser(parsedUser)
+          setLoading(false)
+        } else {
+          console.log('🧹 Invalid cached user data, clearing...');
+          sessionStorage.removeItem('cachedUser')
+        }
       } catch (e) {
         console.error('Error parsing cached user:', e)
         sessionStorage.removeItem('cachedUser')
@@ -53,25 +60,46 @@ export function AuthProvider({ children }) {
         const maxRetries = isOAuthCallback ? 5 : 3; // More retries for OAuth callback
         
         while (retries < maxRetries) {
-          const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
-          
-          if (sessionError) {
-            console.error('❌ Error getting session:', sessionError);
-            throw sessionError;
-          }
-          
-          if (currentSession?.user) {
-            session = currentSession;
-            console.log('✅ Active session found for:', session.user.email);
-            break;
-          } else {
+          try {
+            const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
+            
+            if (sessionError) {
+              console.error('❌ Error getting session:', sessionError);
+              // Don't throw immediately, try to continue
+              if (sessionError.message?.includes('refresh_token_not_found') || 
+                  sessionError.message?.includes('Invalid Refresh Token')) {
+                console.log('🧹 Invalid token detected, clearing auth state');
+                sessionStorage.removeItem('cachedUser');
+                localStorage.removeItem('lastHandledUserId');
+                chatService.clearCache();
+                break;
+              }
+            }
+            
+            if (currentSession?.user) {
+              session = currentSession;
+              console.log('✅ Active session found for:', session.user.email);
+              break;
+            } else {
+              retries++;
+              if (retries < maxRetries) {
+                const delay = isOAuthCallback ? 1000 : 500; // Longer delays for OAuth callback
+                console.log(`⏳ No session found, retrying in ${delay}ms (attempt ${retries}/${maxRetries})`);
+                await new Promise(resolve => setTimeout(resolve, delay));
+              } else {
+                console.log('ℹ️ No active session found after retries');
+              }
+            }
+          } catch (error) {
+            console.error('❌ Error in session detection loop:', error);
             retries++;
             if (retries < maxRetries) {
-              const delay = isOAuthCallback ? 1000 : 500; // Longer delays for OAuth callback
-              console.log(`⏳ No session found, retrying in ${delay}ms (attempt ${retries}/${maxRetries})`);
+              const delay = isOAuthCallback ? 1000 : 500;
+              console.log(`⏳ Error occurred, retrying in ${delay}ms (attempt ${retries}/${maxRetries})`);
               await new Promise(resolve => setTimeout(resolve, delay));
             } else {
-              console.log('ℹ️ No active session found after retries');
+              console.log('ℹ️ Max retries reached after errors');
+              break;
             }
           }
         }
@@ -79,6 +107,14 @@ export function AuthProvider({ children }) {
         if (!mounted) return;
         
         if (session?.user) {
+          // Validate session before using it
+          if (!session.user.id || !session.user.email) {
+            console.log('❌ Invalid session data, clearing...');
+            sessionStorage.removeItem('cachedUser');
+            setUser(null);
+            return;
+          }
+          
           // Cache the user in sessionStorage
           try {
             sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
