@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getPaperResults } from "@/lib/paper_search/aggregator";
+import { getPaperResults, getAdvancedPaperResults } from "@/lib/paper_search/aggregator";
+import { successiveSearch } from "@/lib/paper_search/successiveSearch";
 import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/chatMemoryConfig";
 
@@ -192,32 +193,139 @@ export async function POST(request) {
 }
 
 /**
- * Process research job in background
- * Searches for papers and returns accordion-style results
+ * Process research job in background with successive search
+ * Uses enhanced multi-source search with iterative refinement
  */
 async function processResearchJobInBackground(jobId, title) {
   const startTime = Date.now();
   console.log(`📊 Processing research job ${jobId} - Started at ${new Date().toISOString()}`);
 
   try {
-    console.log(`🔍 Researching papers for "${title}"`);
-    const researchResults = await getPaperResults(title);
+    console.log(`🔍 Researching papers for "${title}" using successive search`);
+    
+    // Always use comprehensive successive search for maximum coverage
+    const shouldUseSuccessiveSearch = true;
+    
+    let researchResults;
+    let searchMetadata = {};
+    
+    if (shouldUseSuccessiveSearch) {
+      console.log("🚀 Using successive search for comprehensive results");
+      
+      // Use comprehensive successive search for maximum coverage
+      const successiveResults = await successiveSearch(title, {
+        maxResults: 50, // Increased for comprehensive search
+        useAdvancedSources: true
+      });
+      
+      researchResults = successiveResults.results;
+      searchMetadata = {
+        searchType: 'successive',
+        iterations: successiveResults.iterations,
+        totalResults: successiveResults.totalResults,
+        searchHistory: successiveResults.searchHistory,
+        finalSummary: successiveResults.finalSummary,
+        insights: successiveResults.insights
+      };
+      
+      console.log(`✅ Successive search found ${researchResults.length} papers across ${successiveResults.iterations} iterations`);
+    } else {
+      console.log("📚 Using advanced single search for simple query");
+      
+      // Use advanced single search for comprehensive coverage
+      researchResults = await getAdvancedPaperResults(title, {
+        sources: ['semanticScholar', 'crossref'],
+        maxResults: 50, // Increased for comprehensive search
+        sortBy: 'relevance'
+      });
+      
+      searchMetadata = {
+        searchType: 'advanced_single',
+        sources: ['semanticScholar', 'crossref']
+      };
+      
+      console.log(`✅ Advanced search found ${researchResults.length} papers`);
+    }
     
     if (!researchResults || researchResults.length === 0) {
-      throw new Error("No papers found for the given query");
+      console.log("⚠️ No papers found, creating informative response...");
+      
+      // Create a helpful response even when no papers are found
+      const noResultsResponse = {
+        papers: [],
+        query: title,
+        processingTime: Date.now() - startTime,
+        completedAt: new Date().toISOString(),
+        searchMetadata: {
+          searchType: searchMetadata.searchType || 'successive',
+          iterations: searchMetadata.iterations || 0,
+          totalResults: 0,
+          searchHistory: searchMetadata.searchHistory || [],
+          finalSummary: searchMetadata.finalSummary || "No papers found for this query.",
+          insights: searchMetadata.insights || {}
+        },
+        enhancedSummary: {
+          prelude: `I searched extensively for papers related to "${title}" but couldn't find any relevant results.`,
+          keyFindings: "This could be due to: 1) Very specific or niche topic, 2) Recent research not yet indexed, 3) Different terminology used in the field, or 4) API rate limits affecting the search.",
+          conclusion: "Try rephrasing your query with different keywords, broader terms, or specific authors/institutions you know work in this area.",
+          fullSummary: `No papers found for "${title}". Consider trying alternative search terms or broader topics.`
+        },
+        metadata: {
+          paperCount: 0,
+          sources: [],
+          searchType: searchMetadata.searchType || 'successive',
+          error: 'No papers found',
+          suggestions: [
+            "Try broader search terms",
+            "Use different keywords",
+            "Check spelling",
+            "Try related topics"
+          ]
+        }
+      };
+
+      const { error: finalUpdateError } = await supabaseAdmin
+        .from('citation_jobs')
+        .update({
+          status: 'complete',
+          result_json: noResultsResponse
+        })
+        .eq('id', jobId);
+
+      if (finalUpdateError) {
+        throw new Error(`Failed to save no-results response: ${finalUpdateError.message}`);
+      }
+
+      console.log(`✅ No-results response saved for job ${jobId}`);
+      return;
     }
 
-    console.log(`✅ Found ${researchResults.length} papers`);
+    // Deduplicate papers before scoring
+    const deduplicatedPapers = deduplicatePapers(researchResults);
+    console.log(`🔄 Deduplication: ${researchResults.length} → ${deduplicatedPapers.length} papers`);
+    
+    // Add AI-powered relevance scores to papers
+    const papersWithScores = await calculateRelevanceScores(deduplicatedPapers, title);
+    
+    // Sort papers by relevance score (highest first)
+    papersWithScores.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
 
-    // Save research results
+    // Generate enhanced summary using AI
+    const enhancedSummary = await generateEnhancedSummary(title, papersWithScores, searchMetadata);
+
+    // Save research results with enhanced metadata
     const finalResult = {
-      papers: researchResults,
+      papers: papersWithScores,
       query: title,
       processingTime: Date.now() - startTime,
       completedAt: new Date().toISOString(),
+      searchMetadata,
+      enhancedSummary,
       metadata: {
-        paperCount: researchResults.length,
-        sources: [...new Set(researchResults.map(p => p.isArxiv ? 'arxiv' : 'other'))]
+        paperCount: papersWithScores.length,
+        sources: [...new Set(papersWithScores.map(p => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
+        searchType: searchMetadata.searchType,
+        ...(searchMetadata.insights && { insights: searchMetadata.insights })
       }
     };
 
@@ -239,6 +347,404 @@ async function processResearchJobInBackground(jobId, title) {
     console.error(`❌ Research job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }
+}
+
+/**
+ * Generate enhanced summary using AI
+ */
+async function generateEnhancedSummary(query, papers, searchMetadata) {
+  try {
+    // Initialize GoogleGenerativeAI
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    
+    const topPapers = papers.slice(0, 8);
+    const sources = [...new Set(papers.map(p => p.source || 'unknown'))];
+    
+    let prompt = `Based on this research query: "${query}"
+
+Found ${papers.length} papers from ${sources.join(', ')} sources:
+
+Top papers with abstracts:
+${topPapers.map((p, i) => `${i+1}. ${p.title} (${p.year}) - ${p.source || 'unknown'}
+   Authors: ${p.author || p.authors?.join(', ') || 'Unknown'}
+   Abstract: ${p.abstract ? p.abstract.substring(0, 300) + '...' : 'No abstract available'}
+   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`).join('\n\n')}`;
+
+    if (searchMetadata.searchType === 'successive') {
+      prompt += `\n\nSearch evolution:
+${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.length} papers - ${h.summary}`).join('\n')}`;
+    }
+
+    prompt += `\n\nGenerate a comprehensive research summary in this EXACT format (follow this structure precisely):
+
+[TITLE - One compelling, specific sentence that captures the main research theme and key findings. MUST be provided and should be 8-15 words long]
+
+[PRELUDE - 2-3 sentences providing comprehensive overview of research landscape and key findings, ending with superscript references like ¹ ² ³]
+
+Key Findings:
+1. [Main Category 1]:
+[Specific finding with detailed technical description and quantitative data from abstracts, ending with superscript references like ¹ ² ³]
+[Another specific finding with technical details and methodology, ending with superscript references]
+[Continue with more specific findings, each ending with superscript references]
+
+2. [Main Category 2]:
+[Specific mechanism/approach with detailed technical explanation, ending with superscript references]
+[Another mechanism with technical details and supporting evidence, ending with superscript references]
+
+3. [Main Category 3]:
+[Comparison/analysis with technical comparison and specific data points, ending with superscript references]
+[Theoretical alignment explaining how results match or differ from theory, ending with superscript references]
+
+4. [Main Category 4]:
+[Challenges/limitations with specific technical challenges and examples, ending with superscript references]
+[Reproducibility issues with technical concerns and validation problems, ending with superscript references]
+
+5. [Main Category 5]:
+[Future directions with specific technical recommendations, ending with superscript references]
+[Methodological improvements with technical suggestions for advancement, ending with superscript references]
+
+Conclusion:
+[Comprehensive synthesis of research state, highlighting key achievements, remaining challenges, and specific next steps for researchers]
+
+**CRITICAL FORMATTING REQUIREMENTS**:
+- ALWAYS provide a TITLE as the first line - this is MANDATORY
+- Use superscript numbers (¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰) to reference papers throughout
+- Each paragraph should end with superscript references
+- Include specific quantitative data from abstracts (temperatures, pressures, performance metrics)
+- Use technical terminology and precise language
+- Reference actual methodologies and results mentioned in papers
+- Make it authoritative and research-paper quality
+- Follow the exact structure shown above
+- Do NOT use **TITLE**: or **PRELUDE**: formatting - just the content
+- TITLE must be 8-15 words and capture the main research theme`;
+
+    const result = await model.generateContent(prompt);
+    const summary = result.response.text().trim();
+    
+    return {
+      title: extractTitle(summary),
+      prelude: extractPrelude(summary),
+      keyFindings: extractKeyFindings(summary),
+      conclusion: extractConclusion(summary),
+      fullSummary: summary
+    };
+    
+  } catch (error) {
+    console.error("Error generating enhanced summary:", error);
+    
+    // Define sources in the catch block to avoid reference error
+    const sources = [...new Set(papers.map(p => p.source || 'unknown'))];
+    
+    return {
+      prelude: `Here are ${papers.length} relevant papers I found for your research on "${query}":`,
+      keyFindings: "Key findings will be available after analysis.",
+      conclusion: "Would you like me to dive deeper into any specific aspects of these papers?",
+      fullSummary: `Found ${papers.length} papers from ${sources.join(', ')} sources.`
+    };
+  }
+}
+
+// AI-powered relevance scoring using Gemini-2.5-flash
+async function calculateRelevanceScores(papers, query) {
+  console.log(`🤖 Calculating AI-powered relevance scores for ${papers.length} papers`);
+  
+  try {
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    
+    // Process papers in batches to avoid token limits
+    const batchSize = 10;
+    const batches = [];
+    for (let i = 0; i < papers.length; i += batchSize) {
+      batches.push(papers.slice(i, i + batchSize));
+    }
+    
+    const scoredPapers = [];
+    
+    for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+      const batch = batches[batchIndex];
+      console.log(`📊 Processing batch ${batchIndex + 1}/${batches.length} (${batch.length} papers)`);
+      
+      const batchPrompt = `You are an expert research analyst. Rate the relevance of each paper to the query: "${query}"
+
+Rate each paper on a scale of 0.0 to 1.0 based on:
+- Direct relevance to the query topic
+- Methodological alignment
+- Domain applicability
+- Research quality indicators
+
+Respond with ONLY a JSON array of relevance scores in the same order as the papers provided.
+
+Papers to score:
+${batch.map((paper, index) => `${index + 1}. Title: ${paper.title || 'No title'}
+   Abstract: ${(paper.abstract || 'No abstract').substring(0, 300)}...
+   Year: ${paper.year || 'Unknown'}
+   Citations: ${paper.citationCount || 0}`).join('\n\n')}
+
+Respond with JSON array like: [0.85, 0.72, 0.91, ...]`;
+
+      try {
+        const result = await model.generateContent(batchPrompt);
+        const response = result.response.text().trim();
+        
+        // Extract JSON array from response
+        const jsonMatch = response.match(/\[[\d\.,\s]+\]/);
+        if (jsonMatch) {
+          const scores = JSON.parse(jsonMatch[0]);
+          
+          batch.forEach((paper, index) => {
+            const relevanceScore = scores[index] || 0.5; // Fallback score
+            const cleanAbstract = cleanAbstractText(paper.abstract);
+            
+            scoredPapers.push({
+              ...paper,
+              abstract: cleanAbstract,
+              relevanceScore: Math.round(relevanceScore * 100) / 100
+            });
+          });
+        } else {
+          // Fallback to basic scoring if AI response is malformed
+          console.warn(`⚠️ Malformed AI response for batch ${batchIndex + 1}, using fallback scoring`);
+          batch.forEach(paper => {
+            const relevanceScore = calculateBasicRelevanceScore(paper, query);
+            const cleanAbstract = cleanAbstractText(paper.abstract);
+            
+            scoredPapers.push({
+              ...paper,
+              abstract: cleanAbstract,
+              relevanceScore: Math.round(relevanceScore * 100) / 100
+            });
+          });
+        }
+      } catch (error) {
+        console.error(`❌ Error scoring batch ${batchIndex + 1}:`, error.message);
+        // Fallback to basic scoring for this batch
+        batch.forEach(paper => {
+          const relevanceScore = calculateBasicRelevanceScore(paper, query);
+          const cleanAbstract = cleanAbstractText(paper.abstract);
+          
+          scoredPapers.push({
+            ...paper,
+            abstract: cleanAbstract,
+            relevanceScore: Math.round(relevanceScore * 100) / 100
+          });
+        });
+      }
+      
+      // Small delay between batches to be respectful
+      if (batchIndex < batches.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+    
+    console.log(`✅ AI relevance scoring completed for ${scoredPapers.length} papers`);
+    return scoredPapers;
+    
+  } catch (error) {
+    console.error("❌ Error in AI relevance scoring, falling back to basic scoring:", error);
+    
+    // Fallback to basic scoring
+    return papers.map(paper => {
+      const relevanceScore = calculateBasicRelevanceScore(paper, query);
+      const cleanAbstract = cleanAbstractText(paper.abstract);
+      
+      return {
+        ...paper,
+        abstract: cleanAbstract,
+        relevanceScore: Math.round(relevanceScore * 100) / 100
+      };
+    });
+  }
+}
+
+// Basic relevance scoring fallback
+function calculateBasicRelevanceScore(paper, query) {
+  let score = 0.5; // Base score
+  
+  if (paper.title && typeof paper.title === 'string') {
+    const titleLower = paper.title.toLowerCase();
+    const queryLower = query.toLowerCase();
+    const queryWords = queryLower.split(/\s+/).filter(word => word.length > 2);
+    
+    if (titleLower.includes(queryLower)) {
+      score += 0.3;
+    }
+    
+    const wordMatches = queryWords.filter(word => titleLower.includes(word));
+    score += (wordMatches.length / queryWords.length) * 0.2;
+  }
+  
+  if (paper.abstract && typeof paper.abstract === 'string') {
+    const abstractLower = paper.abstract.toLowerCase();
+    const queryLower = query.toLowerCase();
+    const queryWords = queryLower.split(/\s+/).filter(word => word.length > 2);
+    
+    if (abstractLower.includes(queryLower)) {
+      score += 0.2;
+    }
+    
+    const wordMatches = queryWords.filter(word => abstractLower.includes(word));
+    score += (wordMatches.length / queryWords.length) * 0.1;
+  }
+  
+  return Math.min(1, Math.max(0, score));
+}
+
+// Clean abstract text
+function cleanAbstractText(abstract) {
+  if (!abstract || typeof abstract !== 'string') return abstract;
+  
+  return abstract
+    .replace(/<jats:[^>]*>/g, '') // Remove all jats tags
+    .replace(/<\/jats:[^>]*>/g, '') // Remove closing jats tags
+    .replace(/<[^>]*>/g, '') // Remove any remaining HTML tags
+    .replace(/\s+/g, ' ') // Normalize whitespace
+    .trim();
+}
+
+// Deduplicate papers with robust logic
+function deduplicatePapers(papers) {
+  const seen = new Set();
+  const unique = [];
+  
+  for (const paper of papers) {
+    const key = createDeduplicationKey(paper);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(paper);
+    } else {
+      console.log(`🔄 Duplicate paper found and removed: ${paper.title}`);
+    }
+  }
+  
+  return unique;
+}
+
+// Create a robust deduplication key
+function createDeduplicationKey(paper) {
+  // Try multiple identifiers in order of preference
+  if (paper.paperId) return `paperId:${paper.paperId}`;
+  if (paper.doi) return `doi:${paper.doi.toLowerCase()}`;
+  if (paper.arxivId) return `arxiv:${paper.arxivId}`;
+  
+  // Fallback to title + year + first author
+  const title = (paper.title || '').toLowerCase().trim();
+  const year = paper.year || 'unknown';
+  const firstAuthor = paper.authors?.[0] || paper.author || 'unknown';
+  
+  return `title:${title}-year:${year}-author:${firstAuthor.toLowerCase()}`;
+}
+
+// Helper functions to extract structured summary parts
+function extractTitle(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return null;
+  }
+  
+  // Look for **TITLE**: pattern (legacy format)
+  const titleMatch = summary.match(/\*\*TITLE\*\*:\s*(.+?)(?=\n|$)/i);
+  if (titleMatch) {
+    return titleMatch[1].trim();
+  }
+  
+  // New format: first line is the title
+  const lines = summary.split('\n').filter(line => line.trim().length > 0);
+  if (lines.length > 0) {
+    const firstLine = lines[0].trim();
+    // Check if it looks like a title (not too long, doesn't start with numbers or Key Findings)
+    if (firstLine.length > 10 && firstLine.length < 150 && 
+        !firstLine.match(/^\d+\./) && 
+        !firstLine.toLowerCase().includes('key findings')) {
+      return firstLine;
+    }
+  }
+  
+  return null;
+}
+
+function extractPrelude(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return "Here are the research findings:";
+  }
+  
+  // Look for **PRELUDE**: pattern (legacy format)
+  const preludeMatch = summary.match(/\*\*PRELUDE\*\*:\s*(.+?)(?=\*\*KEY FINDINGS\*\*|$)/is);
+  if (preludeMatch) {
+    return preludeMatch[1].trim();
+  }
+  
+  // New format: find the paragraph after the title and before "Key Findings:"
+  const lines = summary.split('\n').filter(line => line.trim().length > 0);
+  const keyFindingsIndex = lines.findIndex(line => line.toLowerCase().includes('key findings'));
+  
+  if (keyFindingsIndex > 1) {
+    // Get the paragraph between title and Key Findings
+    const preludeLines = lines.slice(1, keyFindingsIndex);
+    return preludeLines.join(' ').trim();
+  }
+  
+  // Fallback to original logic
+  const sentences = summary.split('.').filter(s => s.trim().length > 0);
+  if (sentences.length <= 2) {
+    return sentences.join('.') + '.';
+  }
+  return sentences.slice(0, 2).join('.') + '.';
+}
+
+function extractKeyFindings(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return "Key findings will be available after analysis.";
+  }
+  
+  // Look for **KEY FINDINGS**: pattern (legacy format)
+  const keyFindingsMatch = summary.match(/\*\*KEY FINDINGS\*\*:\s*(.+?)(?=\*\*CONCLUSION\*\*|$)/is);
+  if (keyFindingsMatch) {
+    return keyFindingsMatch[1].trim();
+  }
+  
+  // New format: find content between "Key Findings:" and "Conclusion:"
+  const keyFindingsStart = summary.indexOf('Key Findings:');
+  const conclusionStart = summary.indexOf('Conclusion:');
+  
+  if (keyFindingsStart !== -1) {
+    const startIndex = keyFindingsStart + 'Key Findings:'.length;
+    const endIndex = conclusionStart !== -1 ? conclusionStart : summary.length;
+    return summary.substring(startIndex, endIndex).trim();
+  }
+  
+  // Fallback to original logic
+  const sentences = summary.split('.').filter(s => s.trim().length > 0);
+  if (sentences.length <= 4) {
+    return sentences.slice(2).join('.') + '.';
+  }
+  return sentences.slice(2, -2).join('.') + '.';
+}
+
+function extractConclusion(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return "Would you like me to dive deeper into any specific aspects of these papers?";
+  }
+  
+  // Look for **CONCLUSION**: pattern (legacy format)
+  const conclusionMatch = summary.match(/\*\*CONCLUSION\*\*:\s*(.+?)$/is);
+  if (conclusionMatch) {
+    return conclusionMatch[1].trim();
+  }
+  
+  // New format: find content after "Conclusion:"
+  const conclusionStart = summary.indexOf('Conclusion:');
+  if (conclusionStart !== -1) {
+    const startIndex = conclusionStart + 'Conclusion:'.length;
+    return summary.substring(startIndex).trim();
+  }
+  
+  // Fallback to original logic
+  const sentences = summary.split('.').filter(s => s.trim().length > 0);
+  if (sentences.length <= 2) {
+    return sentences.join('.') + '.';
+  }
+  return sentences.slice(-2).join('.') + '.';
 }
 
 
@@ -595,7 +1101,7 @@ class ChatMemoryManager {
   async createConversationSummary(messages, genAI) {
     if (messages.length === 0) return "";
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
     
     // Create a condensed version of the conversation
     const conversationText = messages.map((msg, index) => {
@@ -712,7 +1218,7 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
     }
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
     const memoryManager = new ChatMemoryManager();
 
     // Extract messagePayload from title if it's stored as JSON, otherwise use passed parameter

@@ -77,13 +77,75 @@ export async function POST(request) {
     const hasFileContent = !!payload.fileContent;
     const messageCount = payload.messages?.length || 0;
     
-    // Simple heuristics for intent detection
-    const researchKeywords = ['research', 'papers', 'find', 'search', 'literature', 'studies', 'papers about', 'find papers'];
+    // Enhanced heuristics for intent detection
+    const researchKeywords = [
+      'research', 'papers', 'find', 'search', 'literature', 'studies', 
+      'papers about', 'find papers', 'need papers', 'want papers',
+      'papers related to', 'find me papers', 'get me papers',
+      'show me papers', 'look for papers', 'search for papers'
+    ];
+    
+    // Scientific and technical terms that indicate research intent
+    const scientificTerms = [
+      'experimental evidence', 'theoretical predictions', 'mechanisms', 'superconductivity',
+      'temperature', 'electron pairing', 'phonon', 'BCS', 'room-temperature',
+      'what do you think about', 'how do these results compare', 'recent evidence',
+      'experimental data', 'theoretical models', 'hypothesis', 'findings',
+      'studies show', 'research indicates', 'evidence suggests', 'data reveals',
+      'according to', 'based on', 'analysis of', 'investigation into',
+      'comparison with', 'contrast between', 'relationship between', 'correlation',
+      'implications of', 'significance of', 'impact of', 'effects of',
+      'properties of', 'characteristics of', 'behavior of', 'dynamics of',
+      'mechanism', 'process', 'phenomenon', 'theory', 'model', 'framework',
+      'approach', 'methodology', 'technique', 'strategy', 'solution',
+      'challenges', 'limitations', 'advantages', 'disadvantages', 'benefits',
+      'applications', 'uses', 'potential', 'future', 'development', 'advancement'
+    ];
+    
+    // Academic and research question patterns
+    const researchQuestionPatterns = [
+      /what do you think about/i,
+      /how do.*compare/i,
+      /what is the relationship between/i,
+      /what are the implications of/i,
+      /what does.*evidence suggest/i,
+      /how does.*work/i,
+      /what causes.*to/i,
+      /why does.*happen/i,
+      /what factors.*influence/i,
+      /how can.*be improved/i,
+      /what are the benefits of/i,
+      /what are the challenges in/i,
+      /what is the significance of/i,
+      /what is the impact of/i,
+      /how effective is/i,
+      /what is the role of/i,
+      /how does.*affect/i,
+      /what determines.*/i,
+      /what influences.*/i,
+      /what drives.*/i,
+      /what leads to.*/i,
+      /what results in.*/i,
+      /what causes.*/i,
+      /what explains.*/i,
+      /what accounts for.*/i,
+      /what is responsible for.*/i
+    ];
+    
     const citationTreeKeywords = ['citation tree', 'generate.*tree', 'build.*tree', 'create.*tree', 'tree.*citation', 'citation.*network', 'citation.*graph'];
     
     const hasResearchKeywords = researchKeywords.some(keyword => 
       message.toLowerCase().includes(keyword)
     );
+    
+    const hasScientificTerms = scientificTerms.some(term => 
+      message.toLowerCase().includes(term.toLowerCase())
+    );
+    
+    const hasResearchQuestionPattern = researchQuestionPatterns.some(pattern => 
+      pattern.test(message)
+    );
+    
     const hasCitationTreeKeywords = citationTreeKeywords.some(keyword => 
       new RegExp(keyword, 'i').test(message)
     );
@@ -118,11 +180,36 @@ export async function POST(request) {
           .replace(/["'"]/g, '')
           .trim();
       }
-    } else if (hasResearchKeywords && messageLength > 10) {
+    } else if ((hasResearchKeywords || hasScientificTerms || hasResearchQuestionPattern) && messageLength > 10) {
       intent = "research";
-      topic = message.replace(/research|papers|find|search|literature|studies|for|about|on/gi, '').trim();
+      
+      // Better topic extraction for research queries
+      let extractedTopic = message;
+      
+      // Remove common research prefixes in order of specificity
+      extractedTopic = extractedTopic.replace(/^(i\s+)?(need|want|find|search|look\s+for|get|show\s+me)\s+(papers?\s+)?(related\s+to|about|on|for)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(i\s+)?(need|want|find|search|look\s+for|get|show\s+me)\s+papers?\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(papers?\s+)?(related\s+to|about|on|for)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(research|literature|studies)\s+(on|about|for)\s+/gi, '');
+      
+      // Remove question starters for scientific questions
+      extractedTopic = extractedTopic.replace(/^(what do you think about|what are your thoughts on|what is your opinion on)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(how do|what do|why do|when do|where do|which do)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(what is|what are|how is|how are|why is|why are|when is|when are|where is|where are)\s+/gi, '');
+      
+      // Clean up extra words and normalize whitespace
+      extractedTopic = extractedTopic.replace(/\b(research|papers?|find|search|literature|studies|for|about|on|the|a|an|me|you|think|thoughts|opinion)\b/gi, '');
+      extractedTopic = extractedTopic.replace(/\s+/g, ' ').trim();
+      
+      topic = extractedTopic || message;
     }
     
+    console.log("🧠 Intent detection results:");
+    console.log("  - hasResearchKeywords:", hasResearchKeywords);
+    console.log("  - hasScientificTerms:", hasScientificTerms);
+    console.log("  - hasResearchQuestionPattern:", hasResearchQuestionPattern);
+    console.log("  - hasCitationTreeKeywords:", hasCitationTreeKeywords);
+    console.log("  - messageLength:", messageLength);
     console.log("🧠 Intent detected:", intent);
     console.log("🔍 Topic:", topic);
     console.log("🔍 Paper Title:", paperTitle);

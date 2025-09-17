@@ -16,6 +16,8 @@ import {
   Share,
   X,
 } from "lucide-react";
+import { InlineMath, BlockMath } from 'react-katex';
+import 'katex/dist/katex.min.css';
 import "../styles/animations.css";
 import MessageList from "@/components/MessageList";
 import {
@@ -374,41 +376,33 @@ export function ChatForm() {
                 year: ensureString(paper.year) || "N/A",
                 abstract: ensureString(paper.abstract) || "No abstract available",
                 citation: ensureString(paper.citation) || "",
-                link: ensureString(paper.url || paper.link) || "#"
+                link: ensureString(paper.url || paper.link) || "#",
+                source: paper.source,
+                searchStrategy: paper.searchStrategy,
+                relevanceScore: paper.relevanceScore
               };
             })
         : [];
 
-      // Generate dynamic prelude and conclusion if userQuery is provided
-      let prelude = data.prelude || "Here are some relevant papers I found:";
-      let conclusion = data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
-
-      if (userQuery && processedPapers.length > 0) {
-        try {
-          const summaryResponse = await fetch('/api/research/generate-summary', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userQuery,
-              papers: processedPapers
-            })
-          });
-
-          if (summaryResponse.ok) {
-            const summaryData = await summaryResponse.json();
-            prelude = summaryData.prelude || prelude;
-            conclusion = summaryData.conclusion || conclusion;
-          }
-        } catch (error) {
-          console.error('Error generating dynamic summary:', error);
-          // Keep default values
-        }
+      // Use enhanced summary if available, otherwise fall back to legacy format
+      let prelude, conclusion, keyFindings;
+      
+      if (data.enhancedSummary) {
+        prelude = data.enhancedSummary.prelude || "Here are some relevant papers I found:";
+        keyFindings = data.enhancedSummary.keyFindings || "";
+        conclusion = data.enhancedSummary.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
+      } else {
+        prelude = data.prelude || "Here are some relevant papers I found:";
+        conclusion = data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
       }
 
       const formattedContent = {
         prelude,
         papers: processedPapers,
-        conclusion
+        conclusion,
+        enhancedSummary: data.enhancedSummary,
+        searchMetadata: data.searchMetadata,
+        metadata: data.metadata
       };
 
       return {
@@ -574,7 +568,8 @@ export function ChatForm() {
                 const job = await res.json();
 
                 if (job.status === 'complete' && job.jobType === 'research' && job.result?.papers) {
-                  const finalMsg = await processResearchResponse({ papers: job.result.papers }, userMessage.content);
+                  console.log('📊 Research job completed, processing results:', job.result);
+                  const finalMsg = await processResearchResponse(job.result, userMessage.content);
                   setMessages(prev => prev.map(m => m.id === placeholderId ? finalMsg : m));
                   setCurrentMessageId(finalMsg.id);
                   setIsGenerating(false);
@@ -924,12 +919,117 @@ export function ChatForm() {
     setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu');
   };
 
+  // Citation Marker Component
+  const CitationMarker = ({ number, className = "" }) => {
+    return (
+      <span 
+        className={`inline-flex items-center justify-center w-5 h-5 text-xs font-medium text-[#bf77ff] bg-transparent border border-[#bf77ff] rounded-sm mx-0.5 ${className}`}
+        style={{ 
+          minWidth: '20px',
+          minHeight: '20px',
+          fontSize: '11px',
+          lineHeight: '1',
+          verticalAlign: 'super'
+        }}
+      >
+        {number}
+      </span>
+    );
+  };
 
+  // Function to process text and replace citation markers
+  const processCitationMarkers = (text) => {
+    if (!text || typeof text !== 'string') return text;
+    
+    // Replace superscript citation patterns (¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰) with CitationMarker components
+    const superscriptPattern = /([¹²³⁴⁵⁶⁷⁸⁹¹⁰]+)/g;
+    
+    return text.replace(superscriptPattern, (match) => {
+      // Convert superscript numbers to regular numbers
+      const superscriptToNumber = {
+        '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5',
+        '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '¹⁰': '10'
+      };
+      
+      const numbers = match.split('').map(char => superscriptToNumber[char] || char).join('');
+      return `<CitationMarker number="${numbers}" />`;
+    });
+  };
+
+  // Function to process text with citations, math, and bold formatting
+  const processText = (text) => {
+    if (!text || typeof text !== 'string') return text;
+    
+    let processed = processCitationMarkers(text);
+    processed = processMathFormulas(processed);
+    
+    // Process bold text with **text** syntax - handle multiple bold sections
+    processed = processed.replace(/\*\*(.*?)\*\*/g, (match, content) => {
+      // Escape any existing HTML tags in the content
+      const escapedContent = content.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `<strong class="font-semibold text-white">${escapedContent}</strong>`;
+    });
+    
+    // Split by CitationMarker, InlineMath/BlockMath components, and bold tags
+    const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>)/g);
+    
+    return parts.map((part, index) => {
+      if (part.startsWith('<CitationMarker')) {
+        const numberMatch = part.match(/number="([^"]+)"/);
+        const number = numberMatch ? numberMatch[1] : '1';
+        return <CitationMarker key={index} number={number} />;
+      } else if (part.startsWith('<InlineMath')) {
+        const mathMatch = part.match(/math="([^"]+)"/);
+        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+        return <InlineMath key={index} math={math} />;
+      } else if (part.startsWith('<BlockMath')) {
+        const mathMatch = part.match(/math="([^"]+)"/);
+        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+        return <BlockMath key={index} math={math} />;
+      } else if (part.startsWith('<strong')) {
+        // Extract the text content from the strong tag and unescape it
+        const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
+        const text = textMatch ? textMatch[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>') : part;
+        return <strong key={index} className="font-semibold text-white">{text}</strong>;
+      } else {
+        return part;
+      }
+    });
+  };
+
+  // Function to process mathematical formulas
+  const processMathFormulas = (text) => {
+    if (!text || typeof text !== 'string') return text;
+    
+    // Process inline math (single $)
+    let processedText = text.replace(/\$([^$]+)\$/g, (match, formula) => {
+      return `<InlineMath math="${formula.replace(/"/g, '&quot;')}" />`;
+    });
+    
+    // Process block math (double $$)
+    processedText = processedText.replace(/\$\$([^$]+)\$\$/g, (match, formula) => {
+      return `<BlockMath math="${formula.replace(/"/g, '&quot;')}" />`;
+    });
+    
+    return processedText;
+  };
 
   const markdownComponents = {
-    p: ({ children }) => (
-      <p className="text-[#CCCCCC] text-[16px] leading-relaxed tracking-wide mb-5 max-w-3xl">{children}</p>
-    ),
+    p: ({ children }) => {
+      // Process the children to handle citation markers, math formulas, and bold text
+      const processChildren = (child) => {
+        if (typeof child === 'string') {
+          return processText(child);
+        }
+        return child;
+      };
+
+      return (
+        <p className="text-[#CCCCCC] text-[16px] leading-relaxed tracking-wide mb-5 max-w-3xl">
+          {Array.isArray(children) ? children.map(processChildren) : processChildren(children)}
+        </p>
+      );
+    },
 
     ul: ({ children }) => (
       <ul className="list-disc list-inside text-[#C5C5C5] space-y-2 mb-6 ml-4">{children}</ul>
@@ -966,9 +1066,21 @@ export function ChatForm() {
 
     hr: () => <hr className="my-6 border-t border-[#333]" />,
 
-    strong: ({ children }) => (
-      <strong className="font-semibold text-white">{children}</strong>
-    ),
+    strong: ({ children }) => {
+      // Process children to handle any nested formatting
+      const processChildren = (child) => {
+        if (typeof child === 'string') {
+          return processText(child);
+        }
+        return child;
+      };
+      
+      return (
+        <strong className="font-semibold text-white">
+          {Array.isArray(children) ? children.map(processChildren) : processChildren(children)}
+        </strong>
+      );
+    },
 
     em: ({ children }) => (
       <em className="text-lime-400 not-italic">{children}</em>
@@ -1032,7 +1144,19 @@ export function ChatForm() {
 
 
   const userMarkdownComponents = {
-    p: ({ children }) => <p className="m-0 p-0 text-[16px] lg:text-[14px] tracking-wide">{children}</p>,
+    p: ({ children }) => {
+      const processChildren = (child) => {
+        if (typeof child === 'string') {
+          return processText(child);
+        }
+        return child;
+      };
+      return (
+        <p className="m-0 p-0 text-[16px] lg:text-[14px] tracking-wide">
+          {Array.isArray(children) ? children.map(processChildren) : processChildren(children)}
+        </p>
+      );
+    },
     // More compact styling for user messages
     ul: ({ children }) => <ul className="list-none m-0 p-0 space-y-1 lg:space-y-0.5">{children}</ul>,
     ol: ({ children }) => <ol className="list-none m-0 p-0 space-y-1 lg:space-y-0.5">{children}</ol>,
@@ -1040,6 +1164,7 @@ export function ChatForm() {
     code: ({ children }) => <code className="bg-[#222] text-white px-1 py-0.5 rounded text-xs lg:text-[11px]">{children}</code>,
     pre: ({ children }) => <pre className="bg-[#222] p-2 lg:p-1.5 rounded text-xs lg:text-[11px] my-1 overflow-x-auto">{children}</pre>,
     a: ({ href, children }) => <a href={href} className="text-blue-400 hover:underline text-[14px] lg:text-[12px]" target="_blank" rel="noopener noreferrer">{children}</a>,
+    strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
   };
 
   const getFileTypeStyles = (fileName) => {

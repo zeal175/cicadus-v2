@@ -1,15 +1,20 @@
 "use client";
 
-import React, { memo, useRef, useEffect, useState } from "react";
+import React, { memo, useRef, useEffect, useState, createContext, useContext } from "react";
 import ReactMarkdown from "react-markdown";
 import { Clipboard, Check, ThumbsUp, ThumbsDown } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TypingAnimation } from "@/components/typing-animation";
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { Search as SearchIcon } from 'lucide-react';
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { CircularProgress } from "@/components/ui/circular-progress";
+import { InlineMath, BlockMath } from 'react-katex';
+import 'katex/dist/katex.min.css';
 import "@/styles/animations.css";
+
+// Context for managing paper data
+const PaperContext = createContext(null);
 
 // Component for animated content rendering
 const AnimatedContent = ({ children, isVisible, delay = 0 }) => {
@@ -94,7 +99,7 @@ const AnimatedMarkdown = ({ content, markdownComponents, isVisible, isNewRespons
             // Render empty lines as spacing
             <div className="h-4"></div>
           ) : (
-            <ReactMarkdown components={markdownComponents}>
+            <ReactMarkdown components={markdownComponents || createMarkdownComponents()}>
               {line.content}
             </ReactMarkdown>
           )}
@@ -104,7 +109,243 @@ const AnimatedMarkdown = ({ content, markdownComponents, isVisible, isNewRespons
   );
 };
 
-const PaperAccordion = ({ paper, userQuery }) => {
+// Function to clean abstracts from XML tags
+const cleanAbstract = (abstract) => {
+  if (!abstract || typeof abstract !== 'string') return abstract;
+  
+  return abstract
+    .replace(/<jats:[^>]*>/g, '') // Remove all jats tags
+    .replace(/<\/jats:[^>]*>/g, '') // Remove closing jats tags
+    .replace(/<[^>]*>/g, '') // Remove any remaining HTML tags
+    .replace(/\s+/g, ' ') // Normalize whitespace
+    .trim();
+};
+
+// Citation Marker Component with hover popup
+const CitationMarker = ({ number, className = "", paperData = null }) => {
+  const [isHovered, setIsHovered] = useState(false);
+  const paperContext = useContext(PaperContext);
+  
+  // Get paper data from context or props
+  const papers = paperContext?.papers || [];
+  const paper = paperData || papers[parseInt(number) - 1];
+  
+  return (
+    <span 
+      className={`relative inline-flex items-center justify-center w-5 h-5 text-xs font-medium text-[#67FFAA] bg-transparent border border-[#67FFAA] rounded-sm mx-0.5 cursor-pointer ${className}`}
+      style={{ 
+        minWidth: '20px',
+        minHeight: '20px',
+        fontSize: '11px',
+        lineHeight: '1',
+        verticalAlign: 'super'
+      }}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      {number}
+      
+      {/* Hover popup */}
+      {isHovered && paper && (
+        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 z-50">
+          <div className="bg-[#1B1B1B] border border-[#67FFAA]/40 rounded-lg px-3 py-2 shadow-lg max-w-xs">
+            <div className="text-[#67FFAA] text-xs font-semibold mb-1">
+              Paper #{number}
+            </div>
+            <div className="text-white text-xs leading-tight">
+              {paper.title || 'Untitled'}
+            </div>
+            {/* Arrow pointing down */}
+            <div className="absolute top-full left-1/2 transform -translate-x-1/2">
+              <div className="w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-[#67FFAA]/40"></div>
+            </div>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+};
+
+// Function to process text and replace citation markers
+const processCitationMarkers = (text) => {
+  if (!text || typeof text !== 'string') return text;
+  
+  // Replace superscript citation patterns (¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰) with CitationMarker components
+  const superscriptPattern = /([¹²³⁴⁵⁶⁷⁸⁹¹⁰]+)/g;
+  
+  return text.replace(superscriptPattern, (match) => {
+    // Convert superscript numbers to regular numbers
+    const superscriptToNumber = {
+      '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5',
+      '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '¹⁰': '10'
+    };
+    
+    const numbers = match.split('').map(char => superscriptToNumber[char] || char).join('');
+    return `<CitationMarker number="${numbers}" />`;
+  });
+};
+
+// Function to process mathematical formulas
+const processMathFormulas = (text) => {
+  if (!text || typeof text !== 'string') return text;
+  
+  // Process inline math (single $)
+  let processedText = text.replace(/\$([^$]+)\$/g, (match, formula) => {
+    return `<InlineMath math="${formula.replace(/"/g, '&quot;')}" />`;
+  });
+  
+  // Process block math (double $$)
+  processedText = processedText.replace(/\$\$([^$]+)\$\$/g, (match, formula) => {
+    return `<BlockMath math="${formula.replace(/"/g, '&quot;')}" />`;
+  });
+  
+  return processedText;
+};
+
+// Function to process text with citations and math
+const processText = (text, papers = []) => {
+  if (!text || typeof text !== 'string') return text;
+  
+  let processed = processCitationMarkers(text);
+  processed = processMathFormulas(processed);
+  
+  // Process bold text with **text** syntax
+  processed = processed.replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-white">$1</strong>');
+  
+  // Split by CitationMarker, InlineMath/BlockMath components, and bold tags
+  const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>)/g);
+  
+  return parts.map((part, index) => {
+    if (part.startsWith('<CitationMarker')) {
+      const numberMatch = part.match(/number="([^"]+)"/);
+      const number = numberMatch ? numberMatch[1] : '1';
+      const paperData = papers[parseInt(number) - 1] || null;
+      return <CitationMarker key={index} number={number} paperData={paperData} />;
+    } else if (part.startsWith('<InlineMath')) {
+      const mathMatch = part.match(/math="([^"]+)"/);
+      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+      return <InlineMath key={index} math={math} />;
+    } else if (part.startsWith('<BlockMath')) {
+      const mathMatch = part.match(/math="([^"]+)"/);
+      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+      return <BlockMath key={index} math={math} />;
+    } else if (part.startsWith('<strong')) {
+      // Extract the text content from the strong tag
+      const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
+      const text = textMatch ? textMatch[1] : part;
+      return <strong key={index} className="font-semibold text-white">{text}</strong>;
+    } else {
+      return part;
+    }
+  });
+};
+
+// Default markdown components with citation and math support
+const createMarkdownComponents = (papers = []) => ({
+  p: ({ children }) => {
+    // Process the children to handle citation markers, math formulas, and bold text
+    const processChildren = (child) => {
+      if (typeof child === 'string') {
+        return processText(child, papers);
+      }
+      return child;
+    };
+
+    return (
+      <p className="text-white text-base leading-relaxed mb-4">
+        {Array.isArray(children) ? children.map(processChildren) : processChildren(children)}
+      </p>
+    );
+  },
+  
+  // Add other basic markdown components
+  strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+  em: ({ children }) => <em className="text-[#B7FF77] not-italic">{children}</em>,
+  code: ({ children }) => (
+    <code className="bg-[#1B1B1B] text-[#B7FF77] px-1.5 py-0.5 rounded text-sm font-mono">
+      {children}
+    </code>
+  ),
+  pre: ({ children }) => (
+    <pre className="bg-[#0F0F0F] text-[#C5C5C5] text-sm p-4 rounded-lg mb-6 overflow-x-auto border border-[#B7FF77]/10 shadow-inner font-mono">
+      <code>{children}</code>
+    </pre>
+  ),
+  a: ({ children, href }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-[#B7FF77] hover:text-[#9BE62A] transition duration-150 underline underline-offset-2"
+    >
+      {children}
+    </a>
+  ),
+});
+
+// Search Evolution Dropdown Component
+
+
+// Component for paginated papers list
+const PapersListWithPagination = ({ papers, userQuery }) => {
+  const [visibleCount, setVisibleCount] = useState(5);
+  const papersPerPage = 5;
+  
+  const visiblePapers = papers.slice(0, visibleCount);
+  const hasMore = visibleCount < papers.length;
+  
+  const handleShowMore = () => {
+    setVisibleCount(prev => Math.min(prev + papersPerPage, papers.length));
+  };
+  
+  return (
+    <div className="border-l-2 font-poppins border-[#B7FF77]/30 pl-4 py-2">
+      
+      {/* Papers list */}
+      <div className="space-y-2">
+        {visiblePapers.map((paper, index) => (
+          <PaperAccordion 
+            key={`${paper.doi || paper.paperId || paper.title}-${index}`}
+            paper={{
+              title: paper.title || "Untitled",
+              author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+              year: paper.year || "N/A",
+              abstract: paper.abstract || "No abstract available",
+              citations: paper.citations || paper.citationCount,
+              link: paper.url || paper.link,
+              doi: paper.doi,
+              source: paper.source,
+              searchStrategy: paper.searchStrategy,
+              relevanceScore: paper.relevanceScore
+            }}
+            userQuery={userQuery}
+            paperNumber={index + 1}
+          />
+        ))}
+      </div>
+      
+      {/* Show More button */}
+      {hasMore && (
+        <div className="mt-6 flex justify-center">
+          <button
+            onClick={handleShowMore}
+            className="px-6 py-3 bg-[#1B1B1B] border border-[#B7FF77]/30 text-white rounded-lg hover:bg-[#1B1B1B]/40 transition-all duration-200 flex items-center gap-3 font-medium text-sm shadow-lg hover:shadow-xl"
+          >
+            <div className="w-6 h-6 bg-white/20 rounded-full flex items-center justify-center">
+              <span className="text-xs font-bold">+</span>
+            </div>
+            <span>Show More Papers</span>
+            <div className="px-3 py-1 bg-white/20 rounded-full text-xs font-semibold">
+              +{Math.min(papersPerPage, papers.length - visibleCount)} more
+            </div>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [analysis, setAnalysis] = useState('');
@@ -127,8 +368,8 @@ const PaperAccordion = ({ paper, userQuery }) => {
                      Array.isArray(paper.author) ? paper.author.join(', ') :
                      'Unknown Author';
   const safeYear = paper.year ? String(paper.year) : "N/A";
-  const safeAbstract = typeof paper.abstract === 'string' ? paper.abstract.trim() : 
-                      typeof paper.abstract === 'object' ? String(paper.abstract).trim() :
+  const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
+                      typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
                       "No abstract available";
   const safeLink = typeof paper.link === 'string' ? paper.link :
                   typeof paper.url === 'string' ? paper.url : "#";
@@ -418,16 +659,47 @@ const PaperAccordion = ({ paper, userQuery }) => {
             onClick={() => setIsOpen(!isOpen)}
             className="flex-1 flex items-center text-left"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-1">
               {isOpen ? (
                 <ChevronDown className="h-4 w-4 text-[#84CC16] transform rotate-0 transition-transform duration-300" />
               ) : (
                 <ChevronRight className="h-4 w-4 text-gray-400 transform -rotate-90 transition-transform duration-300" />
               )}
-              <span className="text-gray-200">{safeTitle}</span>
+              
+              {/* Paper number indicator */}
+              <div className="flex-shrink-0 w-6 h-6  border border-[#67FFAA]/40 rounded-lg flex items-center justify-center">
+                <span className="text-[#67FFAA] text-xs font-semibold">{paperNumber}</span>
+              </div>
+              
+              <div className="flex-1 min-w-0">
+                <div className="text-gray-200 font-medium text-sm leading-tight line-clamp-2">
+                  {safeTitle}
+                </div>
+                <div className="text-gray-400 text-xs mt-1">
+                  <span className="font-medium">{safeAuthors}</span>
+                  <span className="mx-2">•</span>
+                  <span>{safeYear}</span>
+                  {paper.source && (
+                    <>
+                      <span className="mx-2">•</span>
+                      <span className="text-[#B7FF77]">{paper.source}</span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
           </button>
           <div className="flex items-center gap-3">
+            {/* Relevance score */}
+            {paper.relevanceScore && (
+              <div className="flex items-center gap-1">
+                <span className="text-gray-400 text-xs">Relevance:</span>
+                <div className="px-2 py-1 bg-[#B7FF77]/20 text-[#B7FF77] rounded text-xs font-medium">
+                  {Math.round(paper.relevanceScore * 100)}%
+                </div>
+              </div>
+            )}
+            
             {isOpen && (
               <button
                 onClick={citationTreeData ? handleShowTree : handleBuildTree}
@@ -451,9 +723,14 @@ const PaperAccordion = ({ paper, userQuery }) => {
                 )}
               </button>
             )}
-            {paper.citations && (
+            {(paper.citations || paper.citationCount) && (
               <span className="text-gray-400 text-sm">
-                {paper.citations} citations
+                {paper.citations || paper.citationCount} citations
+              </span>
+            )}
+            {paper.searchStrategy && (
+              <span className="text-[#B7FF77] text-xs px-2 py-1 bg-[#B7FF77]/20 rounded">
+                {paper.searchStrategy}
               </span>
             )}
           </div>
@@ -697,7 +974,7 @@ const MessageItem = memo(({
       if (message.role === "user") {
         return (
           <div className="text-white/90 leading-relaxed">
-            <ReactMarkdown components={userMarkdownComponents}>
+            <ReactMarkdown components={userMarkdownComponents || createMarkdownComponents()}>
               {message.content}
             </ReactMarkdown>
           </div>
@@ -710,48 +987,121 @@ const MessageItem = memo(({
       if (contentType === "research") {
         try {
           const data = JSON.parse(message.content);
+          const papers = Array.isArray(data.papers) ? data.papers : [];
+          
           return (
+            <PaperContext.Provider value={{ papers }}>
             <div className="space-y-4">
-              {/* Gemini's introduction */}
-              {data.prelude && (
-                <div className="text-white font-poppins mb-6 leading-relaxed">
-                  {data.prelude}
+                {/* Enhanced summary with search metadata */}
+                {data.enhancedSummary && (
+                  <div className="p-6 mb-6">
+                    {/* Search type indicator */}
+                    {data.searchMetadata?.searchType && (
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-2 h-2 bg-[#B7FF77] rounded-full"></div>
+                        <span className="text-[#B7FF77] text-sm font-medium">
+                          {data.searchMetadata.searchType === 'successive' ? 'Successive Search' : 'Advanced Search'}
+                        </span>
+                        {data.searchMetadata.iterations && (
+                          <span className="text-gray-400 text-sm">
+                            ({data.searchMetadata.iterations} iterations)
+                          </span>
+                        )}
                 </div>
               )}
 
-              {/* Papers list */}
-              <div className="border-l-2 font-poppins border-[#B7FF77]/30 pl-4 py-2">
-                {Array.isArray(data.papers) && data.papers.map((paper, index) => (
-                  <PaperAccordion 
-                    key={`${paper.title}-${index}`}
-                    paper={{
-                      title: paper.title || "Untitled",
-                      author: paper.author || paper.authors?.join(', ') || "Unknown Author",
-                      year: paper.year || "N/A",
-                      abstract: paper.abstract || "No abstract available",
-                      citations: paper.citations,
-                      link: paper.url || paper.link,
-                      doi: paper.doi
-                    }}
+                    {/* Enhanced summary with proper formatting */}
+                    {data.enhancedSummary && (
+                      <div className="text-white  font-poppins leading-relaxed">
+                        {/* Title */}
+                        {data.enhancedSummary.title && (
+                          <h2 className="text-2xl font-medium text-[#B7FF77] mb-4">
+                            {data.enhancedSummary.title}
+                          </h2>
+                        )}
+                        
+                        {/* Prelude */}
+                        {data.enhancedSummary.prelude && (
+                          <div className="mb-6 text-md text-gray-300 font-poppins">
+                            {processText(data.enhancedSummary.prelude, papers)}
+                          </div>
+                        )}
+                        
+                        {/* Key findings with enhanced formatting */}
+                        {data.enhancedSummary.keyFindings && (
+                          <div className="mb-6">
+                            <h3 className="text-xl font-semibold text-[#B7FF77] mb-4">Key Findings:</h3>
+                            <div 
+                              className="text-gray-300 text-md leading-relaxed prose prose-invert max-w-none"
+                              style={{
+                                '--tw-prose-headings': '#B7FF77',
+                                '--tw-prose-links': '#B7FF77',
+                                '--tw-prose-bold': '#ffffff',
+                                '--tw-prose-counters': '#B7FF77'
+                              }}
+                            >
+                              <div className="text-gray-300 text-md leading-relaxed">
+                                {processText(data.enhancedSummary.keyFindings, papers)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    
+                    
+                    {/* Search insights */}
+                    {data.searchMetadata?.insights && (
+                      <div className="text-gray-400 text-xs space-y-1">
+                        <div>Sources: {data.searchMetadata.insights.sources?.join(', ')}</div>
+                        {data.searchMetadata.insights.yearRange && (
+                          <div>Year Range: {data.searchMetadata.insights.yearRange.min} - {data.searchMetadata.insights.yearRange.max}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Legacy prelude (fallback) */}
+                {!data.enhancedSummary && data.prelude && (
+                  <div className="text-white font-poppins mb-6 leading-relaxed">
+                    {processText(data.prelude, papers)}
+                  </div>
+                )}
+
+                {/* Papers list with pagination */}
+                {Array.isArray(data.papers) && data.papers.length > 0 && (
+                  <PapersListWithPagination 
+                    papers={data.papers}
                     userQuery={message?.userQuery || ""}
                   />
-                ))}
-              </div>
+                )}
 
-              {/* Gemini's conclusion */}
-              {data.conclusion && (
+                {/* Enhanced conclusion */}
+                {data.enhancedSummary?.conclusion && (
+                  <div className="text-white mt-6 font-poppins leading-relaxed">
+                    {processText(data.enhancedSummary.conclusion, papers)}
+              </div>
+                )}
+
+                {/* Legacy conclusion (fallback) */}
+                {!data.enhancedSummary && data.conclusion && (
                 <div className="text-white mt-6 font-poppins leading-relaxed">
-                  {data.conclusion}
+                    {processText(data.conclusion, papers)}
                 </div>
               )}
+
+                {/* Search evolution for successive search - Dropdown */}
+                
             </div>
+            </PaperContext.Provider>
           );
         } catch (e) {
           console.error("Failed to parse research response", e);
           // Fallback to markdown if JSON parsing fails
           return (
             <div className="prose prose-invert max-w-none">
-              <ReactMarkdown components={markdownComponents}>
+              <ReactMarkdown components={markdownComponents || createMarkdownComponents()}>
                 {message.content}
               </ReactMarkdown>
             </div>
