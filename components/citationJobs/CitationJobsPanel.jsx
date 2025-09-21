@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { AlertCircle, CheckCircle, Clock, Loader2, RefreshCw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { PulsingDot } from '@/components/ui/pulsing-dot';
 
 export function CitationJobsPanel({ onJobComplete, onResearchComplete }) {
   const {
@@ -162,8 +163,11 @@ export function CitationJobsPanel({ onJobComplete, onResearchComplete }) {
                   </div>
                   <div className="flex items-center gap-2">
                     {isPolling(job.jobId) && (
-                      <div className="h-2 w-2 bg-blue-500 rounded-full animate-pulse" 
-                           title="Polling for updates" />
+                      <PulsingDot 
+                        className="h-2 w-2"
+                        color="bg-blue-500"
+                        title="Polling for updates" 
+                      />
                     )}
                     {getStatusBadge(job.status)}
                   </div>

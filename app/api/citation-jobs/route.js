@@ -17,9 +17,9 @@ export async function POST(request) {
     const { jobType, title, paperId, researchJobId, messagePayload, pdfContent, filename } = await request.json();
 
     // Validate required fields
-    if (!jobType || !['research', 'citation_tree', 'chat'].includes(jobType)) {
+    if (!jobType || !['research', 'citation_tree', 'chat', 'pdfUpload'].includes(jobType)) {
       return NextResponse.json({ 
-        error: "jobType must be one of: 'research', 'citation_tree', 'chat'" 
+        error: "jobType must be one of: 'research', 'citation_tree', 'chat', 'pdfUpload'" 
       }, { status: 400 });
     }
 
@@ -37,7 +37,7 @@ export async function POST(request) {
     }
     
     // For PDF upload jobs, require pdfContent
-    if (jobType === 'citation_tree' && paperId === 'pdf_upload') {
+    if (jobType === 'pdfUpload' || (jobType === 'citation_tree' && paperId === 'pdf_upload')) {
       if (!pdfContent) {
         return NextResponse.json({ 
           error: "pdfContent is required for PDF upload jobs" 
@@ -100,7 +100,9 @@ export async function POST(request) {
       user_id: user.id,
       job_type: jobType,
       title: cleanTitle,
-      status: 'pending'
+      status: 'pending',
+      progress: 0,
+      progress_message: 'Starting...'
     };
 
     // Add job-type specific fields
@@ -126,6 +128,7 @@ export async function POST(request) {
     }
 
     console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
+    console.log(`🔍 Job data:`, jobData);
 
     // Trigger background processing (fire and forget)
     triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload, pdfContent, filename).catch(error => {
@@ -267,6 +270,23 @@ async function triggerBackgroundProcessing(jobId, jobType, title, paperId = null
           });
         }).catch(error => {
           console.error(`Failed to import chat processing module for job ${jobId}:`, error);
+        });
+      });
+      
+    } else if (jobType === 'pdfUpload') {
+      // Handle PDF upload jobs - treat them as citation_tree jobs with PDF data
+      setImmediate(() => {
+        import('./process/route.js').then(({ processCitationTreeJobInBackground }) => {
+          const pdfData = {
+            content: pdfContent,
+            filename: filename || 'uploaded.pdf'
+          };
+          
+          processCitationTreeJobInBackground(jobId, title, 'pdf_upload', pdfData).catch(error => {
+            console.error(`PDF upload job processing failed for job ${jobId}:`, error);
+          });
+        }).catch(error => {
+          console.error(`Failed to import PDF upload processing module for job ${jobId}:`, error);
         });
       });
     }

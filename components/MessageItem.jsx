@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useRef, useEffect, useState, createContext, useContext } from "react";
+import React, { memo, useRef, useEffect, useState, createContext, useContext, useMemo, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import { Clipboard, Check, ThumbsUp, ThumbsDown } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { Search as SearchIcon } from 'lucide-react';
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import { CircularProgress } from "@/components/ui/circular-progress";
+import { PulsingDot } from "@/components/ui/pulsing-dot";
 import { InlineMath, BlockMath } from 'react-katex';
 import 'katex/dist/katex.min.css';
 import "@/styles/animations.css";
@@ -214,30 +215,30 @@ const processText = (text, papers = []) => {
   
   // Split by CitationMarker, InlineMath/BlockMath components, and bold tags
   const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>)/g);
-  
-  return parts.map((part, index) => {
-    if (part.startsWith('<CitationMarker')) {
-      const numberMatch = part.match(/number="([^"]+)"/);
-      const number = numberMatch ? numberMatch[1] : '1';
-      const paperData = papers[parseInt(number) - 1] || null;
-      return <CitationMarker key={index} number={number} paperData={paperData} />;
-    } else if (part.startsWith('<InlineMath')) {
-      const mathMatch = part.match(/math="([^"]+)"/);
-      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
-      return <InlineMath key={index} math={math} />;
-    } else if (part.startsWith('<BlockMath')) {
-      const mathMatch = part.match(/math="([^"]+)"/);
-      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
-      return <BlockMath key={index} math={math} />;
-    } else if (part.startsWith('<strong')) {
-      // Extract the text content from the strong tag
-      const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
-      const text = textMatch ? textMatch[1] : part;
-      return <strong key={index} className="font-semibold text-white">{text}</strong>;
-    } else {
-      return part;
-    }
-  });
+    
+    return parts.map((part, index) => {
+      if (part.startsWith('<CitationMarker')) {
+        const numberMatch = part.match(/number="([^"]+)"/);
+        const number = numberMatch ? numberMatch[1] : '1';
+        const paperData = papers[parseInt(number) - 1] || null;
+        return <CitationMarker key={index} number={number} paperData={paperData} />;
+      } else if (part.startsWith('<InlineMath')) {
+        const mathMatch = part.match(/math="([^"]+)"/);
+        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+        return <InlineMath key={index} math={math} />;
+      } else if (part.startsWith('<BlockMath')) {
+        const mathMatch = part.match(/math="([^"]+)"/);
+        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+        return <BlockMath key={index} math={math} />;
+      } else if (part.startsWith('<strong')) {
+        // Extract the text content from the strong tag
+        const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
+        const text = textMatch ? textMatch[1] : part;
+        return <strong key={index} className="font-semibold text-white">{text}</strong>;
+      } else {
+        return part;
+      }
+    });
 };
 
 // Default markdown components with citation and math support
@@ -286,42 +287,106 @@ const createMarkdownComponents = (papers = []) => ({
 // Search Evolution Dropdown Component
 
 
-// Component for paginated papers list
-const PapersListWithPagination = ({ papers, userQuery }) => {
+// Memoized component for paginated papers list with virtual scrolling
+const PapersListWithPagination = React.memo(({ papers, userQuery }) => {
   const [visibleCount, setVisibleCount] = useState(5);
   const papersPerPage = 5;
+  const [containerHeight, setContainerHeight] = useState(400);
+  const containerRef = useRef(null);
   
-  const visiblePapers = papers.slice(0, visibleCount);
-  const hasMore = visibleCount < papers.length;
+  // Memoize visible papers to prevent unnecessary recalculations
+  const visiblePapers = useMemo(() => {
+    return papers.slice(0, visibleCount);
+  }, [papers, visibleCount]);
   
-  const handleShowMore = () => {
+  const hasMore = useMemo(() => {
+    return visibleCount < papers.length;
+  }, [visibleCount, papers.length]);
+  
+  const handleShowMore = useCallback(() => {
     setVisibleCount(prev => Math.min(prev + papersPerPage, papers.length));
-  };
+  }, [papers.length, papersPerPage]);
+  
+  // Memoize processed papers to avoid recreating objects on every render
+  const processedPapers = useMemo(() => {
+    return visiblePapers.map((paper, index) => ({
+      ...paper,
+      title: paper.title || "Untitled",
+      author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+      year: paper.year || "N/A",
+      abstract: paper.abstract || "No abstract available",
+      citations: paper.citations || paper.citationCount,
+      link: paper.url || paper.link,
+      paperNumber: index + 1
+    }));
+  }, [visiblePapers]);
+
+  // Virtual scrolling for large lists (50+ papers)
+  const shouldUseVirtualScrolling = papers.length > 50;
+  const itemHeight = 120; // Estimated height per paper item
+  
+  const virtualItems = useMemo(() => {
+    if (!shouldUseVirtualScrolling) return processedPapers;
+    
+    const visibleStart = Math.floor(containerHeight / itemHeight);
+    const visibleEnd = Math.min(visibleStart + 10, processedPapers.length); // Show 10 items at a time
+    
+    return processedPapers.slice(0, visibleEnd);
+  }, [processedPapers, shouldUseVirtualScrolling, containerHeight]);
+
+  // Update container height on resize
+  useEffect(() => {
+    const updateHeight = () => {
+      if (containerRef.current) {
+        setContainerHeight(containerRef.current.clientHeight);
+      }
+    };
+    
+    updateHeight();
+    window.addEventListener('resize', updateHeight);
+    return () => window.removeEventListener('resize', updateHeight);
+  }, []);
   
   return (
     <div className="border-l-2 font-poppins border-[#B7FF77]/30 pl-4 py-2">
-      
       {/* Papers list */}
-      <div className="space-y-2">
-        {visiblePapers.map((paper, index) => (
-          <PaperAccordion 
-            key={`${paper.doi || paper.paperId || paper.title}-${index}`}
-            paper={{
-              title: paper.title || "Untitled",
-              author: paper.author || paper.authors?.join(', ') || "Unknown Author",
-              year: paper.year || "N/A",
-              abstract: paper.abstract || "No abstract available",
-              citations: paper.citations || paper.citationCount,
-              link: paper.url || paper.link,
-              doi: paper.doi,
-              source: paper.source,
-              searchStrategy: paper.searchStrategy,
-              relevanceScore: paper.relevanceScore
-            }}
-            userQuery={userQuery}
-            paperNumber={index + 1}
-          />
-        ))}
+      <div 
+        ref={containerRef}
+        className="space-y-2"
+        style={shouldUseVirtualScrolling ? { height: '400px', overflowY: 'auto' } : {}}
+      >
+        {shouldUseVirtualScrolling ? (
+          // Virtual scrolling for large lists
+          <div style={{ height: `${processedPapers.length * itemHeight}px`, position: 'relative' }}>
+            {virtualItems.map((paper, index) => (
+              <div
+                key={`${paper.doi || paper.paperId || paper.title}-${index}`}
+                style={{
+                  position: 'absolute',
+                  top: `${index * itemHeight}px`,
+                  width: '100%',
+                  height: `${itemHeight}px`
+                }}
+              >
+                <PaperAccordion 
+                  paper={paper}
+                  userQuery={userQuery}
+                  paperNumber={paper.paperNumber}
+                />
+              </div>
+            ))}
+          </div>
+        ) : (
+          // Regular rendering for smaller lists
+          processedPapers.map((paper, index) => (
+            <PaperAccordion 
+              key={`${paper.doi || paper.paperId || paper.title}-${index}`}
+              paper={paper}
+              userQuery={userQuery}
+              paperNumber={paper.paperNumber}
+            />
+          ))
+        )}
       </div>
       
       {/* Show More button */}
@@ -343,9 +408,9 @@ const PapersListWithPagination = ({ papers, userQuery }) => {
       )}
     </div>
   );
-};
+});
 
-const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
+const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [analysis, setAnalysis] = useState('');
@@ -359,20 +424,53 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
+  const [isInViewport, setIsInViewport] = useState(false);
+  const accordionRef = useRef(null);
 
-  // Ensure paper data is properly formatted with type checking
-  const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
-                   typeof paper.title === 'object' ? String(paper.title).trim() : 
-                   "Untitled";
-  const safeAuthors = typeof paper.author === 'string' ? paper.author : 
-                     Array.isArray(paper.author) ? paper.author.join(', ') :
-                     'Unknown Author';
-  const safeYear = paper.year ? String(paper.year) : "N/A";
-  const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
-                      typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
-                      "No abstract available";
-  const safeLink = typeof paper.link === 'string' ? paper.link :
-                  typeof paper.url === 'string' ? paper.url : "#";
+  // Memoize paper data processing to prevent recalculation on every render
+  const processedPaperData = useMemo(() => {
+    const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
+                     typeof paper.title === 'object' ? String(paper.title).trim() : 
+                     "Untitled";
+    const safeAuthors = typeof paper.author === 'string' ? paper.author : 
+                       Array.isArray(paper.author) ? paper.author.join(', ') :
+                       'Unknown Author';
+    const safeYear = paper.year ? String(paper.year) : "N/A";
+    const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
+                        typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
+                        "No abstract available";
+    const safeLink = typeof paper.link === 'string' ? paper.link :
+                    typeof paper.url === 'string' ? paper.url : "#";
+    
+    return {
+      safeTitle,
+      safeAuthors,
+      safeYear,
+      safeAbstract,
+      safeLink
+    };
+  }, [paper.title, paper.author, paper.year, paper.abstract, paper.link, paper.url]);
+
+  const { safeTitle, safeAuthors, safeYear, safeAbstract, safeLink } = processedPaperData;
+
+  // Intersection Observer for lazy loading
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsInViewport(true);
+          observer.disconnect(); // Stop observing once in viewport
+        }
+      },
+      { threshold: 0.1, rootMargin: '50px' }
+    );
+
+    if (accordionRef.current) {
+      observer.observe(accordionRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (contentRef.current) {
@@ -380,8 +478,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
     }
   }, [isOpen, showAnalysis, analysis]);
 
-  const fetchAnalysis = async () => {
-    if (!showAnalysis || analysis) return;
+  const fetchAnalysis = useCallback(async () => {
+    if (!showAnalysis || analysis || !isInViewport) return;
     
     setIsLoadingAnalysis(true);
     try {
@@ -411,9 +509,9 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
     } finally {
       setIsLoadingAnalysis(false);
     }
-  };
+  }, [showAnalysis, analysis, isInViewport, userQuery, safeTitle, safeAuthors, safeYear, safeAbstract]);
 
-  const handleBuildTree = async () => {
+  const handleBuildTree = useCallback(async () => {
     // If we already have tree data, show it
     if (citationTreeData) {
       window.dispatchEvent(new CustomEvent('showCitationTree', {
@@ -425,6 +523,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
       }));
       return;
     }
+
+    if (!isInViewport) return; // Don't build tree if not in viewport
 
     setIsLoadingTree(true);
     try {
@@ -475,7 +575,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
       console.error('Error generating tree:', error);
       setIsLoadingTree(false);
     }
-  };
+  }, [citationTreeData, citationId, isInViewport, safeTitle]);
 
   const pollCitationJob = async (jobId) => {
     const pollInterval = 8000; // 8 seconds (KEEP - magic number)
@@ -651,9 +751,12 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
 
   return (
     <>
-      <div className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
-        isOpen ? 'border-[#B7FF77]' : 'border-[#333]'
-      }`}>
+      <div 
+        ref={accordionRef}
+        className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
+          isOpen ? 'border-[#B7FF77]' : 'border-[#333]'
+        }`}
+      >
         <div className="flex items-center justify-between p-3 hover:bg-[#282928] transition-colors">
           <button
             onClick={() => setIsOpen(!isOpen)}
@@ -690,13 +793,25 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
             </div>
           </button>
           <div className="flex items-center gap-3">
-            {/* Relevance score */}
+            {/* Relevance score with tooltip */}
             {paper.relevanceScore && (
               <div className="flex items-center gap-1">
                 <span className="text-gray-400 text-xs">Relevance:</span>
-                <div className="px-2 py-1 bg-[#B7FF77]/20 text-[#B7FF77] rounded text-xs font-medium">
-                  {Math.round(paper.relevanceScore * 100)}%
-                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <div className="px-2 py-1 bg-[#B7FF77]/20 text-[#B7FF77] rounded text-xs font-medium cursor-help">
+                      {Math.round(paper.relevanceScore * 100)}%
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="max-w-xs">
+                    <div className="text-sm">
+                      <div className="font-semibold text-[#B7FF77] mb-1">Relevance Score: {Math.round(paper.relevanceScore * 100)}%</div>
+                      <div className="text-gray-300 text-xs">
+                        {paper.relevanceReason || "No reasoning provided"}
+                      </div>
+                    </div>
+                  </TooltipContent>
+                </Tooltip>
               </div>
             )}
             
@@ -773,45 +888,26 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
                   <span className="text-gray-200">{paper.citations}</span>
                 </div>
               )}
-
-              <div className="pt-4 mt-4 border-t border-[#333]">
-                <button
-                  onClick={() => setShowAnalysis(!showAnalysis)}
-                  className="flex items-center gap-2 text-[#B7FF77] hover:text-[#9BE62A] transition-colors"
-                >
-                  <span className="text-sm font-medium">
-                    {showAnalysis ? 'Hide' : 'Show'} Cicadus's Analysis
-                  </span>
-                  {showAnalysis ? (
-                    <ChevronDown className="h-4 w-4" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4" />
-                  )}
-                </button>
-                
-                <div className={`mt-2 transition-all duration-300 ${
-                  showAnalysis ? 'opacity-100 max-h-[500px]' : 'opacity-0 max-h-0'
-                }`}>
-                  <div className="bg-[#282928] rounded-lg p-3 text-sm">
-                    <div className="flex items-center gap-2 mb-2">
+              
+              {/* Relevance reasoning */}
+              {paper.relevanceScore && paper.relevanceReason && (
+                <div>
+                  <span className="text-gray-400">Relevance: </span>
+                  <div className="mt-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-[#B7FF77] font-medium">
+                        {Math.round(paper.relevanceScore * 100)}%
+                      </span>
+                      <span className="text-gray-500 text-xs">AI Score</span>
                     </div>
-                    {isLoadingAnalysis ? (
-                      <div className="flex flex-col space-y-2">
-                        <div className="flex items-center space-x-2">
-                          <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full" />
-                          <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-200" />
-                          <div className="animate-pulse bg-lime-500 h-2 w-2 rounded-full animation-delay-400" />
-                        </div>
-                        <div className="text-[#7AB627]/80 text-xs pl-1">
-                          Analyzing paper...
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-gray-300 mt-2">{analysis}</p>
-                    )}
+                    <p className="text-gray-300 text-sm leading-relaxed">
+                      {paper.relevanceReason}
+                    </p>
                   </div>
                 </div>
-              </div>
+              )}
+
+      
             </div>
           </div>
         </div>
@@ -833,7 +929,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
       />
     </>
   );
-};
+});
 
 const MessageItem = memo(({ 
     message, 
@@ -870,20 +966,142 @@ const MessageItem = memo(({
         }
     }, [isCurrentTyping, message.role]);
 
+    // Handle Page Visibility API for thinking animations
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (!document.hidden && message.isThinking) {
+                // Tab became visible and we have a thinking message
+                // Ensure the thinking animation continues properly
+                console.log('🔄 Tab became visible, ensuring thinking animation continues for message:', message.id);
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, [message.isThinking, message.id]);
+
     if (!message) return null;
 
-    // Enhanced thinking animation with custom message based on query type
+    // Removed simulation mode
+
+    // Enhanced thinking animation with progress bar for research jobs
     if (message.isThinking) {
-      const loadingMessage = queryType === "research" 
-        ? "Processing research papers tailored for you. This may take a few seconds..."
-        : "Thinking...";
+      // Research progress phases based on logs
+      const RESEARCH_PROGRESS_PHASES = {
+        JOB_CREATED: 'Creating research job...',
+        SEARCH_STARTING: 'Starting paper search...',
+        ITERATION_1: 'Searching papers (Iteration 1/4)...',
+        ITERATION_2: 'Refining search (Iteration 2/4)...',
+        ITERATION_3: 'Expanding results (Iteration 3/4)...',
+        ITERATION_4: 'Finalizing search (Iteration 4/4)...',
+        AI_SCORING: 'Calculating relevance scores...',
+        COMPLETE: 'Research complete!'
+      };
+
+      // Direct progress calculation from database - no complex logic
+      const progress = message.progress !== undefined && message.progress !== null ? Math.max(0, Math.min(100, message.progress)) : 0;
+      
+      const phase = message.progressMessage || RESEARCH_PROGRESS_PHASES.JOB_CREATED;
+      
+      // Debug logging for progress tracking
+      console.log(`🎯 MessageItem thinking: queryType=${queryType}, dbProgress=${message.progress}% (type: ${typeof message.progress}), finalProgress=${progress}%, phase=${phase}`);
+      console.log(`🔍 Message object:`, {
+        id: message.id,
+        progress: message.progress,
+        jobStatus: message.jobStatus,
+        progressMessage: message.progressMessage,
+        isThinking: message.isThinking
+      });
+
+      const loadingMessage = phase;
         
+      // Calculate estimated time remaining with proper logic
+      const getEstimatedTimeRemaining = () => {
+        // Base time estimation (3-5 minutes for research)
+        const baseTimeMinutes = 4;
+        const progressRatio = progress / 100;
+        
+        // More accurate time calculation based on progress
+        let estimatedMinutes;
+        
+        if (progress === 0) {
+          estimatedMinutes = baseTimeMinutes;
+        } else if (progress < 20) {
+          // Early stage - more time remaining
+          const remainingRatio = 1 - progressRatio;
+          estimatedMinutes = Math.max(2, Math.ceil(baseTimeMinutes * remainingRatio * 1.2));
+        } else if (progress < 60) {
+          // Middle stage - linear calculation
+          const remainingRatio = 1 - progressRatio;
+          estimatedMinutes = Math.max(1, Math.ceil(baseTimeMinutes * remainingRatio));
+        } else if (progress < 90) {
+          // Late stage - less time remaining
+          const remainingRatio = 1 - progressRatio;
+          estimatedMinutes = Math.max(1, Math.ceil(baseTimeMinutes * remainingRatio * 0.8));
+        } else {
+          // Very late stage - almost done
+          estimatedMinutes = 1;
+        }
+        
+        // Format time display
+        if (estimatedMinutes >= 60) {
+          const hours = Math.floor(estimatedMinutes / 60);
+          const minutes = estimatedMinutes % 60;
+          if (minutes === 0) {
+            return `About ${hours} hour${hours > 1 ? 's' : ''} remaining`;
+          } else {
+            return `About ${hours}h ${minutes}m remaining`;
+          }
+        } else if (estimatedMinutes > 1) {
+          return `About ${estimatedMinutes} minutes remaining`;
+        } else {
+          return `Less than 1 minute remaining`;
+        }
+      };
+
       return (
-        <div className="flex justify-start w-full py-2 animate-fadeIn">
-          <div className="bg-[#1B1B1B] rounded-xl p-3.5 ml-0 max-w-[85%] text-sm shadow-sm min-h-[40px] flex items-center">
-            <div className="flex items-center space-x-3">
-               <CircularProgress size="sm" className="text-[#B7FF77]" />
-               <div className="text-white text-sm">{loadingMessage}</div>
+        <div className="flex justify-start w-full py-1 animate-fadeIn relative z-20">
+          <div className="w-full max-w-2xl mx-auto">
+            {/* Sleek morphing container */}
+            <div
+              className="bg-[#0a0a0a]/90 backdrop-blur-md border border-[#E3FFA3]/60 rounded-2xl py-4 px-6 transition-all duration-700 ease-out transform hover:border-[#E3FFA3]/80"
+              style={{ 
+                boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 0 20px rgba(92, 142, 45, 0.3)" 
+              }}
+            >
+              <div className="absolute inset-0 bg-gradient-to-br from-[#1a1a1a]/20 to-[#0a0a0a]/40 rounded-2xl pointer-events-none" />
+              
+              {/* Sleek generating UI content */}
+              <div className="text-left space-y-2.5 relative z-10">
+                {/* Sleek title */}
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-medium text-white/95 transition-all duration-500 ease-out">
+                    Researching
+                  </h3>
+                  <div className="text-xs text-[#E3FFA3]/70 font-mono">
+                    {progress}%
+                  </div>
+                </div>
+                
+                {/* Sleek progress bar */}
+                <div className="w-full bg-[#1a1a1a]/60 rounded-full h-1.5 transition-all duration-500 ease-out overflow-hidden">
+                  <div
+                    className="bg-gradient-to-r from-[#C3FF38] via-[#67FFAA] to-[#4ade80] h-1.5 rounded-full transition-all duration-300 ease-out relative"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, progress))}%`,
+                      minWidth: '0px',
+                      maxWidth: '100%'
+                    }}
+                  >
+                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-pulse" />
+                  </div>
+                </div>
+                
+                {/* Sleek description */}
+                <p className="text-xs text-white/50 transition-all duration-500 ease-out font-light">
+                  {getEstimatedTimeRemaining() || 'This may take a few minutes'}
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -964,7 +1182,17 @@ const MessageItem = memo(({
       );
     }
 
-    const renderMessageContent = () => {
+    // Helper function to detect JSON strings
+    const isJsonString = (str) => {
+      try {
+        const result = JSON.parse(str);
+        return typeof result === 'object' && result !== null;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    const renderMessageContent = useMemo(() => {
       // Safety check for message
       if (!message) {
         return <div className="text-red-400">Error: Message data not available</div>;
@@ -998,15 +1226,7 @@ const MessageItem = memo(({
                     {/* Search type indicator */}
                     {data.searchMetadata?.searchType && (
                       <div className="flex items-center gap-2 mb-4">
-                        <div className="w-2 h-2 bg-[#B7FF77] rounded-full"></div>
-                        <span className="text-[#B7FF77] text-sm font-medium">
-                          {data.searchMetadata.searchType === 'successive' ? 'Successive Search' : 'Advanced Search'}
-                        </span>
-                        {data.searchMetadata.iterations && (
-                          <span className="text-gray-400 text-sm">
-                            ({data.searchMetadata.iterations} iterations)
-                          </span>
-                        )}
+                        
                 </div>
               )}
 
@@ -1154,21 +1374,11 @@ const MessageItem = memo(({
           />
         );
       }
-    };
-
-    // Helper function to detect JSON strings
-    const isJsonString = (str) => {
-      try {
-        const result = JSON.parse(str);
-        return typeof result === 'object' && result !== null;
-      } catch (e) {
-        return false;
-      }
-    };
+    }, [message, userMarkdownComponents, markdownComponents, isVisible, isNewResponse]);
 
     return (
         <div 
-            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} py-1.5 message`}
+            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} py-1.5 message relative`}
             data-role={message.role}
             data-message-id={message.id}
         >
@@ -1188,14 +1398,15 @@ const MessageItem = memo(({
                             markdownComponents={markdownComponents}
                             isLoading={isGenerating}
                             queryType={queryType}
+                            progress={message.progress}
                         />
                     </div>
                 ) : (
                     <div className={message.role === "assistant" 
-                        ? `transition-opacity duration-500 ease-in-out ${isVisible ? 'opacity-100' : 'opacity-0'}`
+                        ? `transition-all duration-700 ease-in-out ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`
                         : ''
                     }>
-                        {renderMessageContent()}
+                        {renderMessageContent}
                     </div>
                 )}
 

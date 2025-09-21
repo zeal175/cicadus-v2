@@ -4,7 +4,9 @@ import React, { useRef, useEffect, useState } from "react";
 import MessageItem from "@/components/MessageItem";
 import ReactMarkdown from "react-markdown";
 
-const MessageList = ({ 
+// Removed simulation component
+
+const MessageList = React.memo(({ 
   messages, 
   markdownComponents, 
   userMarkdownComponents, 
@@ -15,6 +17,7 @@ const MessageList = ({
   isGenerating,
   queryType
 }) => {
+  // Removed simulation mode state
   const messagesEndRef = useRef(null);
   const containerRef = useRef(null);
   const [prevMessageCount, setPrevMessageCount] = useState(0);
@@ -150,6 +153,8 @@ const MessageList = ({
   return (
     <div className="w-full pt-4 h-full" ref={containerRef}>
       <div className="max-w-[800px] mx-auto space-y-2 px-4">
+        {/* Removed simulation controls */}
+
         {messages.map((message) => {
           const isNew = newMessageIds.has(message.id);
           console.log('Rendering message:', message.id, 'isNewResponse:', isNew, 'role:', message.role);
@@ -173,6 +178,6 @@ const MessageList = ({
       </div>
     </div>
   );
-};
+});
 
 export default MessageList;

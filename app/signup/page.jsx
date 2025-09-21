@@ -8,14 +8,19 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { MailIcon, LockIcon, ArrowRightIcon } from "lucide-react"
+import { Checkbox } from "@/components/ui/checkbox"
+import { MailIcon, LockIcon, ArrowRightIcon, UserIcon } from "lucide-react"
+import Image from "next/image"
 
-export default function LoginPage() {
+export default function SignupPage() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [fullName, setFullName] = useState("")
+  const [agreeToTerms, setAgreeToTerms] = useState(false)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
-  const { signIn, signInWithGoogle } = useAuth()
+  const { signUp, signInWithGoogle } = useAuth()
   const [animationComplete, setAnimationComplete] = useState(false)
 
   const router = useRouter()
@@ -39,15 +44,45 @@ export default function LoginPage() {
     return () => clearTimeout(timer)
   }, [])
 
-  // Supabase email/password login
+  // Supabase email/password signup
   const handleSubmit = async (e) => {
     e.preventDefault()
+    
+    // Validation
+    if (password !== confirmPassword) {
+      setError("Passwords do not match")
+      return
+    }
+    
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters long")
+      return
+    }
+    
+    if (!agreeToTerms) {
+      setError("Please agree to the terms and conditions")
+      return
+    }
+    
     try {
       setError(null)
       setLoading(true)
-      const { error } = await signIn({ email, password })
+      const { error } = await signUp({ 
+        email, 
+        password,
+        options: {
+          data: {
+            full_name: fullName
+          }
+        }
+      })
       if (error) throw error
-      router.push("/")
+      
+      // Show success message and redirect to login
+      setError("Account created successfully! Please check your email to verify your account.")
+      setTimeout(() => {
+        router.push("/login")
+      }, 2000)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -106,26 +141,56 @@ export default function LoginPage() {
           <form className="p-8 space-y-6" onSubmit={handleSubmit}>
             {/* Enhanced header section */}
             <div className="flex flex-col gap-3 text-center">
-              <div className="mx-auto w-20 h-20 bg-gradient-to-br from-[#7AB627]/20 to-[#7AB627]/10 rounded-full flex items-center justify-center mb-2 shadow-lg shadow-[#7AB627]/10">
-                <div className="w-16 h-16 bg-gradient-to-br from-[#7AB627]/30 to-[#7AB627]/20 rounded-full flex items-center justify-center">
-                  <LockIcon className="w-8 h-8 text-[#7AB627]" />
-                </div>
+              <div className="mx-auto mb-4">
+                <Image 
+                  src="/cicadus-logo-dark.png" 
+                  alt="Cicadus Logo" 
+                  width={80} 
+                  height={80} 
+                  className="object-contain"
+                />
               </div>
               <h1 className="text-3xl font-bold text-white tracking-tight bg-gradient-to-r from-white to-white/90 bg-clip-text">
-                Welcome back
+                Create Account
               </h1>
-              <p className="text-[#7AB627]/80 text-sm font-medium">Login to your Cicadus account</p>
+              <p className="text-[#7AB627]/80 text-sm font-medium">Join Cicadus and start your research journey</p>
             </div>
 
-            {/* Enhanced Error Message */}
+            {/* Enhanced Error/Success Message */}
             {error && (
-              <div className="bg-gradient-to-r from-red-500/20 to-red-600/20 border border-red-500/50 text-red-200 p-4 rounded-lg text-sm animate-in slide-in-from-top-2 duration-300 shadow-lg">
+              <div className={`p-4 rounded-lg text-sm animate-in slide-in-from-top-2 duration-300 shadow-lg ${
+                error.includes("successfully") 
+                  ? "bg-gradient-to-r from-green-500/20 to-green-600/20 border border-green-500/50 text-green-200"
+                  : "bg-gradient-to-r from-red-500/20 to-red-600/20 border border-red-500/50 text-red-200"
+              }`}>
                 <div className="flex items-center gap-3">
-                  <div className="w-2 h-2 bg-red-400 rounded-full animate-pulse"></div>
+                  <div className={`w-2 h-2 rounded-full animate-pulse ${
+                    error.includes("successfully") ? "bg-green-400" : "bg-red-400"
+                  }`}></div>
                   <span className="font-medium">{error}</span>
                 </div>
               </div>
             )}
+
+            {/* Full Name Input Field */}
+            <div className="space-y-2">
+              <Label htmlFor="fullName" className="text-white/90 text-sm font-semibold tracking-wide">
+                Full Name
+              </Label>
+              <div className="relative group">
+                <UserIcon className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-[#7AB627]/60 group-focus-within:text-[#7AB627] transition-colors duration-200" />
+                <Input
+                  id="fullName"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="pl-12 pr-4 py-3 bg-[#141414] border-[#7AB627]/30 text-white placeholder:text-white/40 focus:border-[#7AB627] focus:ring-2 focus:ring-[#7AB627]/20 transition-all duration-300 rounded-lg shadow-inner"
+                  required
+                />
+                <div className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#7AB627]/5 to-transparent opacity-0 group-focus-within:opacity-100 transition-opacity duration-300 pointer-events-none"></div>
+              </div>
+            </div>
 
             {/* Email Input Field */}
             <div className="space-y-2">
@@ -159,7 +224,7 @@ export default function LoginPage() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder="Create a password (min. 6 characters)"
                   className="pl-12 pr-4 py-3 bg-[#141414] border-[#7AB627]/30 text-white placeholder:text-white/40 focus:border-[#7AB627] focus:ring-2 focus:ring-[#7AB627]/20 transition-all duration-300 rounded-lg shadow-inner"
                   required
                 />
@@ -167,7 +232,50 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Enhanced Login Button */}
+            {/* Confirm Password Input Field */}
+            <div className="space-y-2">
+              <Label htmlFor="confirmPassword" className="text-white/90 text-sm font-semibold tracking-wide">
+                Confirm Password
+              </Label>
+              <div className="relative group">
+                <LockIcon className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-[#7AB627]/60 group-focus-within:text-[#7AB627] transition-colors duration-200" />
+                <Input
+                  id="confirmPassword"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm your password"
+                  className="pl-12 pr-4 py-3 bg-[#141414] border-[#7AB627]/30 text-white placeholder:text-white/40 focus:border-[#7AB627] focus:ring-2 focus:ring-[#7AB627]/20 transition-all duration-300 rounded-lg shadow-inner"
+                  required
+                />
+                <div className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#7AB627]/5 to-transparent opacity-0 group-focus-within:opacity-100 transition-opacity duration-300 pointer-events-none"></div>
+              </div>
+            </div>
+
+            {/* Terms and Conditions Checkbox */}
+            <div className="flex items-start space-x-2">
+              <Checkbox
+                id="agreeToTerms"
+                checked={agreeToTerms}
+                onCheckedChange={setAgreeToTerms}
+                className="border-[#7AB627]/30 data-[state=checked]:bg-[#7AB627] data-[state=checked]:border-[#7AB627] mt-1"
+              />
+              <Label
+                htmlFor="agreeToTerms"
+                className="text-sm text-white/80 font-medium cursor-pointer select-none leading-relaxed"
+              >
+                I agree to the{" "}
+                <Link href="/terms" className="text-[#7AB627] hover:text-[#7AB627]/80 underline">
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link href="/privacy" className="text-[#7AB627] hover:text-[#7AB627]/80 underline">
+                  Privacy Policy
+                </Link>
+              </Label>
+            </div>
+
+            {/* Enhanced Sign Up Button */}
             <Button
               type="submit"
               disabled={loading}
@@ -177,11 +285,11 @@ export default function LoginPage() {
                 {loading ? (
                   <>
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                    <span>Signing in...</span>
+                    <span>Creating account...</span>
                   </>
                 ) : (
                   <>
-                    <span>Sign In</span>
+                    <span>Create Account</span>
                     <ArrowRightIcon className="w-5 h-5 transition-transform group-hover:translate-x-1" />
                   </>
                 )}
@@ -204,7 +312,8 @@ export default function LoginPage() {
             <Button
               type="button"
               variant="outline"
-              className="w-full bg-gradient-to-r from-[#141414] to-[#1a1a1a] text-[#7AB627] border border-[#7AB627]/30 hover:bg-gradient-to-r hover:from-[#7AB627] hover:to-[#7AB627]/90 hover:text-white hover:border-[#7AB627] transition-all duration-300 transform hover:scale-[1.02] active:scale-[0.98] py-3 px-6 shadow-lg hover:shadow-xl hover:shadow-[#7AB627]/20"
+              disabled={loading}
+              className="w-full bg-gradient-to-r from-[#141414] to-[#1a1a1a] text-[#7AB627] border border-[#7AB627]/30 hover:bg-gradient-to-r hover:from-[#7AB627] hover:to-[#7AB627]/90 hover:text-white hover:border-[#7AB627] transition-all duration-300 transform hover:scale-[1.02] active:scale-[0.98] py-3 px-6 shadow-lg hover:shadow-xl hover:shadow-[#7AB627]/20 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
               onClick={handleGoogleLogin}
             >
               <div className="flex items-center justify-center gap-3">
@@ -231,15 +340,15 @@ export default function LoginPage() {
               </div>
             </Button>
 
-            {/* Enhanced Sign Up Link */}
+            {/* Enhanced Login Link */}
             <div className="text-center pt-6 border-t border-[#7AB627]/10">
               <p className="text-white/60 text-sm">
-                {"Don't have an account? "}
+                {"Already have an account? "}
                 <Link
-                  href="/signup"
+                  href="/login"
                   className="text-[#7AB627] hover:text-[#7AB627]/80 font-semibold transition-all duration-200 hover:underline decoration-[#7AB627]/50 underline-offset-2"
                 >
-                  Create one now
+                  Sign in here
                 </Link>
               </p>
             </div>

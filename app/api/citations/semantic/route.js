@@ -6,6 +6,7 @@ import {
   getPaperMetadataFromCache,
   savePaperMetadataToCache,
 } from "@/lib/paper_search/paperMetadataCache";
+import { supabase } from "@/lib/supabase";
 
 export async function GET(request) {
   try {
@@ -17,24 +18,61 @@ export async function GET(request) {
       return NextResponse.json({ error: "Paper ID is required" }, { status: 400 });
     }
 
-    const cleanId = normalizePaperId(rawId);
-    const depth = parseInt(searchParams.get("depth") || "1");
+    // Check if this is a job ID (UUID format) or arXiv ID
+    const isJobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId);
+    const isArxivId = /^\d{4}\.\d{4,5}$/.test(rawId);
     
-    // Force refresh - no cache checks
-    console.log("🔄 Force refresh requested - bypassing cache for:", cleanId);
+    if (isJobId) {
+      // This is a job ID - fetch citation tree from job results
+      console.log(`🔍 Fetching citation tree for job ID: ${rawId}`);
+      
+      const { data: jobData, error: jobError } = await supabase
+        .from('citation_jobs')
+        .select('result, status')
+        .eq('id', rawId)
+        .single();
 
-    console.log(`🔍 Building citation tree with relationship analysis for ${cleanId} (depth: ${depth})`);
-    const relationshipEnrichedTree = await buildCitationTree(cleanId, depth);
-    
-    if (!relationshipEnrichedTree?.children || relationshipEnrichedTree.children.length === 0) {
-      return NextResponse.json({ error: "No citation tree found" }, { status: 404 });
+      if (jobError) {
+        console.error("Error fetching job data:", jobError);
+        return NextResponse.json({ error: "Job not found" }, { status: 404 });
+      }
+
+      if (jobData.status !== 'completed') {
+        return NextResponse.json({ error: "Job not completed yet" }, { status: 202 });
+      }
+
+      if (!jobData.result || !jobData.result.tree) {
+        return NextResponse.json({ error: "No citation tree found in job results" }, { status: 404 });
+      }
+
+      console.log(`✅ Retrieved citation tree from job ${rawId} with ${jobData.result.tree.children?.length || 0} citations`);
+      console.log(`🔍 Citation tree structure check:`, {
+        hasPdfContent: !!jobData.result.tree.pdfContent,
+        pdfContentLength: jobData.result.tree.pdfContent?.length || 0,
+        hasFilename: !!jobData.result.tree.filename,
+        treeKeys: Object.keys(jobData.result.tree)
+      });
+      return NextResponse.json(jobData.result.tree);
+    } else {
+      // This is an arXiv ID - use the old logic
+      const cleanId = normalizePaperId(rawId);
+      const depth = parseInt(searchParams.get("depth") || "1");
+      
+      // Force refresh - no cache checks
+      console.log("🔄 Force refresh requested - bypassing cache for:", cleanId);
+
+      console.log(`🔍 Building citation tree with relationship analysis for ${cleanId} (depth: ${depth})`);
+      const relationshipEnrichedTree = await buildCitationTree(cleanId, depth);
+      
+      if (!relationshipEnrichedTree?.children || relationshipEnrichedTree.children.length === 0) {
+        return NextResponse.json({ error: "No citation tree found" }, { status: 404 });
+      }
+
+      console.log(`✅ Tree built with ${relationshipEnrichedTree.children.length} citations and analyzed relationships`);
+      
+      // No cache saving - force refresh always
+      return NextResponse.json(relationshipEnrichedTree);
     }
-
-    console.log(`✅ Tree built with ${relationshipEnrichedTree.children.length} citations and analyzed relationships`);
-    
-    // No cache saving - force refresh always
-
-    return NextResponse.json(relationshipEnrichedTree);
 
   } catch (err) {
     console.error("Semantic citation analysis failed:", err);

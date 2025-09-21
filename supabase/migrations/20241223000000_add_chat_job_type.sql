@@ -1,10 +1,10 @@
--- Add 'chat' to the job_type constraint
+-- Add 'chat' and 'pdfUpload' to the job_type constraint
 ALTER TABLE citation_jobs 
 DROP CONSTRAINT IF EXISTS citation_jobs_job_type_check;
 
 ALTER TABLE citation_jobs 
 ADD CONSTRAINT citation_jobs_job_type_check 
-CHECK (job_type IN ('research', 'citation_tree', 'chat'));
+CHECK (job_type IN ('research', 'citation_tree', 'chat', 'pdfUpload'));
 
 -- Add index for chat job types
 CREATE INDEX IF NOT EXISTS idx_citation_jobs_chat_type 

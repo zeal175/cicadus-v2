@@ -984,6 +984,7 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
       await updateJobProgress(jobId, 80, 'Building citation relationships...')
       
       // Step 4: Build citation tree structure
+      // Note: Paper recommendations are generated in the main API route, not in edge functions
       const citationTree = {
         id: arxivId || `title-${Date.now()}`,
         title: paperMetadata.title,
@@ -991,6 +992,7 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
         year: paperMetadata.year,
         abstract: paperMetadata.abstract,
         url: paperMetadata.url,
+        // recommendation: generated in main API route
         children: citations.map(citation => ({
           ...citation,
           children: [] // No nested citations for now
@@ -1000,7 +1002,8 @@ async function processCitationTreeJob(jobId: string, title: string, paperId?: st
           processingMethod: 'direct_pdf_processing',
           pdfProcessed: arxivId ? true : false,
           processingLocation: 'supabase_edge_function',
-          processingTime: Date.now() - startTime
+          processingTime: Date.now() - startTime,
+          hasRecommendation: false // Generated in main API route
         }
       };
       

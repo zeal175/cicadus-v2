@@ -62,7 +62,15 @@ AVOID vague terms like: "background analysis", "legal scholarship", "research an
 
 export async function POST(request) {
   try {
-    const { title, abstract, topics, focusAreas, citationCount, categories, pdfContent, filename } = await request.json()
+    console.log('🎯 Paper recommendation API called');
+    const { title, abstract, topics, focusAreas, citationCount, categories, pdfContent, filename, analysisType, requestType, citationTypes, citationDescriptions, authors, year, citations, url, doi } = await request.json()
+    
+    console.log('📝 Recommendation request data:', {
+      title: title?.substring(0, 50) + '...',
+      abstractLength: abstract?.length || 0,
+      citationCount,
+      hasPdfContent: !!pdfContent
+    })
 
     let finalTitle = title
     let finalAbstract = abstract
@@ -75,9 +83,29 @@ export async function POST(request) {
     if (pdfContent) {
       try {
         console.log('📄 Extracting metadata from PDF for recommendation...')
-        const pdfBuffer = Buffer.from(pdfContent, 'base64')
-        const data = await pdf(pdfBuffer)
-        const rawText = data.text
+        console.log('📄 PDF content type check:', {
+          startsWithData: pdfContent.startsWith('data:'),
+          length: pdfContent.length,
+          firstChars: pdfContent.substring(0, 50),
+          isLikelyBase64: /^[A-Za-z0-9+/=]+$/.test(pdfContent) && pdfContent.length > 1000
+        })
+        
+        let rawText = pdfContent
+        
+        // Check if pdfContent is base64 encoded PDF or raw text
+        // More strict base64 detection: must be long enough and have proper base64 pattern
+        if (pdfContent.startsWith('data:') || 
+            (/^[A-Za-z0-9+/=]+$/.test(pdfContent) && pdfContent.length > 1000 && pdfContent.includes('='))) {
+          // It's base64 encoded PDF, decode it
+          console.log('📄 Detected base64 PDF, decoding...')
+          const pdfBuffer = Buffer.from(pdfContent, 'base64')
+          const data = await pdf(pdfBuffer)
+          rawText = data.text
+          console.log('📄 PDF decoded, extracted text length:', rawText.length)
+        } else {
+          // It's already raw text from citation tree
+          console.log('📄 Using raw text from citation tree, length:', rawText.length)
+        }
 
         // Extract metadata using the same function used in citation tree building
         const extractedMetadata = extractMetadataFromPDFText(rawText, filename)
@@ -115,6 +143,65 @@ export async function POST(request) {
 
     const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
 
+    // Check if this is a paper review request
+    if (analysisType === 'paper_review' && requestType === 'comprehensive_analysis') {
+      console.log('📋 Generating comprehensive paper review...')
+      
+      // Get the raw text content for analysis
+      let paperText = ''
+      if (pdfContent) {
+        // Use the raw text from PDF content
+        paperText = pdfContent.length > 10000 ? pdfContent.substring(0, 10000) + '...' : pdfContent
+        console.log('📄 Paper review using text content, length:', paperText.length)
+        console.log('📄 Paper text preview:', paperText.substring(0, 200) + '...')
+      } else {
+        console.log('⚠️ No PDF content available for paper review')
+      }
+
+      const reviewPrompt = `
+You are an expert research paper analyst.  
+Generate a **comprehensive PAPER REVIEW** for research scholars.
+
+INPUT:  
+- Title: "${finalTitle}"  
+- Abstract: "${finalAbstract}"  
+- Authors: ${authors?.join(', ') || 'Unknown'}  
+- Year: ${year || 'Unknown'}  
+- Citation Count: ${extractedCitationCount}  
+- Key Topics: ${extractedTopics.join(', ')}  
+${paperText ? `- Paper Content: "${paperText}"` : ''}
+
+OUTPUT FORMAT (strict):  
+PAPER REVIEW: "**Key Claims:** <span class="text-[#7AB627] font-medium">[main assertions/findings]</span> | **Topics:** <span class="text-[#7AB627] font-medium">[2-3 core areas]</span> | **Research Headstart:** <span class="text-[#7AB627] font-medium">[essential background knowledge]</span>"
+
+RULES:  
+- Keep to 1 sentence maximum for quick scanning.
+- **Key Claims**: Main assertions/findings from the paper content (with green highlighting).
+- **Topics**: 2-3 core research areas identified from the paper (with green highlighting).
+- **Research Headstart**: Essential background knowledge needed before reading (with green highlighting).
+- Use the paper content to provide specific, non-generic insights.
+- Be specific and actionable.
+- Avoid generic academic language.
+- Return **only the PAPER REVIEW line** (no extra commentary).
+`
+
+      const result = await model.generateContent(reviewPrompt)
+      const response = await result.response
+      const fullResponse = response.text()
+
+      // Parse the response to extract review
+      const reviewMatch = fullResponse.match(/PAPER REVIEW:\s*(.*?)$/s)
+      const review = reviewMatch ? reviewMatch[1].trim() : fullResponse
+
+      console.log('✅ Paper review generated:', review.substring(0, 100) + '...')
+
+      return Response.json({ 
+        review,
+        recommendation: review // For backward compatibility
+      })
+    }
+
+    // Original recommendation logic
     const prompt = `
 You are an expert research paper analyst.  
 Your task is to generate a **punchy, specific PAPER RECOMMENDATION**.
@@ -147,6 +234,8 @@ RULES:
     // Parse the response to extract recommendation
     const recommendationMatch = fullResponse.match(/RECOMMENDATION:\s*(.*?)$/s)
     const recommendation = recommendationMatch ? recommendationMatch[1].trim() : fullResponse
+
+    console.log('✅ Recommendation generated:', recommendation.substring(0, 100) + '...')
 
     return Response.json({ 
       recommendation

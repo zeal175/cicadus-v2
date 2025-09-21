@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
+import { CircularProgress } from "@/components/ui/circular-progress"
 import { ExternalLink, X, Copy, ChevronDown, Check } from "lucide-react"
 import { useState, useEffect } from "react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -335,13 +336,17 @@ const formatCitation = (paper, format) => {
   }
 }
 
-export default function PaperDetailsSidebar({ paper, onClose }) {
+export default function PaperDetailsSidebar({ paper, onClose, paperRecommendation, recommendationLoading }) {
   const [selectedFormat, setSelectedFormat] = useState('APA')
   const [copied, setCopied] = useState(false)
   const [bookmarkExpanded, setBookmarkExpanded] = useState(false)
   const [showContext, setShowContext] = useState(false) // Toggle between reason and context
+  const [selectedCallout, setSelectedCallout] = useState(null) // Track selected callout
+  const [showCallouts, setShowCallouts] = useState(false) // Toggle callouts view
 
   if (!paper) return null
+
+  // Paper recommendation will be displayed if available
 
   // Debug logging to see what paper data we're receiving
   console.log("🔍 DEBUG: PaperDetailsSidebar received paper data:", {
@@ -356,7 +361,9 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     doi: paper.doi,
     links: paper.links, // Log the extracted links
     isParent: paper.isParent,
-    relationship: paper.relationship
+    relationship: paper.relationship,
+    callouts: paper.callouts, // Log the callouts
+    calloutsCount: paper.callouts?.length || 0
   });
 
   // Handle authors format - support both array and string
@@ -370,7 +377,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   };
 
   const authorsArray = formatAuthors(paper.authors);
-  const authorsString = authorsArray.join(', ');
+  const authorsString = authorsArray.length > 0 ? authorsArray.join(', ') : "Unknown Authors";
 
   const citationFormats = ['MLA', 'APA', 'Chicago', 'BibTeX']
   const currentCitation = formatCitation({ ...paper, authors: authorsArray }, selectedFormat)
@@ -515,68 +522,83 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   }
 
   return (
-    <div className="absolute top-4 right-4 z-30 w-[480px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/80 backdrop-blur-sm text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/50">
-      <div className="p-6 border-b border-gray-700/50 relative">
+    <div className="absolute top-4 right-4 z-30 w-[480px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30">
+      <div className="p-6 border-b border-gray-700/30 relative">
         {/* Side Bookmark-style Open Button */}
         <Button
           onClick={handleBookmarkClick}
-          className={`absolute -left-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-r-lg rounded-l-none shadow-lg z-10 transition-all ease-in-out duration-500 ${
+          className={`absolute -left-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-r-lg rounded-l-none shadow-lg z-10 transition-all ease-in-out duration-300 ${
             bookmarkExpanded 
               ? 'px-4 py-2 w-auto' 
               : 'px-1 py-3'
           }`}
           disabled={!paper.url || paper.url === "#"}
         >
-          <ExternalLink className={`w-4 h-4 transition-all ease-in-out duration-400 ${bookmarkExpanded ? 'mr-1' : ''}`} />
-          <span className={`transition-all ease-out duration-500 ${bookmarkExpanded ? 'opacity-100' : 'opacity-0 w-0 overflow-hidden'}`}>
+          <ExternalLink className={`w-4 h-4 transition-all ease-in-out duration-300 ${bookmarkExpanded ? 'mr-1' : ''}`} />
+          <span className={`transition-all ease-out duration-300 font-poppins ${bookmarkExpanded ? 'opacity-100' : 'opacity-0 w-0 overflow-hidden'}`}>
             {bookmarkExpanded ? "Visit Paper" : ""}
           </span>
         </Button>
         
-        <h2 className="text-xl font-bold leading-tight pr-8">{paper.title}</h2>
+        <h2 className="text-xl font-light leading-tight pr-8 text-white font-poppins">{paper.title}</h2>
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors"
+          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors duration-200"
         >
           <X className="w-6 h-6" />
         </button>
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="p-6 space-y-4">
+        <div className="p-6 space-y-6">
           <div>
-            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
-            <p className="text-sm text-gray-300">
-              {authorsString || "No authors found"} {paper.year ? `(${paper.year})` : "(No year)"}
+            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Authors</h3>
+            <p className="text-sm text-white/90 font-light font-poppins">
+              {authorsString} {paper.year ? `(${paper.year})` : "(No year)"}
             </p>
           </div>
           
           <div>
-            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Abstract</h3>
-            <div className="bg-black/20 p-4 rounded-lg text-sm text-gray-300 max-h-60 overflow-y-auto">
+            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Abstract</h3>
+            <div className="bg-[#DDD]/5 p-4 rounded-lg text-sm text-white/90 font-light font-poppins max-h-60 overflow-y-auto border border-white/10">
               {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
             </div>
           </div>
 
+          {/* Paper Recommendation Section - Show for all papers if available */}
+          {paperRecommendation && (
+            <div>
+              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Paper Recommendation</h3>
+              <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
+                <div className="text-sm text-white/90 font-light font-poppins leading-relaxed">
+                  <div 
+                    dangerouslySetInnerHTML={{ __html: paperRecommendation }}
+                    className="prose prose-invert prose-sm max-w-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {paper.relationship && (
             <div>
-              <h3 className="font-semibold text-gray-400 mb-2 text-sm">Relationship</h3>
-              <div className="flex flex-col items-start gap-2">
-                <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-semibold px-3 py-1`}>
+              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Relationship</h3>
+              <div className="flex flex-col items-start gap-3">
+                <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-light font-poppins px-3 py-1 rounded-full`}>
                   {paper.relationship.type?.toUpperCase()}
                 </Badge>
                 
                 {/* Toggle between Reason and Context */}
                 <div className="w-full">
-                  <div className="flex gap-1 mb-2">
+                  <div className="flex gap-1 mb-3">
                     <Button
                       onClick={() => setShowContext(false)}
                       variant="outline"
                       size="sm"
-                      className={`text-xs px-3 py-1 h-7 ${
+                      className={`text-xs px-4 py-2 h-8 font-light font-poppins rounded-full transition-all duration-200 ${
                         !showContext 
                           ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
-                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
+                          : 'bg-transparent border-white/20 text-white/80 hover:bg-white/10 hover:text-white'
                       }`}
                     >
                       Reason
@@ -585,10 +607,10 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                       onClick={() => setShowContext(true)}
                       variant="outline"
                       size="sm"
-                      className={`text-xs px-3 py-1 h-7 ${
+                      className={`text-xs px-4 py-2 h-8 font-light font-poppins rounded-full transition-all duration-200 ${
                         showContext 
                           ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
-                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
+                          : 'bg-transparent border-white/20 text-white/80 hover:bg-white/10 hover:text-white'
                       }`}
                     >
                       Context
@@ -596,32 +618,32 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                   </div>
                   
                   {/* Content area */}
-                  <div className="bg-black/20 p-3 rounded-lg border border-gray-700/30">
+                  <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
                     {!showContext ? (
                       // Show reason/description (usual flow)
                       <div>
-                        <p className="text-xs text-gray-400 mb-1">Reasoning:</p>
-                        <p className="text-sm text-gray-300 leading-relaxed">
+                        <p className="text-xs text-white/60 mb-2 font-light font-poppins">Reasoning:</p>
+                        <p className="text-sm text-white/90 leading-relaxed font-light font-poppins">
                           {paper.relationship.description || paper.relationship.reasoning || 'No reasoning available.'}
                         </p>
                       </div>
                     ) : (
                       // Show context text from JSON
                       <div>
-                        <p className="text-xs text-gray-400 mb-1">Context:</p>
-                        <div className="text-sm text-gray-300 leading-relaxed">
+                        <p className="text-xs text-white/60 mb-2 font-light font-poppins">Context:</p>
+                        <div className="text-sm text-white/90 leading-relaxed font-light font-poppins">
                           {paper.context && paper.context.text ? (
                             <div>
-                              <p className="mb-2">{paper.context.text}</p>
+                              <p className="mb-3">{paper.context.text}</p>
                               {paper.context.callout && (
                                 <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
-                                  <p className="text-lime-300 font-medium text-xs mb-1">Citation:</p>
-                                  <p className="text-lime-200">{paper.context.callout}</p>
+                                  <p className="text-lime-300 font-light text-xs mb-1 font-poppins">Citation:</p>
+                                  <p className="text-lime-200 font-light font-poppins">{paper.context.callout}</p>
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <p className="text-gray-500 italic">No context available.</p>
+                            <p className="text-white/50 italic font-light font-poppins">No context available.</p>
                           )}
                         </div>
                       </div>
@@ -632,28 +654,118 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
             </div>
           )}
 
+          {/* Callouts Section - Only show for reference nodes (not parent) */}
+          {!paper.isParent && paper.callouts && paper.callouts.length > 0 && (
+            <div>
+              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Callouts</h3>
+              <div className="space-y-3">
+                {/* Callouts Toggle Button */}
+                <Button
+                  onClick={() => setShowCallouts(!showCallouts)}
+                  variant="outline"
+                  className="w-full bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white justify-between font-light font-poppins rounded-lg transition-all duration-200"
+                >
+                  <span>View Callouts ({paper.callouts.length})</span>
+                  <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showCallouts ? 'rotate-180' : ''}`} />
+                </Button>
+                
+                {/* Callouts List */}
+                {showCallouts && (
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {paper.callouts.map((callout, index) => (
+                      <div
+                        key={index}
+                        className={`p-3 rounded-lg border cursor-pointer transition-all duration-200 ${
+                          selectedCallout === index
+                            ? 'bg-lime-400/20 border-lime-400 text-lime-200'
+                            : 'bg-[#DDD]/5 border-white/10 text-white/90 hover:bg-white/10 hover:border-white/20'
+                        }`}
+                        onClick={() => setSelectedCallout(selectedCallout === index ? null : index)}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="flex-1">
+                            <div className="text-xs text-white/60 mb-1 font-light font-poppins">
+                              Callout {index + 1}
+                            </div>
+                            <div className="text-sm font-light font-poppins leading-relaxed">
+                              {callout.text || callout.context || callout.description || 'No callout text available'}
+                            </div>
+                            {callout.citationMarker && (
+                              <div className="text-xs text-lime-400 mt-1 font-light font-poppins">
+                                Marker: {callout.citationMarker}
+                              </div>
+                            )}
+                          </div>
+                          <div className="ml-2 text-xs text-white/40">
+                            {selectedCallout === index ? '−' : '+'}
+                          </div>
+                        </div>
+                        
+                        {/* Expanded callout details */}
+                        {selectedCallout === index && (
+                          <div className="mt-3 pt-3 border-t border-white/10 space-y-2">
+                            {callout.authors && callout.authors.length > 0 && (
+                              <div className="text-xs">
+                                <span className="text-white/60 font-light font-poppins">Authors: </span>
+                                <span className="text-white/90 font-light font-poppins">
+                                  {Array.isArray(callout.authors) ? callout.authors.join(', ') : callout.authors}
+                                </span>
+                              </div>
+                            )}
+                            {callout.year && (
+                              <div className="text-xs">
+                                <span className="text-white/60 font-light font-poppins">Year: </span>
+                                <span className="text-white/90 font-light font-poppins">{callout.year}</span>
+                              </div>
+                            )}
+                            {callout.confidence && (
+                              <div className="text-xs">
+                                <span className="text-white/60 font-light font-poppins">Confidence: </span>
+                                <span className="text-white/90 font-light font-poppins">
+                                  {Math.round(callout.confidence * 100)}%
+                                </span>
+                              </div>
+                            )}
+                            {callout.type && (
+                              <div className="text-xs">
+                                <span className="text-white/60 font-light font-poppins">Type: </span>
+                                <span className="text-white/90 font-light font-poppins capitalize">
+                                  {callout.type.replace('_', ' ')}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Bibliography Export Section */}
           <div>
-            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Bibliography Export</h3>
-            <div className="space-y-3">
+            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Bibliography Export</h3>
+            <div className="space-y-4">
               {/* Format Selection and Copy Button */}
               <div className="flex gap-2">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button 
                       variant="outline" 
-                      className="flex-1 bg-[#1e1e1e] border-gray-600 text-white hover:bg-[#333333] justify-between"
+                      className="flex-1 bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white justify-between font-light font-poppins rounded-full transition-all duration-200"
                     >
                       {selectedFormat}
                       <ChevronDown className="w-4 h-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent className="bg-[#2a2a2a] border-gray-600">
+                  <DropdownMenuContent className="bg-[#2a2a2a]/95 backdrop-blur-md border-white/20">
                     {citationFormats.map((format) => (
                       <DropdownMenuItem
                         key={format}
                         onClick={() => setSelectedFormat(format)}
-                        className="text-white hover:bg-[#404040] cursor-pointer"
+                        className="text-white/90 hover:bg-white/10 cursor-pointer font-light font-poppins transition-colors duration-200"
                       >
                         {format}
                       </DropdownMenuItem>
@@ -664,17 +776,17 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                 <Button
                   onClick={handleCopy}
                   variant="outline"
-                  className="bg-[#1e1e1e] border-gray-600 text-white hover:bg-[#333333] px-3"
+                  className="bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white px-4 rounded-full transition-all duration-200"
                 >
                   {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 </Button>
               </div>
 
               {/* Citation Preview */}
-              <div className="bg-black/20 p-4 rounded-lg border border-gray-700/30">
-                <p className="text-xs text-gray-400 mb-2">Preview:</p>
+              <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
+                <p className="text-xs text-white/60 mb-3 font-light font-poppins">Preview:</p>
                 <p 
-                  className="text-sm text-gray-300 font-mono leading-relaxed break-words"
+                  className="text-sm text-white/90 font-mono leading-relaxed break-words font-light"
                   dangerouslySetInnerHTML={{ __html: currentCitation }}
                 />
               </div>

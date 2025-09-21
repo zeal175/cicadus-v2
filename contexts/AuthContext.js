@@ -179,9 +179,31 @@ export function AuthProvider({ children }) {
     // Function to check if we need to refresh the session
     const checkSessionActivity = () => {
       const currentTime = Date.now()
-      if (currentTime - lastActivityTimestamp > 5 * 60 * 1000) {
+      const rememberMe = localStorage.getItem('rememberMe') === 'true'
+      const rememberMeTimestamp = localStorage.getItem('rememberMeTimestamp')
+      
+      // Adjust session check interval based on remember me setting
+      const checkInterval = rememberMe ? 15 * 60 * 1000 : 5 * 60 * 1000 // 15 min vs 5 min
+      
+      if (currentTime - lastActivityTimestamp > checkInterval) {
         init()
         lastActivityTimestamp = currentTime
+      }
+      
+      // If remember me is enabled, check if the session is still valid
+      if (rememberMe && rememberMeTimestamp) {
+        const timeSinceLogin = currentTime - parseInt(rememberMeTimestamp)
+        const maxSessionDuration = 30 * 24 * 60 * 60 * 1000 // 30 days in milliseconds
+        
+        if (timeSinceLogin > maxSessionDuration) {
+          console.log('🕐 Remember me session expired, clearing auth state')
+          sessionStorage.removeItem('cachedUser')
+          localStorage.removeItem('lastHandledUserId')
+          localStorage.removeItem('rememberMe')
+          localStorage.removeItem('rememberMeTimestamp')
+          chatService.clearCache()
+          setUser(null)
+        }
       }
     }
 
@@ -291,7 +313,30 @@ export function AuthProvider({ children }) {
 
   const value = {
     signUp: (data) => supabase.auth.signUp(data),
-    signIn: (data) => supabase.auth.signInWithPassword(data),
+    signIn: async (data) => {
+      const { rememberMe, ...authData } = data;
+      
+      // Configure session duration based on remember me
+      const sessionDuration = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60; // 30 days or 1 day
+      
+      // Set session duration in Supabase client
+      const result = await supabase.auth.signInWithPassword({
+        ...authData,
+        options: {
+          ...authData.options,
+          // Note: Supabase handles session duration through refresh tokens
+          // The rememberMe flag is used for UI state and can be stored locally
+        }
+      });
+      
+      // Store remember me preference locally
+      if (result.data?.session) {
+        localStorage.setItem('rememberMe', rememberMe ? 'true' : 'false');
+        localStorage.setItem('rememberMeTimestamp', Date.now().toString());
+      }
+      
+      return result;
+    },
     signOut: async () => {
       try {
         console.log('🚪 Signing out user...');

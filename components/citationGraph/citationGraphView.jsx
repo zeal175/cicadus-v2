@@ -1,114 +1,457 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, ZoomIn, ZoomOut, Home, Save, FolderOpen, BookmarkPlus, FileText, ArrowLeft, X, Info, ChevronDown } from "lucide-react"
+import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home, X, ChevronDown, FileText, List, Bookmark, StickyNote } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
-import { Dock, DockIcon } from "src/components/magicui/dock"
-import { useAuth } from "@/contexts/AuthContext"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import NoteTakingPanel from "../notes/NoteTakingPanel"
-import { cn } from "@/lib/utils"
+import { Dock, DockIcon } from "src/components/magicui/dock"
 
-export default function CitationGraphView({ citationId, citationData, savedPaperId = null, zoomLevel = 100, onSelectNode, backButton = null, onClose }) {
+const GRID_CONFIG = {
+  baseSize: 40,  // Base grid size in pixels
+  dotSize: 1.5,  // Size of each dot
+  opacity: 0.15  // Dot opacity
+};
+
+// Minimal Reference Item Component
+const ReferenceItem = memo(({ 
+  ref, 
+  isExpanded, 
+  onToggle, 
+  onReferenceClick, 
+  onCalloutClick, 
+  expandedCallouts, 
+  onToggleCallout,
+  getRelationshipColor 
+}) => {
+  const calloutId = `${ref.id}-callout-`
+  
+  return (
+    <div className="reference-item bg-[#1e1e1e] rounded-lg border border-[#404040]/50 overflow-hidden mb-2">
+      {/* Minimal Reference Header */}
+      <div className="p-3 hover:bg-[#404040]/20 transition-colors">
+        <div className="flex items-start justify-between">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-xs font-medium text-[#7AB627]">
+                #{ref.displayIndex}
+              </span>
+              {ref.relationship && (
+                <span className={`text-xs px-2 py-0.5 text-white rounded ${getRelationshipColor(ref.relationship.type)}`}>
+                  {ref.relationship.type?.toUpperCase()}
+                </span>
+              )}
+              {ref.totalCallouts > 0 && (
+                <span className="bg-[#7AB627] text-black text-xs px-2 py-0.5 rounded font-medium">
+                  +{ref.totalCallouts}
+                </span>
+              )}
+              {ref.isGrouped && (
+                <span className="bg-blue-500/20 text-blue-300 text-xs px-2 py-0.5 rounded">
+                  {ref.groupSize} refs
+                </span>
+              )}
+            </div>
+            <h3 
+              className="text-sm font-medium text-white mb-1 line-clamp-2 hover:text-lime-300 transition-colors cursor-pointer"
+              onClick={(e) => {
+                e.stopPropagation()
+                onReferenceClick(ref)
+              }}
+              title="Click to view details"
+            >
+              {ref.title}
+            </h3>
+            <p 
+              className="text-xs text-white/60 hover:text-lime-300 transition-colors cursor-pointer"
+              onClick={(e) => {
+                e.stopPropagation()
+                onReferenceClick(ref)
+              }}
+              title="Click to view details"
+            >
+              {ref.authors} {ref.year ? `(${ref.year})` : ''}
+            </p>
+          </div>
+          {(ref.totalCallouts > 0 || ref.isGrouped) && (
+            <button 
+              className="ml-2 p-1 hover:bg-[#404040]/50 rounded transition-colors"
+              onClick={() => onToggle(ref.id)}
+              title="Toggle details"
+            >
+              <ChevronDown 
+                className={`w-4 h-4 text-white/60 transition-transform duration-200 ${
+                  isExpanded ? 'rotate-180' : ''
+                }`} 
+              />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Content */}
+      {(ref.totalCallouts > 0 || ref.isGrouped) && (
+        <div className={`overflow-hidden transition-all duration-200 ease-in-out ${
+          isExpanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
+        }`}>
+          <div className="px-3 pb-3 border-t border-[#404040]/30">
+            <div className="pt-2">
+              {/* Grouped References */}
+              {ref.isGrouped && (
+                <div className="mb-3">
+                  <div className="text-xs text-white/60 mb-2">
+                    References ({ref.groupSize}):
+                  </div>
+                  <div className="space-y-1 max-h-32 overflow-y-auto invisible-scrollbar">
+                    {ref.references.map((subRef, subIndex) => (
+                      <div 
+                        key={subRef.id} 
+                        className="bg-[#2a2a2a] rounded p-2 cursor-pointer hover:bg-[#404040]/30 transition-colors"
+                        onClick={() => onReferenceClick(subRef)}
+                      >
+                        <div className="text-xs text-white/80">
+                          {subIndex + 1}. {subRef.authors} {subRef.year ? `(${subRef.year})` : ''}
+                        </div>
+                        {subRef.calloutCount > 0 && (
+                          <div className="text-xs text-[#7AB627] mt-1">
+                            {subRef.calloutCount} callout{subRef.calloutCount !== 1 ? 's' : ''}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              
+              {/* Callouts */}
+              {ref.callouts && ref.callouts.length > 0 && (
+                <div className="space-y-2">
+                  {ref.callouts.slice(0, 2).map((callout, calloutIndex) => {
+                    const currentCalloutId = `${calloutId}${calloutIndex}`
+                    const isCalloutExpanded = expandedCallouts.has(currentCalloutId)
+                    const calloutText = callout.text || callout.context || callout.description || 'No callout text available'
+                    
+                    return (
+                      <div key={calloutIndex} className="bg-[#2a2a2a] rounded border border-[#404040]/30 overflow-hidden">
+                        <div 
+                          className="p-2 cursor-pointer hover:bg-[#404040]/20 transition-colors"
+                          onClick={() => {
+                            onToggleCallout(currentCalloutId)
+                            onCalloutClick(callout, ref)
+                          }}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="flex-1 min-w-0">
+                              <div className="text-xs text-white/60 mb-1">
+                                Callout {calloutIndex + 1}
+                              </div>
+                              <div className="text-xs text-white/90 line-clamp-1">
+                                {calloutText}
+                              </div>
+                            </div>
+                            <ChevronDown 
+                              className={`w-3 h-3 text-white/60 transition-transform duration-200 ${
+                                isCalloutExpanded ? 'rotate-180' : ''
+                              }`} 
+                            />
+                          </div>
+                        </div>
+                        
+                        {isCalloutExpanded && (
+                          <div className="px-2 pb-2 border-t border-[#404040]/20">
+                            <div className="pt-2">
+                              <div className="text-xs text-white/90 leading-relaxed">
+                                {calloutText}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {ref.callouts.length > 2 && (
+                    <div className="text-xs text-white/60 text-center py-1">
+                      +{ref.callouts.length - 2} more callouts
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+})
+
+ReferenceItem.displayName = 'ReferenceItem'
+
+export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose }) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [selectedPaper, setSelectedPaper] = useState(null)
+  const [graphWidth, setGraphWidth] = useState(800)
+  const [graphHeight, setGraphHeight] = useState(600)
   const [refreshKey, setRefreshKey] = useState(0)
   const containerRef = useRef(null)
-  
-  // Save/Load functionality state
-  const { user } = useAuth()
-  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
-  const [loadDialogOpen, setLoadDialogOpen] = useState(false)
-  const [savedPapers, setSavedPapers] = useState([])
-  const [saving, setSaving] = useState(false)
-  const [loadingSavedPapers, setLoadingSavedPapers] = useState(false)
-  const [saveForm, setSaveForm] = useState({
-    name: '',
-    description: ''
-  })
-  
-  // Notes functionality state
-  const [showNotesPanel, setShowNotesPanel] = useState(false)
-  
-  // Legend expand state
-  const [legendExpanded, setLegendExpanded] = useState(false)
-  
-  // Paper overview state
-  const [paperOverview, setPaperOverview] = useState(null)
-  const [overviewLoading, setOverviewLoading] = useState(false)
-  const [showDetailedOverview, setShowDetailedOverview] = useState(false)
-  const [aiRecommendation, setAiRecommendation] = useState(null)
-  const [recommendationLoading, setRecommendationLoading] = useState(false)
+  const canvasRef = useRef(null)
+  const [isFullScreen, setIsFullScreen] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [position, setPosition] = useState({ x: 0, y: 0 })
+  const [showReferenceList, setShowReferenceList] = useState(false)
+  const [expandedReferences, setExpandedReferences] = useState(new Set())
+  const [expandedCallouts, setExpandedCallouts] = useState(new Set())
+  const [paperReview, setPaperReview] = useState(null)
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewExpanded, setReviewExpanded] = useState(false)
+  const [savedPapers, setSavedPapers] = useState(new Set())
+  const [showResearchNotes, setShowResearchNotes] = useState(false)
+  const referenceListRef = useRef(null)
+  const [visibleReferencesCount, setVisibleReferencesCount] = useState(20)
 
-  // Memoize process node function to prevent recreation
-  const processNode = useCallback((node, isParent = false, index = 0) => {
+  const drawDotPattern = () => {
+    if (!canvasRef.current || !containerRef.current) return;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    container.getBoundingClientRect();
+    const displayWidth = container.clientWidth;
+    const displayHeight = container.clientHeight;
+    canvas.width = displayWidth * dpr;
+    canvas.height = displayHeight * dpr;
+    canvas.style.width = `${displayWidth}px`;
+    canvas.style.height = `${displayHeight}px`;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(dpr, dpr);
+    const gridSize = GRID_CONFIG.baseSize;
+    const numDotsX = Math.ceil(displayWidth / gridSize) + 2;
+    const numDotsY = Math.ceil(displayHeight / gridSize) + 2;
+    const offsetX = (displayWidth % gridSize) / 2;
+    const offsetY = (displayHeight % gridSize) / 2;
+    ctx.beginPath();
+    for (let x = 0; x < numDotsX; x++) {
+      for (let y = 0; y < numDotsY; y++) {
+        const xPos = Math.round(x * gridSize + offsetX);
+        const yPos = Math.round(y * gridSize + offsetY);
+        ctx.moveTo(xPos, yPos);
+        ctx.arc(xPos, yPos, GRID_CONFIG.dotSize, 0, Math.PI * 2);
+      }
+    }
+    ctx.fillStyle = `rgba(255, 255, 255, ${GRID_CONFIG.opacity})`;
+    ctx.fill();
+  };
+
+  // Generate AI-powered paper review with specific topic analysis
+  const generatePaperReview = useCallback(async (data) => {
+    if (!data) return
+
+    setReviewLoading(true)
+    try {
+      // Prepare comprehensive paper content for AI analysis
+      const paperContent = {
+        title: data.title || '',
+        abstract: data.abstract || '',
+        authors: data.authors || [],
+        year: data.year || '',
+        citations: data.citations || 0,
+        // Include citation relationships for context
+        citationTypes: data.children?.map(child => child.relationship?.type).filter(Boolean) || [],
+        citationDescriptions: data.children?.map(child => child.relationship?.description).filter(Boolean) || [],
+        // Include any additional metadata
+        url: data.url || '',
+        doi: data.doi || '',
+        // Include PDF content if available
+        pdfContent: rawTreeData?.pdfContent || null,
+        filename: rawTreeData?.filename || null
+      }
+
+      console.log('🔍 Paper review debug info:', {
+        hasRawTreeData: !!rawTreeData,
+        hasPdfContent: !!rawTreeData?.pdfContent,
+        pdfContentLength: rawTreeData?.pdfContent?.length || 0,
+        rawTreeDataKeys: rawTreeData ? Object.keys(rawTreeData) : [],
+        filename: rawTreeData?.filename,
+        pdfContentPreview: rawTreeData?.pdfContent?.substring(0, 100) || 'No content'
+      })
+
+      console.log("🔍 Generating paper review for:", paperContent.title)
+      console.log("🔍 Paper content being sent to API:", {
+        title: paperContent.title,
+        hasPdfContent: !!paperContent.pdfContent,
+        pdfContentLength: paperContent.pdfContent?.length || 0,
+        filename: paperContent.filename
+      })
+
+      // Call AI API for comprehensive paper analysis
+      const response = await fetch('/api/generate-paper-recommendation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...paperContent,
+          analysisType: 'paper_review', // Specify this is for paper review
+          requestType: 'comprehensive_analysis'
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to generate paper review')
+      }
+
+      const result = await response.json()
+      setPaperReview(result.recommendation || result.review)
+      // Auto-expand the review when first loaded
+      setReviewExpanded(true)
+    } catch (error) {
+      console.error('Error generating paper review:', error)
+      // Fallback to basic analysis
+      const fallbackReview = generateFallbackReview(data)
+      setPaperReview(fallbackReview)
+    } finally {
+      setReviewLoading(false)
+    }
+  }, [rawTreeData])
+
+  // Fallback review generation when AI fails
+  const generateFallbackReview = useCallback((data) => {
+    if (!data) return "Unable to generate paper review."
+
+    const citationTypes = data.children?.map(child => child.relationship?.type).filter(Boolean) || []
+    const typeCounts = citationTypes.reduce((acc, type) => {
+      acc[type] = (acc[type] || 0) + 1
+      return acc
+    }, {})
+
+    const mainTypes = Object.entries(typeCounts)
+      .sort(([,a], [,b]) => b - a)
+      .slice(0, 3)
+      .map(([type]) => type)
+
+    return `**Key Claims:** <span class="text-[#7AB627] font-medium">Research findings in ${data.title?.split(' ').slice(0, 3).join(' ') || 'this field'}</span> | **Topics:** <span class="text-[#7AB627] font-medium">${mainTypes.slice(0, 2).join(', ')}</span> | **Research Headstart:** <span class="text-[#7AB627] font-medium">Review ${data.children?.length || 0} citations for context</span>`
+  }, [])
+
+
+  useEffect(() => {
+    if (containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      setGraphWidth(rect.width);
+      setGraphHeight(rect.height);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        setGraphWidth(width);
+        setGraphHeight(height);
+        requestAnimationFrame(() => drawDotPattern());
+      }
+    });
+    resizeObserver.observe(containerRef.current);
+    return () => resizeObserver.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => drawDotPattern(), 50);
+    return () => clearTimeout(timer);
+  }, [graphWidth, graphHeight, isFullScreen]);
+
+  useEffect(() => {
+    if (!citationId) return
+    setData(null)
+    setRawTreeData(null)
+    setError(null)
+    setSelectedPaper(null)
+    setPaperRecommendation(null)
+    setRefreshKey((prev) => prev + 1)
+  }, [citationId])
+
+  useEffect(() => {
+    if (citationData) {
+      setRawTreeData(citationData)
+      processData(citationData)
+    }
+  }, [citationData, refreshKey])
+
+  useEffect(() => {
+    if (!citationId || citationData) return
+    fetchData()
+  }, [citationId, refreshKey])
+
+  useEffect(() => {
+    if (citationData?.tree) {
+      setData(citationData.tree)
+    }
+  }, [citationData])
+
+  const processNode = (node, isParent = false, index = 0) => {
     if (!node || typeof node !== "object") return null
-
     const meta = node.metadata || {}
     const actual = { ...meta, ...node }
-
-    // Handle potentially nested relationship object
     const relationshipData = actual.relationship?.relationship || actual.relationship;
-
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
     const title = actual.title || id || "Untitled Paper"
-
-    console.log(`🔍 DEBUG: Processing node (isParent: ${isParent}):`, {
-      id: id,
-      title: title,
-      authors: actual.authors,
-      abstract: actual.abstract ? actual.abstract.substring(0, 50) + "..." : "No abstract",
-      year: actual.year,
-      url: actual.url,
-      hasMetadata: !!meta,
-      originalNode: Object.keys(node)
-    });
-
+    
+    // Process authors data
+    
+    // Extract authors with fallback logic
+    let authors = actual.authors || [];
+    
+    // If authors is not an array or is empty, try to extract from title
+    if (!Array.isArray(authors) || authors.length === 0) {
+      // Try to extract authors from title (common patterns)
+      const titleMatch = title.match(/^([^,]+(?:,\s*[^,]+)*?)\s*[\(\[]/);
+      if (titleMatch) {
+        const extractedAuthors = titleMatch[1].split(',').map(author => author.trim());
+        if (extractedAuthors.length > 0 && extractedAuthors[0] !== title) {
+          authors = extractedAuthors;
+        }
+      }
+    }
+    
+    // If still no authors, try to extract from metadata or other fields
+    if (!Array.isArray(authors) || authors.length === 0) {
+      // Check if there are authors in metadata
+      if (meta.authors && Array.isArray(meta.authors)) {
+        authors = meta.authors;
+      } else if (meta.author && typeof meta.author === 'string') {
+        authors = [meta.author];
+      } else if (actual.author && typeof actual.author === 'string') {
+        authors = [actual.author];
+      }
+    }
+    
     return {
       id,
       title,
-      authors: actual.authors || [],
+      authors: authors,
       abstract: actual.abstract || "No abstract available",
       citations: actual.citations ?? 0,
       year: actual.year || "",
       url: actual.url || "#",
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
-      context: actual.context || null, // Include context data
+      context: actual.context || null,
       isParent,
       index,
     }
-  }, []);
+  }
 
-  // Memoize data processing to prevent unnecessary recalculations
-  const processData = useCallback((rawInput) => {
+  const processData = (rawInput) => {
     try {
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
-      
-      console.log("🔍 DEBUG: Processing raw input data:", {
-        hasTree: !!tree,
-        treeKeys: tree ? Object.keys(tree) : [],
-        treeTitle: tree?.title,
-        treeAuthors: tree?.authors,
-        treeAbstract: tree?.abstract ? tree.abstract.substring(0, 50) + "..." : "No abstract",
-        hasChildren: !!tree?.children,
-        childrenCount: tree?.children?.length || 0
-      });
-      
       const parentNode = processNode(tree, true)
       const children = Array.isArray(tree.children) ? tree.children : []
-
       const childNodes = children.map((c, i) => {
         const nodeWithRelationship = { ...c };
         if (relationships[c.id]) {
@@ -116,19 +459,16 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         }
         return processNode(nodeWithRelationship, false, i)
       }).filter(Boolean)
-
       const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
-
-      const links = uniqueNodes
-        .filter(node => node.id !== parentNode.id)
-        .map((child) => ({
-          source: parentNode.id,
-          target: child.id,
-          type: child.relationship?.type || "unknown",
-          description: child.relationship?.description || "No relationship specified",
-        }))
-
-      return {
+      const links = childNodes.map((child) => ({
+        source: parentNode.id,
+        target: child.id,
+        type: child.relationship?.type,
+        description: child.relationship?.description,
+      }))
+      
+      
+      const processedData = {
         id: parentNode.id,
         title: parentNode.title,
         year: parentNode.year,
@@ -140,254 +480,21 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
         links,
         children: childNodes,
       }
-    } catch (err) {
-      console.error("❌ Error processing citation data:", err)
-      throw err
-    }
-  }, [processNode]);
-
-  // Memoize processed data to prevent unnecessary recalculations
-  const processedData = useMemo(() => {
-    if (!rawTreeData) return null
-    try {
-      return processData(rawTreeData)
-    } catch (err) {
-      setError(`Error processing citation data: ${err.message}`)
-      return null
-    }
-  }, [rawTreeData, processData])
-
-  // Generate paper overview based on citation categories and topics
-  const generatePaperOverview = useCallback((data) => {
-    if (!data || !data.children) return null
-
-    const children = data.children || []
-    
-    // Count citation categories
-    const categoryCounts = {}
-    const topics = new Set()
-    
-    children.forEach(child => {
-      const relationship = child.relationship
-      if (relationship && relationship.type) {
-        const category = relationship.type.toLowerCase()
-        categoryCounts[category] = (categoryCounts[category] || 0) + 1
-      }
-    })
-    
-    // Extract topics from paper content (abstract, title, etc.)
-    const paperContent = [
-      data.title || '',
-      data.abstract || '',
-      // Add any other paper metadata that might contain topic information
-    ].join(' ').toLowerCase()
-    
-    // Enhanced topic keywords with more comprehensive coverage
-    const topicKeywords = [
-      // AI/ML Core
-      'machine learning', 'deep learning', 'neural networks', 'ai', 'artificial intelligence',
-      'natural language processing', 'nlp', 'computer vision', 'reinforcement learning',
-      'data mining', 'statistics', 'optimization', 'algorithms', 'classification',
-      'regression', 'clustering', 'feature extraction', 'dimensionality reduction',
-      'supervised learning', 'unsupervised learning', 'semi-supervised learning',
-      'transfer learning', 'federated learning', 'adversarial', 'generative models',
-      'transformer', 'attention mechanism', 'cnn', 'rnn', 'lstm', 'gan', 'bert',
-      'gpt', 'llm', 'large language model', 'multimodal', 'embeddings', 'vector',
-      'similarity', 'recommendation', 'search', 'ranking', 'information retrieval',
-      'knowledge graph', 'ontology', 'semantic', 'sentiment analysis', 'text mining',
-      'image processing', 'object detection', 'segmentation', 'recognition',
       
-      // Technology & Systems
-      'robotics', 'autonomous', 'planning', 'control', 'navigation', 'manipulation',
-      'blockchain', 'cryptocurrency', 'distributed', 'consensus', 'smart contracts',
-      'cybersecurity', 'privacy', 'encryption', 'authentication', 'authorization',
-      'cloud computing', 'edge computing', 'distributed systems', 'microservices',
-      'databases', 'nosql', 'sql', 'data warehouse', 'etl', 'analytics', 'visualization',
-      'business intelligence', 'dashboard', 'reporting', 'kpi', 'metrics',
-      
-      // Legal & Regulatory
-      'legal', 'law', 'regulation', 'compliance', 'intellectual property', 'patent',
-      'competition', 'antitrust', 'frand', 'standard essential patent', 'sep',
-      'telecommunications', '5g', 'iot', 'internet of things', 'wireless', 'mobile',
-      
-      // Business & Economics
-      'economics', 'market', 'business', 'finance', 'investment', 'valuation',
-      'pricing', 'monetization', 'revenue', 'profit', 'cost', 'efficiency',
-      
-      // Healthcare & Life Sciences
-      'healthcare', 'medical', 'clinical', 'pharmaceutical', 'drug', 'therapy',
-      'biomedical', 'genomics', 'proteomics', 'bioinformatics', 'drug discovery',
-      
-      // Education & Learning
-      'education', 'learning', 'pedagogy', 'curriculum', 'assessment', 'evaluation',
-      'e-learning', 'online learning', 'adaptive learning', 'personalized learning',
-      
-      // Environment & Sustainability
-      'environment', 'sustainability', 'climate', 'energy', 'renewable', 'carbon',
-      'green technology', 'clean energy', 'carbon footprint', 'environmental impact',
-      
-      // Social Sciences
-      'social', 'society', 'community', 'demographics', 'psychology', 'behavior',
-      'social media', 'social networks', 'human behavior', 'user experience',
-      
-      // Governance & Policy
-      'ethics', 'morality', 'governance', 'policy', 'public', 'government',
-      'regulatory', 'compliance', 'standards', 'frameworks', 'guidelines',
-      
-      // Domain-Specific Terms
-      'audio', 'sound', 'speech', 'music', 'acoustic', 'audio processing',
-      'video', 'multimedia', 'streaming', 'compression', 'encoding',
-      'sensor', 'iot', 'wearable', 'mobile', 'ubiquitous', 'pervasive',
-      'quantum', 'quantum computing', 'quantum machine learning', 'quantum algorithms',
-      'bioinformatics', 'computational biology', 'systems biology', 'synthetic biology'
-    ]
-    
-    // Extract topics from paper content
-    topicKeywords.forEach(keyword => {
-      if (paperContent.includes(keyword)) {
-        topics.add(keyword)
-      }
-    })
-    
-    // Also extract topics from citation descriptions for additional context
-    children.forEach(child => {
-      const relationship = child.relationship
-      if (relationship && relationship.description) {
-        const description = relationship.description.toLowerCase()
-        topicKeywords.forEach(keyword => {
-          if (description.includes(keyword)) {
-            topics.add(keyword)
-          }
-        })
-      }
-    })
-    
-    // Determine paper type based on category distribution
-    const totalCitations = children.length
-    const backgroundCount = categoryCounts.background || 0
-    const methodologyCount = categoryCounts.methodology || 0
-    const applicationCount = categoryCounts.application || 0
-    const critiqueCount = categoryCounts.critique || 0
-    const comparisonCount = categoryCounts.comparison || 0
-    
-    let paperType = 'General'
-    let paperFocus = []
-    
-    if (methodologyCount / totalCitations > 0.4) {
-      paperType = 'Methodology-heavy'
-      paperFocus.push('methodology')
-    }
-    if (backgroundCount / totalCitations > 0.3) {
-      paperType = 'Background-heavy'
-      paperFocus.push('background')
-    }
-    if (applicationCount / totalCitations > 0.3) {
-      paperType = 'Application-heavy'
-      paperFocus.push('application')
-    }
-    if (critiqueCount / totalCitations > 0.3) {
-      paperType = 'Critique-heavy'
-      paperFocus.push('critique')
-    }
-    if (comparisonCount / totalCitations > 0.3) {
-      paperType = 'Comparison-heavy'
-      paperFocus.push('comparison')
-    }
-    
-    // If multiple focuses, create combined description
-    if (paperFocus.length > 1) {
-      paperType = `${paperFocus.join(' + ')}-heavy`
-    }
-    
-    return {
-      paperType,
-      categoryCounts,
-      totalCitations,
-      topics: Array.from(topics).slice(0, 12), // Top 12 topics from paper content
-      focusAreas: paperFocus
-    }
-  }, [])
-
-  // Generate AI-powered paper recommendation using Gemini
-  const generateSpecificRecommendation = useCallback(async (overview, data) => {
-    if (!overview || !data) return "Unable to generate recommendation."
-
-    try {
-      // Prepare paper content for AI analysis
-      const paperContent = {
-        title: data.title || '',
-        abstract: data.abstract || '',
-        topics: overview.topics.slice(0, 8),
-        focusAreas: overview.focusAreas,
-        citationCount: overview.totalCitations,
-        categories: overview.categoryCounts
-      }
-
-      // Call Gemini API for intelligent recommendation
-      const response = await fetch('/api/generate-paper-recommendation', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(paperContent)
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to generate AI recommendation')
-      }
-
-      const result = await response.json()
-      return {
-        recommendation: <span dangerouslySetInnerHTML={{ __html: result.recommendation }} />,
-        conclusion: result.conclusion ? <span dangerouslySetInnerHTML={{ __html: result.conclusion }} /> : null
-      }
-    } catch (error) {
-      console.error('Error generating AI recommendation:', error)
-      // Fallback to simple recommendation
-      return `This paper covers <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 2).join(' and ')}</span> with a focus on <span class="text-[#7AB627] font-medium">${overview.focusAreas[0] || 'research'}</span>. If you're interested in <span class="text-[#7AB627] font-medium">${overview.topics.slice(0, 3).join(', ')}</span>, this paper offers valuable insights.`
-    }
-  }, [])
-
-  // Generate AI recommendation
-  const generateAiRecommendation = useCallback(async (overview, data) => {
-    if (!overview || !data) return
-
-    setRecommendationLoading(true)
-    try {
-      const result = await generateSpecificRecommendation(overview, data)
-      if (typeof result === 'object' && result.recommendation) {
-        setAiRecommendation(result.recommendation)
-      } else {
-        // Fallback case
-        setAiRecommendation(result)
-      }
-    } catch (error) {
-      console.error('Error generating AI recommendation:', error)
-      setAiRecommendation(null)
-    } finally {
-      setRecommendationLoading(false)
-    }
-  }, [generateSpecificRecommendation])
-
-  // Update data when processed data changes
-  useEffect(() => {
-    if (processedData) {
       setData(processedData)
-      setSelectedPaper(processedData.nodes[0]) // Select parent node
+      setSelectedPaper(parentNode)
       setLoading(false)
       
-      // Generate paper overview
-      const overview = generatePaperOverview(processedData)
-      setPaperOverview(overview)
-      
-      // Generate AI recommendation
-      if (overview && processedData) {
-        generateAiRecommendation(overview, processedData)
-      }
+      // Generate AI paper review
+      // generatePaperReview(processedData) // Commented out for now
+    } catch (err) {
+      console.error("❌ Error processing citation data:", err)
+      setError(`Error processing citation data: ${err.message}`)
+      setLoading(false)
     }
-  }, [processedData, generatePaperOverview, generateAiRecommendation])
+  }
 
-  const fetchData = useCallback(async (forceRefresh = false) => {
+  const fetchData = async (forceRefresh = false) => {
     if (!citationId) return
     setLoading(true)
     setError(null)
@@ -395,67 +502,47 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
       const url = forceRefresh
         ? `/api/citations/semantic?id=${citationId}&refresh=true`
         : `/api/citations/semantic?id=${citationId}`
-
       const res = await fetch(url)
       if (!res.ok) throw new Error(await res.text())
       const raw = await res.json()
       if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
       setRawTreeData(raw)
+      processData(raw)
     } catch (err) {
       setError(`Failed to load citation data: ${err.message}`)
       setLoading(false)
     }
-  }, [citationId]);
+  }
 
-  // Reset state when citation ID changes
-  useEffect(() => {
-    if (!citationId) return
-    console.log("🔁 Citation ID changed:", citationId)
-    setData(null)
-    setRawTreeData(null)
-    setError(null)
-    setSelectedPaper(null)
-    setRefreshKey((prev) => prev + 1)
-  }, [citationId])
-
-  // Process injected citation data
-  useEffect(() => {
-    if (citationData) {
-      console.log("📥 Processing injected citationData...", citationData)
-      setRawTreeData(citationData)
-    }
-  }, [citationData, refreshKey])
-
-  // Fetch data when needed
-  useEffect(() => {
-    if (!citationId || citationData) return
-    fetchData()
-  }, [citationId, citationData, refreshKey, fetchData])
-
-  const handleNodeClick = useCallback((node) => {
+  const handleNodeClick = (node) => {
     if (!node || !node.id) {
       console.error("Invalid node data received in handleNodeClick:", node)
       return
     }
-    const nodeData = data?.nodes.find((n) => n.id === node.id);
-    const selectedNode = nodeData || node
-    setSelectedPaper(selectedNode);
-    if (onSelectNode) onSelectNode(selectedNode);
-  }, [data, onSelectNode])
+    const nodeData = data.nodes.find((n) => n.id === node.id);
+    if (nodeData) {
+      setSelectedPaper(nodeData);
+      if (onSelectNode) onSelectNode(nodeData);
+      
+    } else {
+      setSelectedPaper(node);
+      if (onSelectNode) onSelectNode(node);
+      
+    }
+  }
 
-  const handleRefresh = useCallback(async () => {
+  const handleRefresh = async () => {
     setLoading(true);
     setError(null);
     try {
       const response = await fetch(`/api/citations/semantic?id=${citationId}&refresh=true`);
-      if (!response.ok) {
-        throw new Error(`API Error: ${response.status} ${await response.text()}`);
-      }
+      if (!response.ok) throw new Error(`API Error: ${response.status} ${await response.text()}`);
       const newData = await response.json();
-
       if (newData) {
         setRawTreeData(newData);
+        processData(newData);
         setRefreshKey((prev) => prev + 1);
+        setTimeout(() => drawDotPattern(), 100);
       } else {
         setError("No citation data available after refresh.");
       }
@@ -465,592 +552,579 @@ export default function CitationGraphView({ citationId, citationData, savedPaper
     } finally {
       setLoading(false);
     }
-  }, [citationId]);
+  };
 
-  const closeSidebar = useCallback(() => {
+  const closeSidebar = () => {
     setSelectedPaper(null)
+  }
+
+  // Toggle reference list visibility
+  const toggleReferenceList = useCallback(() => {
+    setShowReferenceList(prev => !prev)
   }, [])
 
-  // Save/Load functionality
-  const loadSavedPapers = useCallback(async () => {
-    if (!user) return;
-    
-    setLoadingSavedPapers(true);
-    try {
-      const response = await fetch('/api/saved-papers');
-      if (!response.ok) {
-        throw new Error('Failed to fetch saved papers');
+  // Toggle individual reference accordion
+  const toggleReference = useCallback((referenceId) => {
+    setExpandedReferences(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(referenceId)) {
+        newSet.delete(referenceId)
+      } else {
+        newSet.add(referenceId)
       }
-      const result = await response.json();
-      setSavedPapers(result.papers || []);
-    } catch (err) {
-      console.error('Error loading saved papers:', err);
-      setError('Failed to load saved papers');
-    } finally {
-      setLoadingSavedPapers(false);
-    }
-  }, [user]);
+      return newSet
+    })
+  }, [])
 
+  // Toggle callout expansion
+  const toggleCallout = useCallback((calloutId) => {
+    setExpandedCallouts(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(calloutId)) {
+        newSet.delete(calloutId)
+      } else {
+        newSet.add(calloutId)
+      }
+      return newSet
+    })
+  }, [])
+
+  // Handle clicking on a reference to open PaperDetailsSidebar
+  const handleReferenceClick = useCallback((reference) => {
+    console.log("🔍 Reference clicked:", reference)
+    setSelectedPaper(reference)
+  }, [])
+
+  // Handle clicking on a callout to open PaperDetailsSidebar
+  const handleCalloutClick = useCallback((callout, parentReference) => {
+    console.log("🔍 Callout clicked:", callout, "from reference:", parentReference)
+    // Create a paper object from the callout data
+    const calloutPaper = {
+      id: callout.id || `${parentReference.id}-callout-${callout.citationMarker || 'unknown'}`,
+      title: callout.title || parentReference.title,
+      authors: callout.authors || parentReference.authors,
+      year: callout.year || parentReference.year,
+      abstract: callout.abstract || callout.text || callout.context || callout.description,
+      url: callout.url || parentReference.url,
+      doi: callout.doi || parentReference.doi,
+      relationship: callout.relationship || parentReference.relationship,
+      callouts: [callout], // Show this specific callout
+      isCallout: true,
+      parentReference: parentReference
+    }
+    setSelectedPaper(calloutPaper)
+  }, [])
+
+  // Get relationship color
+  const getRelationshipColor = (relationshipType) => {
+    const colors = {
+      background: "bg-blue-500",
+      methodology: "bg-purple-500", 
+      comparison: "bg-amber-500",
+      builds_upon: "bg-emerald-500",
+      critique: "bg-red-500",
+      application: "bg-lime-500",
+      unknown: "bg-gray-500",
+    }
+    return colors[relationshipType?.toLowerCase()] || colors.unknown
+  }
+
+  // Process references for the accordion list with title grouping
+  const processedReferences = useMemo(() => {
+    if (!data || !data.children) return []
+    
+    // Filter to only show actual references (papers), not individual callouts
+    const references = data.children
+      .filter(child => {
+        // Only include if it's a proper reference with title and not just a callout
+        // Also exclude the parent paper (isParent = true)
+        return child.title && 
+               child.title !== 'Untitled' && 
+               !child.isParent && 
+               !child.isCallout &&
+               child.relationship // Must have a relationship to be a valid reference
+      })
+      .map((child, index) => {
+        const callouts = child.callouts || []
+        const authors = Array.isArray(child.authors) ? child.authors : (child.authors ? [child.authors] : [])
+        const authorsString = authors.length > 0 ? authors.join(', ') : 'Unknown Authors'
+        
+        return {
+          id: child.id || `ref-${index}`,
+          title: child.title || 'Untitled',
+          authors: authorsString,
+          year: child.year || '',
+          relationship: child.relationship,
+          callouts: callouts,
+          calloutCount: callouts.length
+        }
+      })
+    
+    // Group references by title (case-insensitive, trimmed) - optimized
+    const groupedReferences = references.reduce((groups, ref) => {
+      const normalizedTitle = ref.title.toLowerCase().trim()
+      
+      if (!groups[normalizedTitle]) {
+        groups[normalizedTitle] = {
+          id: ref.id,
+          title: ref.title,
+          authors: ref.authors,
+          year: ref.year,
+          relationship: ref.relationship,
+          references: [],
+          totalCallouts: 0,
+          callouts: []
+        }
+      }
+      
+      // Add this reference to the group
+      groups[normalizedTitle].references.push(ref)
+      groups[normalizedTitle].totalCallouts += ref.calloutCount
+      groups[normalizedTitle].callouts.push(...ref.callouts)
+      
+      return groups
+    }, {})
+    
+    // Convert grouped object to array and sort by total callouts (descending)
+    return Object.values(groupedReferences)
+      .sort((a, b) => b.totalCallouts - a.totalCallouts)
+      .map((group, index) => ({
+        ...group,
+        displayIndex: index + 1,
+        isGrouped: group.references.length > 1,
+        groupSize: group.references.length
+      }))
+  }, [data])
+
+  const toggleFullScreen = () => {
+    if (!document.fullscreenElement) {
+      if (containerRef.current.requestFullscreen) {
+        containerRef.current.requestFullscreen().catch(err => {
+          console.error(`Error attempting to enable fullscreen: ${err.message}`)
+        })
+      }
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen()
+    }
+  }
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const isFullScreenNow = !!document.fullscreenElement;
+      setIsFullScreen(isFullScreenNow);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (containerRef.current) {
+            const rect = containerRef.current.getBoundingClientRect();
+            setGraphWidth(rect.width);
+            setGraphHeight(rect.height);
+            drawDotPattern();
+          }
+        });
+      });
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const handleZoom = (delta) => {
+    setZoom(prev => {
+      const newZoom = prev + delta;
+      return Math.min(Math.max(0.5, newZoom), 2);
+    });
+  };
+
+  const handleReset = () => {
+    setZoom(1);
+    setPosition({ x: 0, y: 0 });
+    drawDotPattern();
+  };
+
+  // Handle saving paper
   const handleSavePaper = useCallback(async () => {
-    if (!user) {
-      setError('Authentication required to save papers');
-      return;
-    }
-
-    if (!data || !rawTreeData) {
-      setError('No citation data to save');
-      return;
-    }
-
-    if (!saveForm.name.trim()) {
-      setError('Please enter a name for the saved paper');
-      return;
-    }
-
-    setSaving(true);
+    if (!data) return;
+    
     try {
+      const paperData = {
+        id: data.id,
+        title: data.title,
+        authors: data.authors,
+        year: data.year,
+        abstract: data.abstract,
+        url: data.url,
+        savedAt: new Date().toISOString()
+      };
+
       const response = await fetch('/api/saved-papers', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          name: saveForm.name.trim(),
-          description: saveForm.description.trim() || null,
-          citation_tree: rawTreeData,
-          root_paper_id: citationId
-        }),
+        body: JSON.stringify(paperData)
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to save paper');
+      if (response.ok) {
+        setSavedPapers(prev => new Set([...prev, data.id]));
+        console.log('✅ Paper saved successfully');
+      } else {
+        console.error('❌ Failed to save paper');
       }
-
-      const result = await response.json();
-      console.log('✅ Paper saved successfully:', result);
-      
-      setSaveDialogOpen(false);
-      setSaveForm({ name: '', description: '' });
-      await loadSavedPapers();
-      setError(null);
-    } catch (err) {
-      console.error('Error saving paper:', err);
-      setError(err.message);
-    } finally {
-      setSaving(false);
+    } catch (error) {
+      console.error('❌ Error saving paper:', error);
     }
-  }, [user, data, rawTreeData, saveForm, citationId, loadSavedPapers]);
+  }, [data]);
 
-  const handleLoadPaper = useCallback(async (savedPaper) => {
-    try {
-      if (savedPaper.citation_tree) {
-        console.log('📥 Loading saved paper:', savedPaper.name);
-        setRawTreeData(savedPaper.citation_tree);
-        setLoadDialogOpen(false);
-        setRefreshKey((prev) => prev + 1);
-      }
-    } catch (err) {
-      console.error('Error loading saved paper:', err);
-      setError('Failed to load saved paper');
-    }
+  // Handle research notes toggle
+  const handleResearchNotes = useCallback(() => {
+    setShowResearchNotes(prev => !prev);
   }, []);
 
-  const handleDeleteSavedPaper = useCallback(async (paperId) => {
-    if (!user) return;
+  // Handle note creation from research notes panel
+  const handleNoteCreated = useCallback((savedNote) => {
+    console.log('Research note created:', savedNote);
+    // The NoteTakingPanel handles its own state management
+    // This callback can be used for additional actions if needed
+  }, []);
 
-    try {
-      const response = await fetch(`/api/saved-papers?id=${paperId}`, {
-        method: 'DELETE',
-      });
+  // Disable virtual scrolling for now due to overlap issues
+  const shouldUseVirtualScrolling = false;
 
-      if (!response.ok) {
-        throw new Error('Failed to delete paper');
-      }
+  // Pagination for large lists
+  const paginatedReferences = useMemo(() => {
+    return processedReferences.slice(0, visibleReferencesCount)
+  }, [processedReferences, visibleReferencesCount])
 
-      await loadSavedPapers();
-    } catch (err) {
-      console.error('Error deleting saved paper:', err);
-      setError('Failed to delete saved paper');
-    }
-  }, [user, loadSavedPapers]);
+  const hasMoreReferences = processedReferences.length > visibleReferencesCount
 
-  // Load saved papers when component mounts or user changes
-  useEffect(() => {
-    if (user) {
-      loadSavedPapers();
-    }
-  }, [user, loadSavedPapers]);
+  const loadMoreReferences = useCallback(() => {
+    setVisibleReferencesCount(prev => Math.min(prev + 20, processedReferences.length))
+  }, [processedReferences.length])
 
-  // Auto-populate save form with current paper title
-  useEffect(() => {
-    if (data?.title && saveDialogOpen) {
-      setSaveForm(prev => ({
-        ...prev,
-        name: prev.name || `${data.title}`,
-      }));
-    }
-  }, [data?.title, saveDialogOpen]);
+  // React Virtual setup for reference list (only for very large lists)
+  const virtualizer = useVirtualizer({
+    count: processedReferences.length,
+    getScrollElement: () => referenceListRef.current,
+    estimateSize: () => 100, // Fixed height estimation for stability
+    overscan: 5,
+  })
+
+  // Memoize virtual items for better performance
+  const virtualItems = useMemo(() => {
+    if (!shouldUseVirtualScrolling) return []
+    return virtualizer.getVirtualItems()
+  }, [virtualizer, shouldUseVirtualScrolling])
 
   return (
-    <div 
-      className={cn(
-        "relative w-full h-screen bg-[#1e1e1e] transition-all duration-300",
-        showNotesPanel && "pl-96",
-        selectedPaper && "pr-96"
-      )}
-      ref={containerRef}
-    >
+    <>
       <style jsx>{`
-        @keyframes fadeInUp {
-          from {
-            opacity: 0;
-            transform: translateY(20px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
+        .invisible-scrollbar {
+          scrollbar-width: none; /* Firefox */
+          -ms-overflow-style: none; /* Internet Explorer 10+ */
+        }
+        .invisible-scrollbar::-webkit-scrollbar {
+          display: none; /* WebKit */
+        }
+        .reference-item {
+          position: relative;
+          z-index: 1;
+          margin-bottom: 8px;
+        }
+        .reference-item:last-child {
+          margin-bottom: 0;
         }
       `}</style>
-      {/* Back Button */}
-      {backButton && backButton.show && !showNotesPanel && (
-        <div className="absolute top-4 left-4 z-50">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={backButton.onClick}
-            className="text-white/90 hover:text-white hover:bg-[#2A2A2A]/80 transition-all duration-200 rounded-lg px-4 py-2 border border-transparent"
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            {backButton.text}
-          </Button>
-        </div>
-      )}
-      
-      {/* Title with Beta Info Icon */}
-      <div className={cn(
-        "absolute top-4 z-20 transition-all duration-300",
-        showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
-      )}>
-        <div className="flex items-center">
+    <div 
+      className={`flex relative ${
+        isFullScreen 
+          ? 'fixed inset-0 w-screen h-screen z-50' 
+          : 'h-full w-full'
+      } bg-[#1e1e1e]`}
+    >
+      <div className="flex-1 h-full relative" ref={containerRef}>
+        <canvas 
+          ref={canvasRef} 
+          className="absolute inset-0 w-full h-full"
+          style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', zIndex: 1 }}
+        />
+        <div className="absolute top-4 left-4 z-20">
           <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
             {data?.title || "Untitled"}
           </div>
-          <div className="ml-3">
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Info className="w-4 h-4 text-amber-400 hover:text-amber-300 transition-colors cursor-help" />
-                </TooltipTrigger>
-                <TooltipContent side="right" className="bg-[#2a2a2a] border-[#404040] text-white max-w-xs">
-                  <div className="text-sm text-white/80">
-                    <span className="font-medium text-amber-400">Cicadus is in Beta</span> - Results may vary from actual paper content
-                  </div>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-        </div>
-      </div>
-
-      {/* Paper Overview */}
-      {paperOverview && (
-        <div className={cn(
-          "absolute top-16 z-20 transition-all duration-300 max-w-2xl",
-          showNotesPanel ? "left-[460px]" : (backButton && backButton.show ? "left-20" : "left-16")
-        )}>
-          <div className="bg-[#2a2a2a] rounded-lg px-4 py-3 text-white shadow-lg border border-[#404040]">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 bg-[#7AB627] rounded-full"></div>
-                <span className="text-sm font-medium text-[#7AB627]">Paper Overview</span>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowDetailedOverview(!showDetailedOverview)}
-                className="text-white/60 hover:text-white hover:bg-[#404040] p-1 h-6 w-6 transition-all duration-200 ease-in-out transform hover:scale-110"
-              >
-                <span className="transition-transform duration-200 ease-in-out">
-                  {showDetailedOverview ? '−' : '+'}
-                </span>
-              </Button>
-            </div>
-            
-            {/* Paper Type */}
-            <div className="mb-3 transition-all duration-300 ease-in-out">
-              <span className="text-sm text-white/80 transition-opacity duration-300">This is a </span>
-              <span className="text-sm font-semibold text-[#7AB627] transition-all duration-300 ease-in-out">{paperOverview.paperType}</span>
-              <span className="text-sm text-white/80 transition-opacity duration-300"> paper with {paperOverview.totalCitations} Callouts </span>
-            </div>
-            
-            {/* Detailed Overview */}
-            <div className={cn(
-              "overflow-hidden transition-all duration-300 ease-in-out",
-              showDetailedOverview ? "max-h-[800px] opacity-100" : "max-h-0 opacity-0"
-            )}>
-              <div className="mt-3 pt-3 border-t border-[#404040]">
-                {/* Key Topics */}
-                {paperOverview.topics.length > 0 && (
-                  <div className="mb-3 transition-all duration-500 ease-out">
-                    <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Key Topics:</div>
-                    <div className="flex flex-wrap gap-1">
-                      {paperOverview.topics.map((topic, index) => (
-                        <span 
-                          key={index}
-                          className="px-2 py-1 bg-[#404040] rounded text-xs text-white/90 hover:bg-[#505050] transition-all duration-200 ease-in-out cursor-default transform hover:scale-105"
-                          title={topic}
-                          style={{
-                            animationDelay: `${index * 50}ms`,
-                            animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
-                          }}
-                        >
-                          {topic}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                
-                {/* Category Breakdown */}
-                <div className="mb-3 transition-all duration-500 ease-out">
-                  <div className="text-xs text-white/60 mb-1 transition-opacity duration-300">Citation Categories:</div>
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(paperOverview.categoryCounts).map(([category, count], index) => (
-                      <div 
-                        key={category} 
-                        className="flex items-center gap-1 transition-all duration-300 ease-in-out transform hover:scale-105"
-                        style={{
-                          animationDelay: `${(index + paperOverview.topics.length) * 50}ms`,
-                          animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
-                        }}
-                      >
-                        <div className={cn(
-                          "w-2 h-2 rounded-full transition-all duration-200",
-                          category === 'background' && "bg-blue-400",
-                          category === 'methodology' && "bg-green-400",
-                          category === 'application' && "bg-purple-400",
-                          category === 'critique' && "bg-red-400",
-                          category === 'comparison' && "bg-yellow-400",
-                          !['background', 'methodology', 'application', 'critique', 'comparison'].includes(category) && "bg-gray-400"
-                        )}></div>
-                        <span className="text-white/80 capitalize text-xs">{category}: {count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                
-                {/* Enhanced Paper Recommendation */}
+          
+          {/* Paper Review Section - Commented out for now */}
+          {false && (paperReview || reviewLoading) && (
+            <div className="mt-3 max-w-2xl">
+              <div className="bg-[#2a2a2a] rounded-lg text-white shadow-lg border border-[#404040]">
+                {/* Review Header */}
                 <div 
-                  className="mt-3 p-3 bg-[#000]/10 border border-[#7AB627]/30 rounded transition-all duration-500 ease-out transform hover:scale-[1.02]"
-                  style={{
-                    animationDelay: `${(Object.keys(paperOverview.categoryCounts).length + paperOverview.topics.length) * 50}ms`,
-                    animation: showDetailedOverview ? 'fadeInUp 0.4s ease-out forwards' : 'none'
-                  }}
+                  className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-[#404040]/30 transition-colors"
+                  onClick={() => setReviewExpanded(!reviewExpanded)}
                 >
-                  <div className="text-xs text-[#7AB627] font-medium mb-2 transition-opacity duration-300">Paper Recommendation:</div>
-                  <div className="text-xs text-white/80 transition-all duration-300">
-                    {recommendationLoading ? (
-                      <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 border border-[#7AB627] border-t-transparent rounded-full animate-spin"></div>
-                        <span className="transition-opacity duration-300">Generating AI recommendation...</span>
-                      </div>
-                    ) : aiRecommendation ? (
-                      <div className="transition-all duration-300 ease-in-out">
-                        {aiRecommendation}
-                      </div>
-                    ) : (
-                      <span className="text-white/60 transition-opacity duration-300">Unable to generate recommendation</span>
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 bg-[#7AB627] rounded-full"></div>
+                    <span className="text-sm font-medium text-[#7AB627]">Paper Review</span>
+                    {reviewLoading && (
+                      <CircularProgress className="w-4 h-4 text-[#7AB627]" />
                     )}
                   </div>
-                  
+                  <ChevronDown 
+                    className={`w-4 h-4 text-white/60 transition-transform duration-200 ${
+                      reviewExpanded ? 'rotate-180' : ''
+                    }`} 
+                  />
+                </div>
+                
+                {/* Review Content */}
+                <div className={`overflow-hidden transition-all duration-300 ease-in-out ${
+                  reviewExpanded ? 'max-h-32 opacity-100' : 'max-h-0 opacity-0'
+                }`}>
+                  <div className="px-4 pb-3">
+                    <div className="text-sm text-white/90 font-light leading-relaxed">
+                      {reviewLoading ? (
+                        <div className="flex items-center gap-2">
+                          <span>Skimming paper for key claims and research headstart...</span>
+                        </div>
+                      ) : (
+                        <div 
+                          dangerouslySetInnerHTML={{ __html: paperReview }}
+                          className="prose prose-invert prose-sm max-w-none"
+                        />
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
-      )}
-
-      {/* Controls */}
-      <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
-        <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
-          <Button 
-            variant="ghost"
-            size="sm"
-            onClick={handleRefresh} 
-            className="p-2 text-white hover:bg-[#404040] rounded-lg transition-colors"
-          >
-            <RefreshCw className="h-5 w-5" />
-          </Button>
-        </div>
-        
-        {/* Minimize/Close Button */}
-        {onClose && (
+        <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
           <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
-            <Button 
-              variant="ghost"
-              size="sm"
-              onClick={onClose} 
-              className="p-2 text-white hover:bg-[#404040] rounded-lg transition-colors"
+            <button 
+              onClick={() => handleZoom(-0.1)}
+              className="p-2 text-white hover:bg-[#404040] rounded-l-lg transition-colors"
             >
+              <ZoomOut className="h-5 w-5" />
+            </button>
+            <span className="text-sm text-white px-2">{Math.round(zoom * 100)}%</span>
+            <button 
+              onClick={() => handleZoom(0.1)}
+              className="p-2 text-white hover:bg-[#404040] transition-colors"
+            >
+              <ZoomIn className="h-5 w-5" />
+            </button>
+            <button onClick={handleRefresh} className="p-2 text-white hover:bg-[#404040] transition-colors">
+              <RefreshCw className="h-5 w-5" />
+            </button>
+            <button onClick={toggleFullScreen} className="p-2 text-white hover:bg-[#404040] transition-colors">
+              {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+            </button>
+            <button onClick={onClose} className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors">
               <X className="h-5 w-5" />
-            </Button>
+            </button>
           </div>
-        )}
-      </div>
-
-      {/* Relationship Legend */}
-      {data && data.children && data.children.length > 0 && (
-        <div className="absolute bottom-24 right-4 z-20">
-          <div className="bg-[#2a2a2a]/95 backdrop-blur-sm rounded-lg px-4 py-3 shadow-lg border border-[#404040]/50 min-w-[200px]">
-            <div 
-              className="flex items-center justify-between cursor-pointer hover:bg-[#404040]/30 rounded px-2 py-1 -mx-2 -my-1 transition-colors"
-              onClick={() => setLegendExpanded(!legendExpanded)}
-            >
-              <div className="text-xs text-white/60 font-medium">Relationship Types</div>
-              <ChevronDown 
-                className={`w-4 h-4 text-white/60 transition-transform duration-200 ${
-                  legendExpanded ? 'rotate-180' : ''
-                }`} 
-              />
+          
+          {/* Reference List Toggle Button */}
+          {data && data.children && data.children.length > 0 && (
+            <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
+              <button 
+                onClick={toggleReferenceList}
+                className={`p-2 text-white hover:bg-[#404040] rounded-lg transition-colors ${
+                  showReferenceList ? 'bg-[#7AB627] hover:bg-[#6BA622]' : ''
+                }`}
+                title="Toggle Reference List"
+              >
+                <List className="h-5 w-5" />
+              </button>
             </div>
-            <div className={`overflow-hidden transition-all duration-300 ease-in-out ${
-              legendExpanded ? 'max-h-64 opacity-100 mt-3' : 'max-h-0 opacity-0'
-            }`}>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-blue-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Background</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-purple-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Methodology</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-lime-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Application</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-amber-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Comparison</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-red-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Critique</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-emerald-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Builds Upon</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-gray-400 border border-white/20"></div>
-                  <span className="text-xs text-white/80">Unknown</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <div className="relative w-full h-full z-10">
-        {loading ? (
-          <div className="flex w-full h-full items-center justify-center">
-            <CircularProgress className="w-8 h-8 text-white" />
-            <span className="ml-2 text-white/70">Loading citation data...</span>
-          </div>
-        ) : error ? (
-          <div className="flex w-full h-full items-center justify-center flex-col">
-            <div className="text-red-500 mb-4 text-center max-w-md">
-              {error}
-              {error.includes('quota') || error.includes('QUOTA') ? (
-                <div className="mt-2 text-yellow-400 text-sm">
-                  <p>⚠️ AI analysis quota exceeded for today.</p>
-                  <p>Basic relationship detection will be used as fallback.</p>
-                  <p>Full AI analysis will resume tomorrow.</p>
-                </div>
-              ) : null}
-            </div>
-            <Button
-              onClick={() => fetchData(true)}
-              variant="outline"
-              size="sm"
-              className="border-white text-white hover:bg-white/10"
-            >
-              <RefreshCw className="mr-2 h-4 w-4" /> Retry
-            </Button>
-          </div>
-        ) : data ? (
-          <CitationForceGraph
-            key={`graph-view-${refreshKey}`}
-            data={data}
-            onNodeClick={handleNodeClick}
-            zoomLevel={showDetailedOverview ? Math.max(zoomLevel * 0.7, 50) : zoomLevel}
-          />
-        ) : (
-          <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
-        )}
-      </div>
-
-      {/* Bottom Dock */}
-      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
-        <Dock>
-          <DockIcon onClick={handleRefresh}><RefreshCw className="w-5 h-5 text-white/80" /></DockIcon>
-          {user && data && (
-            <DockIcon onClick={() => setSaveDialogOpen(true)}><Save className="w-5 h-5 text-white/80" /></DockIcon>
           )}
-          {user && (
-            <DockIcon onClick={() => {setLoadDialogOpen(true); loadSavedPapers();}}><FolderOpen className="w-5 h-5 text-white/80" /></DockIcon>
-          )}
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DockIcon onClick={() => setShowNotesPanel(!showNotesPanel)}>
-                  <FileText className="w-5 h-5 text-white/80" />
-                </DockIcon>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{showNotesPanel ? 'Hide Notes' : 'Show Notes'}</p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        </Dock>
-      </div>
-
-      {/* Paper details sidebar */}
-      {selectedPaper && (
-        <PaperDetailsSidebar 
-          paper={selectedPaper}
-          onClose={closeSidebar} 
-        />
-      )}
-
-      {/* Notes Panel */}
-      {showNotesPanel && (
-        <div className="fixed left-0 top-0 h-full w-96 bg-[#1a1a1a] border-r border-gray-800 shadow-xl z-40">
-          <NoteTakingPanel
-            paperId={selectedPaper?.id || data?.id}
-            savedPaperId={savedPaperId}
-            showAllNotes={true}
-            onNoteCreated={(note) => {
-              console.log('Note created for paper:', note);
-            }}
-            className="h-full"
-            onClose={() => setShowNotesPanel(false)}
-            isResearchNote={true}
-          />
         </div>
-      )}
-
-      {/* Save Dialog */}
-      <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
-        <DialogContent className="sm:max-w-[425px] bg-[#2a2a2a] border-[#404040]">
-          <DialogHeader>
-            <DialogTitle className="text-white">Save Citation Tree</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="name" className="text-white">Name</Label>
-              <Input
-                id="name"
-                value={saveForm.name}
-                onChange={(e) => setSaveForm(prev => ({ ...prev, name: e.target.value }))}
-                placeholder="Enter a name for this citation tree"
-                className="bg-[#1e1e1e] border-[#404040] text-white"
-              />
+        <div className="relative flex-1 z-10 w-full h-full">
+          {loading ? (
+            <div className="flex w-full h-full items-center justify-center">
+              <CircularProgress className="w-8 h-8 text-white" />
+              <span className="ml-2 text-white/70">Loading citation data...</span>
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="description" className="text-white">Description (optional)</Label>
-              <Textarea
-                id="description"
-                value={saveForm.description}
-                onChange={(e) => setSaveForm(prev => ({ ...prev, description: e.target.value }))}
-                placeholder="Add a description..."
-                className="bg-[#1e1e1e] border-[#404040] text-white"
-                rows={3}
-              />
+          ) : error ? (
+            <div className="flex w-full h-full items-center justify-center flex-col">
+              <div className="text-red-500 mb-4">{error}</div>
+              <Button
+                onClick={() => fetchData(true)}
+                variant="outline"
+                size="sm"
+                className="border-white text-white hover:bg-white/10"
+              >
+                <RefreshCw className="mr-2 h-4 w-4" /> Retry
+              </Button>
             </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button 
-              variant="outline" 
-              onClick={() => setSaveDialogOpen(false)}
-              className="border-[#404040] text-white hover:bg-[#404040]"
-            >
-              Cancel
-            </Button>
-            <Button 
+          ) : data ? (
+            <CitationForceGraph
+              key={`graph-view-${refreshKey}`}
+              data={data}
+              width={graphWidth}
+              height={graphHeight}
+              onNodeClick={handleNodeClick}
+              zoomLevel={zoomLevel}
+              selectedNodeId={selectedPaper?.id}
+            />
+          ) : (
+            <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
+          )}
+        </div>
+        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
+          <Dock>
+            <DockIcon onClick={() => handleZoom(-0.1)}><ZoomOut className="w-5 h-5 text-white/80" /></DockIcon>
+            <DockIcon onClick={() => handleZoom(0.1)}><ZoomIn className="w-5 h-5 text-white/80" /></DockIcon>
+            <DockIcon onClick={handleReset}><Home className="w-5 h-5 text-white/80" /></DockIcon>
+            <DockIcon onClick={handleRefresh}><RefreshCw className="w-5 h-5 text-white/80" /></DockIcon>
+            {data && data.children && data.children.length > 0 && (
+              <DockIcon 
+                onClick={toggleReferenceList}
+                className={showReferenceList ? 'bg-[#7AB627]/20' : ''}
+              >
+                <List className="w-5 h-5 text-white/80" />
+              </DockIcon>
+            )}
+            <DockIcon 
               onClick={handleSavePaper}
-              disabled={saving || !saveForm.name.trim()}
-              className="bg-[#7AB627] hover:bg-[#6BA622] text-white"
+              className={savedPapers.has(data?.id) ? 'bg-[#7AB627]/20' : ''}
+              title="Save Paper"
             >
-              {saving ? <CircularProgress className="w-4 h-4 mr-2" /> : <BookmarkPlus className="w-4 h-4 mr-2" />}
-              {saving ? 'Saving...' : 'Save'}
-            </Button>
+              <Bookmark className="w-5 h-5 text-white/80" />
+            </DockIcon>
+            <DockIcon 
+              onClick={handleResearchNotes}
+              className={showResearchNotes ? 'bg-[#7AB627]/20' : ''}
+              title="Research Notes"
+            >
+              <StickyNote className="w-5 h-5 text-white/80" />
+            </DockIcon>
+            <DockIcon onClick={toggleFullScreen}>{isFullScreen ? <Minimize2 className="w-5 h-5 text-white/80" /> : <Maximize2 className="w-5 h-5 text-white/80" />}</DockIcon>
+            <DockIcon onClick={onClose}><X className="w-5 h-5 text-white/80" /></DockIcon>
+          </Dock>
+        </div>
+      </div>
+      {/* Reference List Sidebar */}
+      {showReferenceList && (
+        <div className="absolute top-4 left-4 z-30 w-[420px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30">
+          <div className="p-4 border-b border-gray-700/30 relative">
+            <h2 className="text-lg font-medium pr-8 text-white">References</h2>
+            <p className="text-xs text-white/60 mt-1">
+              {processedReferences.length} citations
+              {hasMoreReferences && (
+                <span className="ml-2 text-[#7AB627]">(showing {visibleReferencesCount})</span>
+              )}
+            </p>
+            <button
+              onClick={() => setShowReferenceList(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors duration-200"
+            >
+              <X className="w-6 h-6" />
+            </button>
           </div>
-        </DialogContent>
-      </Dialog>
 
-      {/* Load Dialog */}
-      <Dialog open={loadDialogOpen} onOpenChange={setLoadDialogOpen}>
-        <DialogContent className="sm:max-w-[600px] bg-[#2a2a2a] border-[#404040]">
-          <DialogHeader>
-            <DialogTitle className="text-white">Load Saved Citation Tree</DialogTitle>
-          </DialogHeader>
-          <div className="max-h-[400px] overflow-y-auto">
-            {loadingSavedPapers ? (
-              <div className="flex items-center justify-center py-8">
-                <CircularProgress className="w-6 h-6" />
-                <span className="ml-2 text-white/70">Loading saved papers...</span>
-              </div>
-            ) : savedPapers.length === 0 ? (
+          <div 
+            ref={referenceListRef}
+            className="flex-1 overflow-y-auto"
+            style={{ height: shouldUseVirtualScrolling ? '600px' : 'auto' }}
+          >
+            {processedReferences.length === 0 ? (
               <div className="text-center py-8 text-white/70">
-                No saved papers found. Save a citation tree to see it here.
+                <div className="text-sm">No references found</div>
+                <div className="text-xs text-white/50 mt-1">References will appear here when citation data is loaded</div>
+              </div>
+            ) : shouldUseVirtualScrolling ? (
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
+                {virtualItems.map((virtualItem) => {
+                  const ref = processedReferences[virtualItem.index]
+                  return (
+                    <div
+                      key={ref.id}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${virtualItem.size}px`,
+                        transform: `translateY(${virtualItem.start}px)`,
+                        zIndex: 1,
+                        padding: '12px',
+                        boxSizing: 'border-box',
+                      }}
+                    >
+                      <ReferenceItem
+                        ref={ref}
+                        isExpanded={expandedReferences.has(ref.id)}
+                        onToggle={toggleReference}
+                        onReferenceClick={handleReferenceClick}
+                        onCalloutClick={handleCalloutClick}
+                        expandedCallouts={expandedCallouts}
+                        onToggleCallout={toggleCallout}
+                        getRelationshipColor={getRelationshipColor}
+                      />
+                    </div>
+                  )
+                })}
               </div>
             ) : (
-              <div className="grid gap-3">
-                {savedPapers.map((paper) => (
-                  <Card key={paper.id} className="bg-[#1e1e1e] border-[#404040] hover:bg-[#333333] transition-colors">
-                    <CardHeader className="pb-2">
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <CardTitle className="text-white text-sm font-medium">{paper.name}</CardTitle>
-                          {paper.description && (
-                            <CardDescription className="text-white/60 text-xs mt-1">
-                              {paper.description}
-                            </CardDescription>
-                          )}
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleDeleteSavedPaper(paper.id)}
-                          className="ml-2 text-red-400 border-red-400/30 hover:bg-red-400/10 hover:border-red-400"
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="pt-0">
-                      <div className="flex items-center justify-between text-xs text-white/60">
-                        <span>Saved: {new Date(paper.created_at).toLocaleDateString()}</span>
-                        <Button
-                          size="sm"
-                          onClick={() => handleLoadPaper(paper)}
-                          className="bg-[#7AB627] hover:bg-[#6BA622] text-white"
-                        >
-                          Load
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
+              <div className="p-3 space-y-2">
+                {paginatedReferences.map((ref) => (
+                  <ReferenceItem
+                    key={ref.id}
+                    ref={ref}
+                    isExpanded={expandedReferences.has(ref.id)}
+                    onToggle={toggleReference}
+                    onReferenceClick={handleReferenceClick}
+                    onCalloutClick={handleCalloutClick}
+                    expandedCallouts={expandedCallouts}
+                    onToggleCallout={toggleCallout}
+                    getRelationshipColor={getRelationshipColor}
+                  />
                 ))}
+                {hasMoreReferences && (
+                  <div className="flex justify-center py-4">
+                    <Button
+                      onClick={loadMoreReferences}
+                      variant="outline"
+                      size="sm"
+                      className="border-white/20 text-white hover:bg-white/10"
+                    >
+                      Load More ({processedReferences.length - visibleReferencesCount} remaining)
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      )}
+
+      {/* Research Notes Panel */}
+      {showResearchNotes && (
+        <div className="absolute top-4 right-4 z-30 w-[600px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30 overflow-hidden">
+          <NoteTakingPanel
+            paperId={data?.id}
+            savedPaperId={savedPapers.has(data?.id) ? data?.id : null}
+            isResearchNote={true}
+            onNoteCreated={handleNoteCreated}
+            onClose={() => setShowResearchNotes(false)}
+            className="h-full"
+          />
+        </div>
+      )}
+
+      {selectedPaper && (
+        <PaperDetailsSidebar 
+          paper={selectedPaper}
+          onClose={closeSidebar}
+        />
+      )}
     </div>
+    </>
   )
 }

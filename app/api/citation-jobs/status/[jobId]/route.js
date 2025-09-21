@@ -22,7 +22,7 @@ export async function GET(request, { params }) {
     // Get job status and relevant data
     const { data: job, error } = await supabase
       .from('citation_jobs')
-      .select('id, job_type, title, paper_id, research_job_id, status, error_message, created_at, updated_at, result_json')
+      .select('id, job_type, title, paper_id, research_job_id, status, error_message, created_at, updated_at, result_json, progress, progress_message')
       .eq('id', jobId)
       .eq('user_id', user.id)
       .single();
@@ -44,8 +44,20 @@ export async function GET(request, { params }) {
       researchJobId: job.research_job_id,
       status: job.status,
       createdAt: job.created_at,
-      updatedAt: job.updated_at
+      updatedAt: job.updated_at,
+      progress: job.progress !== null && job.progress !== undefined ? job.progress : 0,
+      progressMessage: job.progress_message || 'Starting...'
     };
+
+    console.log(`🔍 Status API returning job:`, {
+      jobId: job.id,
+      jobType: job.job_type,
+      status: job.status,
+      progress: job.progress
+    });
+    
+    // Debug logging for progress tracking
+    console.log(`📊 Status API: jobId=${job.id}, status=${job.status}, dbProgress=${job.progress} (type: ${typeof job.progress}), finalProgress=${response.progress}`);
 
     // Add status-specific data
     switch (job.status) {
@@ -58,16 +70,24 @@ export async function GET(request, { params }) {
         // Calculate estimated progress if possible
         const processingTime = new Date() - new Date(job.updated_at);
         response.processingTimeMs = processingTime;
+        
+        // If no progress field exists, start at 0 and let the backend update it
+        if (response.progress === null || response.progress === undefined) {
+          response.progress = 0;
+          response.progressMessage = 'Starting research...';
+        }
         break;
         
       case 'complete':
         response.message = 'Job completed successfully';
         response.result = job.result_json;
+        
+        
         // Include summary stats based on job type
         if (job.result_json) {
           if (job.job_type === 'research') {
             response.summary = {
-              paperCount: Array.isArray(job.result_json) ? job.result_json.length : 0,
+              paperCount: job.result_json.papers?.length || 0,
               processingTime: job.result_json.processingTime || null
             };
           } else if (job.job_type === 'citation_tree') {

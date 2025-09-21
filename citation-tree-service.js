@@ -232,7 +232,7 @@ IMPORTANT:
         isCorrect: parsed.isCorrect,
         relationshipType: parsed.relationshipType || classification.type,
         confidence: parsed.confidence || 0.8,
-        reasoning: parsed.reasoning || 'No reasoning provided',
+        reasoning: parsed.reasoning || 'we are working on it...',
         evidence: parsed.evidence || 'No evidence provided',
         relationshipDescription: parsed.relationshipDescription || 'No description provided',
         keyPoints: parsed.keyPoints || []
@@ -884,6 +884,41 @@ async function buildCitationTreeFromContent(paperInput) {
     const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
     const processedCitations = await processor.processCitationsSequentially(enrichedCitations);
     
+    // Phase 6: Generate paper recommendation
+    console.log('🎯 PHASE 6: Generating paper recommendation...');
+    let paperRecommendation = null;
+    
+    try {
+      // Use internal API call - the recommendation service should be available
+      const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+      const recommendationResponse = await fetch(`${baseUrl}/api/generate-paper-recommendation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: paperInput.title || paperMetadata.title || 'Unknown Title',
+          abstract: paperMetadata.summary || paperMetadata.abstract || '',
+          topics: [], // Could be extracted from paper analysis
+          focusAreas: [], // Could be extracted from paper analysis
+          citationCount: processedCitations.length,
+          categories: {}, // Could be extracted from citation analysis
+          pdfContent: paperInput.type === 'pdf' ? paperInput.content : null,
+          filename: paperInput.filename || null
+        })
+      });
+
+      if (recommendationResponse.ok) {
+        const recommendationData = await recommendationResponse.json();
+        paperRecommendation = recommendationData.recommendation;
+        console.log(`✅ Paper recommendation generated successfully`);
+      } else {
+        console.warn(`⚠️ Paper recommendation generation failed: ${recommendationResponse.status}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ Paper recommendation generation failed: ${error.message}`);
+    }
+
     // Build the citation tree
     const citationTree = {
       paperInfo: {
@@ -896,17 +931,22 @@ async function buildCitationTreeFromContent(paperInput) {
         citationCount: processedCitations.length
       },
       citations: processedCitations,
+      recommendation: paperRecommendation, // Include recommendation in the tree
       metadata: {
         generatedAt: new Date().toISOString(),
         processingTime: Date.now(),
         version: '1.0.0',
         processor: 'SequentialCitationProcessor',
-        source: paperInput.type === 'arxiv_search' ? 'ArXiv' : 'Direct Input'
+        source: paperInput.type === 'arxiv_search' ? 'ArXiv' : 'Direct Input',
+        hasRecommendation: !!paperRecommendation
       }
     };
     
     console.log(`✅ Citation tree generation completed successfully!`);
     console.log(`📊 Final tree contains ${processedCitations.length} citations with AI-processed relationships`);
+    if (paperRecommendation) {
+      console.log(`🎯 Paper recommendation included in tree`);
+    }
     
     return citationTree;
     

@@ -4474,7 +4474,31 @@ export async function buildCitationTreeFromContent(paperInput) {
     console.log('⚠️ No Gemini API key or no citations, skipping AI analysis');
   }
 
-  // Step 10: Create final citation tree structure
+  // Step 10: Generate paper recommendation
+  console.log('🎯 STEP 10: Generating paper recommendation...');
+  let paperRecommendation = null;
+  
+  try {
+    // Import the recommendation generation function directly
+    const { generateRecommendation } = await import('./generateRecommendation.js');
+    
+    paperRecommendation = await generateRecommendation({
+      title: paperMetadata.title || title,
+      abstract: paperMetadata.abstract || '',
+      topics: [], // Could be extracted from paper analysis
+      focusAreas: [], // Could be extracted from paper analysis
+      citationCount: citationsWithRelationships.length,
+      categories: {}, // Could be extracted from citation analysis
+      pdfContent: pdfBuffer ? pdfBuffer.toString('base64') : null,
+      filename: paperMetadata.filename || null
+    });
+    
+    console.log(`✅ Paper recommendation generated successfully`);
+  } catch (error) {
+    console.warn(`⚠️ Paper recommendation generation failed: ${error.message}`);
+  }
+
+  // Step 11: Create final citation tree structure
   // Generate unique ID for the citation tree
   const treeId = arxivId || `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
   
@@ -4485,6 +4509,7 @@ export async function buildCitationTreeFromContent(paperInput) {
     url: arxivId ? `https://arxiv.org/abs/${arxivId}` : null,
     pdfUrl: arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : null,
     children: citationsWithRelationships,
+    recommendation: paperRecommendation, // Include recommendation in the tree
     generatedAt: new Date().toISOString(),
     type: 'citation_tree',
     // Include paper metadata for frontend display
@@ -4494,11 +4519,14 @@ export async function buildCitationTreeFromContent(paperInput) {
     // PDF upload specific metadata
     filename: paperMetadata.filename || null,
     uploadType: paperMetadata.type || 'arxiv',
+    // Include extracted PDF text for paper review
+    pdfContent: rawText, // Include the extracted text content
     metadata: {
       totalCitations: citationsWithRelationships.length,
       extractionMethod: 'new_pipeline',
       pdfSize: pdfBuffer.length,
       rawTextLength: rawText.length,
+      hasRecommendation: !!paperRecommendation,
       // Include paper metadata in metadata section as well
       paper: {
         title: paperMetadata.title || title,

@@ -111,7 +111,6 @@ export async function middleware(req: NextRequest) {
       pathname.startsWith('/api/annotations') ||
       pathname.startsWith('/api/tags') ||
       pathname.startsWith('/api/citations') ||
-      pathname.startsWith('/api/citationTree') ||
       pathname.startsWith('/api/citation-jobs/process') || // Allow background processing
       pathname.startsWith('/api/cron/') || // Allow cron triggers
       isInternalRequest
@@ -143,61 +142,8 @@ export async function middleware(req: NextRequest) {
       });
     }
 
-    // Handle session refresh for long-running sessions (Vercel-optimized)
-    if (session?.expires_at) {
-      const sessionExpiry = new Date(session.expires_at * 1000)
-      const now = new Date()
-      const timeUntilExpiry = sessionExpiry.getTime() - now.getTime()
-      
-      // Only refresh if session expires in less than 10 minutes (reduced from 15)
-      if (timeUntilExpiry < 10 * 60 * 1000) {
-        try {
-          // Vercel-optimized retry settings
-          const maxRetries = 1; // Reduced retries
-          const baseDelay = 100; // Faster delays
-          
-          const { data: { session: newSession }, error: refreshError } = await retryWithBackoff(
-            () => supabase.auth.refreshSession(),
-            maxRetries,
-            baseDelay
-          )
-          
-          if (refreshError) {
-            // If refresh token is invalid, clear the session and redirect to login
-            if (refreshError.message?.includes('refresh_token_not_found') || 
-                refreshError.message?.includes('Invalid Refresh Token') ||
-                refreshError.status === 400) {
-              console.log('🚪 Invalid refresh token detected, clearing session')
-              await supabase.auth.signOut()
-              const redirectUrl = req.nextUrl.clone()
-              redirectUrl.pathname = '/login'
-              return NextResponse.redirect(redirectUrl)
-            }
-            throw refreshError
-          }
-          console.log('✅ Session refreshed successfully')
-        } catch (refreshError: any) {
-          console.error('❌ Session refresh failed after retries:', refreshError)
-          
-          // Handle network errors more gracefully
-          if (refreshError?.message?.includes('fetch failed') || 
-              refreshError?.message?.includes('network') ||
-              refreshError?.code === 'NETWORK_ERROR') {
-            console.log('🌐 Network error during session refresh, continuing with current session')
-            // Don't redirect on network errors, let the user continue with current session
-            return res
-          }
-          
-          // Don't continue retrying if it's a client error
-          if (refreshError?.status >= 400 && refreshError?.status < 500) {
-            await supabase.auth.signOut()
-            const redirectUrl = req.nextUrl.clone()
-            redirectUrl.pathname = '/login'
-            return NextResponse.redirect(redirectUrl)
-          }
-        }
-      }
-    }
+    // Note: Session refresh is now handled by the client-side AuthContext
+    // The middleware only checks for existing valid sessions
 
     if (!session && !isPublicRoute) {
       // Special handling for auth callback - don't redirect immediately

@@ -26,7 +26,7 @@ export default function CitationTree({ citationId, defaultShowOptimalPath = true
     async function fetchTree() {
       try {
         const encodedId = encodeURIComponent(citationId)
-        const res = await fetch(`/api/citationTree/${encodedId}`)
+        const res = await fetch(`/api/citations/tree?id=${encodedId}`)
         const result = await res.json()
         console.log("Fetched tree:", result)
         setData(result.tree)

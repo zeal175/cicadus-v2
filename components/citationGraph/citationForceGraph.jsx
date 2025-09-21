@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react"
 import * as d3 from "d3"
 
-export default function CitationForceGraph({ data, width = 800, height = 600, onNodeClick, zoomLevel = 100 }) {
+export default function CitationForceGraph({ data, width = 800, height = 600, onNodeClick, zoomLevel = 100, selectedNodeId = null }) {
   const svgRef = useRef(null)
   const containerRef = useRef(null)
   const simulationRef = useRef(null)
   const [dimensions, setDimensions] = useState({ width, height })
-  const [selectedNodeId, setSelectedNodeId] = useState(null)
+  const [hoveredNodeId, setHoveredNodeId] = useState(null)
   const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, content: null })
   const animationPlayedRef = useRef(false)
   const currentDataIdRef = useRef(null)
@@ -53,6 +53,105 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       clearTimeout(resizeTimer)
     }
   }, [])
+
+  // Update highlighting when selectedNodeId changes
+  useEffect(() => {
+    if (!svgRef.current) return
+
+    console.log("🔍 Updating highlighting and z-index - selectedNodeId:", selectedNodeId, "main paper ID:", data?.id)
+
+    const svg = d3.select(svgRef.current)
+    const nodeGroups = svg.selectAll(".node-group")
+    const links = svg.selectAll(".citation-link")
+
+    // Update node highlighting
+    nodeGroups.each(function(d) {
+      const nodeElement = d3.select(this)
+      const isSelected = selectedNodeId === d.id
+      const isParent = d.id === data?.id
+      const isMainPaperHighlighted = selectedNodeId && isParent // Highlight main paper when any reference is selected
+
+      // Update node opacity, saturation, and z-index - only dim when a node is actually selected
+      const nodeOpacity = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.3) : 1.0
+      const nodeSaturation = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.9) : 1.0
+      const nodeZIndex = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 200 : 30) : 40
+      nodeElement.select(".main-circle")
+        .style("opacity", nodeOpacity)
+        .style("filter", `saturate(${nodeSaturation})`)
+        .style("z-index", nodeZIndex)
+
+      // Update relationship ring opacity - only dim when a node is actually selected
+      const ringOpacity = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 0.6 : 0.2) : 0.6
+      nodeElement.select(".relationship-ring")
+        .attr("stroke-opacity", ringOpacity)
+
+      // Add or remove highlight ring for selected node or main paper
+      if (isSelected || isMainPaperHighlighted) {
+        if (nodeElement.select(".highlight-ring").empty()) {
+          nodeElement.append("circle")
+            .attr("class", "highlight-ring")
+            .attr("r", isParent ? 28 : 23)
+            .attr("fill", "none")
+            .attr("stroke", "#a3e635")
+            .attr("stroke-width", 3)
+            .attr("stroke-opacity", 0.8)
+            .style("filter", "drop-shadow(0 0 8px #a3e635)")
+        }
+      } else {
+        nodeElement.select(".highlight-ring").remove()
+      }
+    })
+
+    // Update link highlighting and z-index - only dim when a node is actually selected
+    links.attr("stroke-opacity", d => {
+      if (selectedNodeId) {
+        const connectsToSelected = d.source.id === selectedNodeId || d.target.id === selectedNodeId
+        const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                      (d.target.id === data?.id && d.source.id === selectedNodeId)
+        
+        // Make the connecting line between main paper and selected reference more prominent
+        if (connectsMainToSelected) {
+          return 1.0 // Full opacity for main connection
+        } else if (connectsToSelected) {
+          return 0.7 // Normal opacity for other connections to selected node
+        } else {
+          return 0.2 // Dimmed for unconnected links
+        }
+      }
+      return 0.7 // Normal opacity when no node is selected
+    })
+    .attr("stroke-width", d => {
+      if (selectedNodeId) {
+        const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                      (d.target.id === data?.id && d.source.id === selectedNodeId)
+        
+        // Increase thickness for main connection
+        if (connectsMainToSelected) {
+          return 4 // Thicker line for main connection
+        }
+      }
+      return 2 // Normal thickness
+    })
+    .style("z-index", d => {
+      if (selectedNodeId) {
+        const connectsToSelected = d.source.id === selectedNodeId || d.target.id === selectedNodeId
+        const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                      (d.target.id === data?.id && d.source.id === selectedNodeId)
+        
+        // Higher z-index for connecting lines
+        if (connectsMainToSelected) {
+          console.log("🔍 Setting main connection z-index to 100 for link:", d.source.id, "->", d.target.id)
+          return 100 // Highest z-index for main connection
+        } else if (connectsToSelected) {
+          console.log("🔍 Setting selected connection z-index to 50 for link:", d.source.id, "->", d.target.id)
+          return 50 // Medium z-index for other connections to selected node
+        } else {
+          return 10 // Lower z-index for unconnected links
+        }
+      }
+      return 20 // Normal z-index when no node is selected
+    })
+  }, [selectedNodeId, data?.id])
 
   // Optimized drag handlers with minimal DOM manipulation
   const dragstarted = useCallback((event, d) => {
@@ -158,7 +257,53 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       .attr("stroke", d => getRelationshipColor(d.type))
       .attr("stroke-width", 2)
       .attr("fill", "none")
-      .attr("stroke-opacity", 0.7)
+      .attr("stroke-opacity", d => {
+        // Enhanced link highlighting - only dim when a node is actually selected
+        if (selectedNodeId) {
+          const connectsToSelected = d.source.id === selectedNodeId || d.target.id === selectedNodeId
+          const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                        (d.target.id === data?.id && d.source.id === selectedNodeId)
+          
+          // Make the connecting line between main paper and selected reference more prominent
+          if (connectsMainToSelected) {
+            return 1.0 // Full opacity for main connection
+          } else if (connectsToSelected) {
+            return 0.7 // Normal opacity for other connections to selected node
+          } else {
+            return 0.2 // Dimmed for unconnected links
+          }
+        }
+        return 0.7 // Normal opacity when no node is selected
+      })
+      .attr("stroke-width", d => {
+        if (selectedNodeId) {
+          const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                        (d.target.id === data?.id && d.source.id === selectedNodeId)
+          
+          // Increase thickness for main connection
+          if (connectsMainToSelected) {
+            return 4 // Thicker line for main connection
+          }
+        }
+        return 2 // Normal thickness
+      })
+      .style("z-index", d => {
+        if (selectedNodeId) {
+          const connectsToSelected = d.source.id === selectedNodeId || d.target.id === selectedNodeId
+          const connectsMainToSelected = (d.source.id === data?.id && d.target.id === selectedNodeId) || 
+                                        (d.target.id === data?.id && d.source.id === selectedNodeId)
+          
+          // Higher z-index for connecting lines
+          if (connectsMainToSelected) {
+            return 100 // Highest z-index for main connection
+          } else if (connectsToSelected) {
+            return 50 // Medium z-index for other connections to selected node
+          } else {
+            return 10 // Lower z-index for unconnected links
+          }
+        }
+        return 20 // Normal z-index when no node is selected
+      })
       .attr("d", d => `M${centerX},${centerY} L${centerX},${centerY}`)
 
     // Create simplified node elements
@@ -174,12 +319,20 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
     node.each(function(d) {
       const nodeElement = d3.select(this)
       const isParent = d.id === data.id
+      const isSelected = selectedNodeId === d.id
 
       // Main node circle with relationship-based border color
       const relationshipType = d.relationship?.type || "unknown"
       const borderColor = isParent 
         ? "#a3e635" 
         : getRelationshipColor(relationshipType)
+      
+      // Apply highlighting based on selection - only dim when a node is actually selected
+      const isMainPaperHighlighted = selectedNodeId && isParent // Highlight main paper when any reference is selected
+      const nodeOpacity = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.3) : 1.0
+      const nodeSaturation = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.9) : 1.0
+      const strokeOpacity = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.5) : 1.0
+      const fillOpacity = selectedNodeId ? (isSelected || isMainPaperHighlighted ? 1.0 : 0.4) : 1.0
       
       // Debug logging to check relationship types
       if (!isParent) {
@@ -193,6 +346,9 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
         .attr("stroke", borderColor)
         .attr("stroke-width", isParent ? 2 : 4) // Thicker border for child nodes to show relationship color clearly
         .style("cursor", "pointer")
+        .style("opacity", nodeOpacity)
+        .style("filter", `saturate(${nodeSaturation})`)
+        .style("z-index", selectedNodeId ? (isSelected || isMainPaperHighlighted ? 200 : 30) : 40)
 
       // Relationship indicator for children
       if (!isParent && d.relationship?.type) {
@@ -202,7 +358,19 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
           .attr("fill", "none")
           .attr("stroke", getRelationshipColor(d.relationship.type))
           .attr("stroke-width", 1)
-          .attr("stroke-opacity", 0.6)
+          .attr("stroke-opacity", selectedNodeId ? (isSelected || isMainPaperHighlighted ? 0.6 : 0.2) : 0.6)
+      }
+
+      // Add highlight ring for selected node or main paper
+      if (isSelected || isMainPaperHighlighted) {
+        nodeElement.append("circle")
+          .attr("class", "highlight-ring")
+          .attr("r", isParent ? 28 : 23)
+          .attr("fill", "none")
+          .attr("stroke", "#a3e635")
+          .attr("stroke-width", 3)
+          .attr("stroke-opacity", 0.8)
+          .style("filter", "drop-shadow(0 0 8px #a3e635)")
       }
 
       // Simplified event handlers
@@ -339,7 +507,27 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
         }
         
         .main-circle {
-          transition: stroke 0.2s ease, stroke-width 0.2s ease;
+          transition: stroke 0.2s ease, stroke-width 0.2s ease, opacity 0.3s ease;
+        }
+        
+        .relationship-ring {
+          transition: stroke-opacity 0.3s ease;
+        }
+        
+        .highlight-ring {
+          transition: all 0.3s ease;
+          animation: pulse-glow 2s ease-in-out infinite;
+        }
+        
+        @keyframes pulse-glow {
+          0%, 100% {
+            stroke-opacity: 0.8;
+            filter: drop-shadow(0 0 8px #a3e635);
+          }
+          50% {
+            stroke-opacity: 1;
+            filter: drop-shadow(0 0 12px #a3e635);
+          }
         }
         
         .citation-tooltip {

@@ -30,8 +30,8 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
           throw new Error("Invalid arXiv ID format");
         }
 
-        // Fetch the tree
-        const res = await fetch(`/api/citations/tree?id=${encodeURIComponent(cleanId)}`, {
+        // Fetch the tree from semantic API (which includes PDF content from job results)
+        const res = await fetch(`/api/citations/semantic?id=${encodeURIComponent(cleanId)}`, {
           headers: {
             'Accept': 'application/json',
             'Cache-Control': 'no-cache'
@@ -45,13 +45,21 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
 
         const data = await res.json();
         
-        if (!data.tree || !data.tree.id || !data.tree.title) {
+        // Semantic API returns the tree directly, not wrapped in a 'tree' property
+        const tree = data.tree || data;
+        
+        if (!tree || !tree.id || !tree.title) {
           throw new Error("Invalid tree data received");
         }
 
-        setFetchedTree(data.tree);
+        console.log("✅ Citation tree loaded:", tree.title);
+        console.log("🔍 Tree PDF content check:", {
+          hasPdfContent: !!tree.pdfContent,
+          pdfContentLength: tree.pdfContent?.length || 0,
+          filename: tree.filename
+        });
+        setFetchedTree(tree);
         setError(null);
-        console.log("✅ Citation tree loaded:", data.tree.title);
 
       } catch (err) {
         console.error("❌ Citation tree fetch error:", err);
