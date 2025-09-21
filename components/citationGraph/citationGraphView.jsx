@@ -9,6 +9,7 @@ import CitationForceGraph from "./citationForceGraph"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import NoteTakingPanel from "../notes/NoteTakingPanel"
 import { Dock, DockIcon } from "src/components/magicui/dock"
+import { useToast } from "@/components/ui/use-toast"
 
 const GRID_CONFIG = {
   baseSize: 40,  // Base grid size in pixels
@@ -189,7 +190,7 @@ const ReferenceItem = memo(({
 
 ReferenceItem.displayName = 'ReferenceItem'
 
-export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose }) {
+export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose, backButton }) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -211,8 +212,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [reviewExpanded, setReviewExpanded] = useState(false)
   const [savedPapers, setSavedPapers] = useState(new Set())
   const [showResearchNotes, setShowResearchNotes] = useState(false)
+  const [savingPaper, setSavingPaper] = useState(false)
   const referenceListRef = useRef(null)
   const [visibleReferencesCount, setVisibleReferencesCount] = useState(20)
+  const { toast } = useToast()
 
   const drawDotPattern = () => {
     if (!canvasRef.current || !containerRef.current) return;
@@ -372,7 +375,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setRawTreeData(null)
     setError(null)
     setSelectedPaper(null)
-    setPaperRecommendation(null)
+    // setPaperRecommendation(null) // Commented out - function not defined
     setRefreshKey((prev) => prev + 1)
   }, [citationId])
 
@@ -393,6 +396,25 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       setData(citationData.tree)
     }
   }, [citationData])
+
+  // Load saved papers on component mount
+  useEffect(() => {
+    const loadSavedPapers = async () => {
+      try {
+        const response = await fetch('/api/saved-papers');
+        if (response.ok) {
+          const result = await response.json();
+          const savedPaperIds = new Set(result.papers?.map(paper => paper.root_paper_id).filter(Boolean) || []);
+          setSavedPapers(savedPaperIds);
+          console.log('📚 Loaded saved papers:', savedPaperIds.size);
+        }
+      } catch (error) {
+        console.error('❌ Error loading saved papers:', error);
+      }
+    };
+
+    loadSavedPapers();
+  }, [])
 
   const processNode = (node, isParent = false, index = 0) => {
     if (!node || typeof node !== "object") return null
@@ -592,13 +614,31 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   // Handle clicking on a reference to open PaperDetailsSidebar
   const handleReferenceClick = useCallback((reference) => {
     console.log("🔍 Reference clicked:", reference)
-    setSelectedPaper(reference)
+    
+    // Ensure callouts have proper context data mapped
+    const referenceWithContext = {
+      ...reference,
+      callouts: reference.callouts?.map(callout => ({
+        ...callout,
+        // Ensure context is properly structured for the sidebar - prioritize rawText
+        context: callout.context ? {
+          text: callout.rawText || callout.context.text || callout.context,
+          callout: callout.text || callout.citationMarker || 'No callout text',
+          confidence: callout.contextConfidence || callout.confidence || 0,
+          type: callout.contextType || 'extracted',
+          position: callout.position || null,
+          rawText: callout.rawText || null
+        } : null
+      })) || []
+    }
+    
+    setSelectedPaper(referenceWithContext)
   }, [])
 
   // Handle clicking on a callout to open PaperDetailsSidebar
   const handleCalloutClick = useCallback((callout, parentReference) => {
     console.log("🔍 Callout clicked:", callout, "from reference:", parentReference)
-    // Create a paper object from the callout data
+    // Create a paper object from the callout data with proper context mapping
     const calloutPaper = {
       id: callout.id || `${parentReference.id}-callout-${callout.citationMarker || 'unknown'}`,
       title: callout.title || parentReference.title,
@@ -610,7 +650,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       relationship: callout.relationship || parentReference.relationship,
       callouts: [callout], // Show this specific callout
       isCallout: true,
-      parentReference: parentReference
+      parentReference: parentReference,
+      // Map context data for the context section - prioritize rawText
+      context: {
+        text: callout.rawText || callout.context?.text || callout.text || callout.description || 'No context available',
+        callout: callout.text || callout.citationMarker || 'No callout text',
+        confidence: callout.contextConfidence || callout.confidence || 0,
+        type: callout.contextType || 'extracted',
+        position: callout.position || null,
+        rawText: callout.rawText || null
+      }
     }
     setSelectedPaper(calloutPaper)
   }, [])
@@ -742,18 +791,34 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   // Handle saving paper
   const handleSavePaper = useCallback(async () => {
-    if (!data) return;
+    if (!data || savingPaper) return;
     
     try {
+      // Check if paper is already saved
+      if (savedPapers.has(data.id)) {
+        console.log('📄 Paper already saved');
+        toast({
+          title: "Already Saved",
+          description: `"${data.title}" is already in your collection.`,
+          duration: 2000,
+        });
+        return;
+      }
+
+      setSavingPaper(true);
+
       const paperData = {
-        id: data.id,
-        title: data.title,
-        authors: data.authors,
-        year: data.year,
-        abstract: data.abstract,
-        url: data.url,
-        savedAt: new Date().toISOString()
+        name: data.title || 'Untitled Paper',
+        description: data.abstract || 'No description available',
+        citation_tree: rawTreeData || data, // Send the full citation tree data
+        root_paper_id: data.id
       };
+
+      console.log('💾 Saving paper:', {
+        name: paperData.name,
+        hasCitationTree: !!paperData.citation_tree,
+        rootPaperId: paperData.root_paper_id
+      });
 
       const response = await fetch('/api/saved-papers', {
         method: 'POST',
@@ -764,15 +829,30 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       });
 
       if (response.ok) {
+        const result = await response.json();
         setSavedPapers(prev => new Set([...prev, data.id]));
-        console.log('✅ Paper saved successfully');
+        console.log('✅ Paper saved successfully:', result.message);
+        toast({
+          title: "Paper Saved",
+          description: `"${data.title}" has been saved to your collection.`,
+          duration: 3000,
+        });
       } else {
-        console.error('❌ Failed to save paper');
+        const errorData = await response.json();
+        console.error('❌ Failed to save paper:', errorData.error);
+        toast({
+          title: "Save Failed",
+          description: errorData.error || "Failed to save paper. Please try again.",
+          variant: "destructive",
+          duration: 5000,
+        });
       }
     } catch (error) {
       console.error('❌ Error saving paper:', error);
+    } finally {
+      setSavingPaper(false);
     }
-  }, [data]);
+  }, [data, rawTreeData, savedPapers, savingPaper]);
 
   // Handle research notes toggle
   const handleResearchNotes = useCallback(() => {
@@ -918,7 +998,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             <button onClick={toggleFullScreen} className="p-2 text-white hover:bg-[#404040] transition-colors">
               {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
             </button>
-            <button onClick={onClose} className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors">
+            <button 
+              onClick={onClose || (backButton?.onClick)} 
+              className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors"
+            >
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -987,9 +1070,14 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             <DockIcon 
               onClick={handleSavePaper}
               className={savedPapers.has(data?.id) ? 'bg-[#7AB627]/20' : ''}
-              title="Save Paper"
+              title={savingPaper ? 'Saving...' : savedPapers.has(data?.id) ? 'Paper Saved' : 'Save Paper'}
+              disabled={savingPaper}
             >
-              <Bookmark className="w-5 h-5 text-white/80" />
+              {savingPaper ? (
+                <CircularProgress className="w-5 h-5 text-white/80" />
+              ) : (
+                <Bookmark className={`w-5 h-5 ${savedPapers.has(data?.id) ? 'text-[#7AB627]' : 'text-white/80'}`} />
+              )}
             </DockIcon>
             <DockIcon 
               onClick={handleResearchNotes}
@@ -999,7 +1087,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
               <StickyNote className="w-5 h-5 text-white/80" />
             </DockIcon>
             <DockIcon onClick={toggleFullScreen}>{isFullScreen ? <Minimize2 className="w-5 h-5 text-white/80" /> : <Maximize2 className="w-5 h-5 text-white/80" />}</DockIcon>
-            <DockIcon onClick={onClose}><X className="w-5 h-5 text-white/80" /></DockIcon>
+            <DockIcon onClick={onClose || (backButton?.onClick)}><X className="w-5 h-5 text-white/80" /></DockIcon>
           </Dock>
         </div>
       </div>

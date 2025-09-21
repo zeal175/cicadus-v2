@@ -377,7 +377,6 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
       mainCircle
         .on("click", (event, d) => {
           event.stopPropagation()
-          setSelectedNodeId(d.id)
           setTooltip({ visible: false, x: 0, y: 0, content: null })
           
           if (onNodeClick) {
@@ -544,7 +543,6 @@ export default function CitationForceGraph({ data, width = 800, height = 600, on
         viewBox={`0 0 ${dimensions.width} ${dimensions.height}`}
         preserveAspectRatio="xMidYMid meet"
         onClick={() => {
-          setSelectedNodeId(null)
           setTooltip({ visible: false, x: 0, y: 0, content: null })
         }}
       />

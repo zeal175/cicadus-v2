@@ -688,7 +688,7 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
                               Callout {index + 1}
                             </div>
                             <div className="text-sm font-light font-poppins leading-relaxed">
-                              {callout.text || callout.context || callout.description || 'No callout text available'}
+                              {callout.rawText || callout.text || callout.context || callout.description || 'No callout text available'}
                             </div>
                             {callout.citationMarker && (
                               <div className="text-xs text-lime-400 mt-1 font-light font-poppins">
@@ -703,37 +703,69 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
                         
                         {/* Expanded callout details */}
                         {selectedCallout === index && (
-                          <div className="mt-3 pt-3 border-t border-white/10 space-y-2">
-                            {callout.authors && callout.authors.length > 0 && (
-                              <div className="text-xs">
-                                <span className="text-white/60 font-light font-poppins">Authors: </span>
-                                <span className="text-white/90 font-light font-poppins">
-                                  {Array.isArray(callout.authors) ? callout.authors.join(', ') : callout.authors}
-                                </span>
+                          <div className="mt-3 pt-3 border-t border-white/10 space-y-3">
+                            {/* Context Section - Show if available, prioritize rawText */}
+                            {callout.rawText || (callout.context && callout.context.text) ? (
+                              <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
+                                <p className="text-lime-300 font-light text-xs mb-2 font-poppins">Context:</p>
+                                <p className="text-lime-200 font-light font-poppins text-sm leading-relaxed">
+                                  {callout.rawText || callout.context?.text}
+                                </p>
+                                {callout.context?.confidence && (
+                                  <p className="text-lime-400/70 font-light text-xs mt-1 font-poppins">
+                                    Confidence: {Math.round(callout.context.confidence * 100)}%
+                                  </p>
+                                )}
+                                {callout.context?.text && callout.rawText && callout.rawText !== callout.context.text && (
+                                  <div className="mt-2 pt-2 border-t border-lime-400/20">
+                                    <p className="text-lime-300/80 font-light text-xs mb-1 font-poppins">Additional Context:</p>
+                                    <p className="text-lime-200/80 font-light font-poppins text-xs leading-relaxed italic">
+                                      {callout.context.text}
+                                    </p>
+                                  </div>
+                                )}
                               </div>
-                            )}
-                            {callout.year && (
-                              <div className="text-xs">
-                                <span className="text-white/60 font-light font-poppins">Year: </span>
-                                <span className="text-white/90 font-light font-poppins">{callout.year}</span>
-                              </div>
-                            )}
-                            {callout.confidence && (
-                              <div className="text-xs">
-                                <span className="text-white/60 font-light font-poppins">Confidence: </span>
-                                <span className="text-white/90 font-light font-poppins">
-                                  {Math.round(callout.confidence * 100)}%
-                                </span>
-                              </div>
-                            )}
-                            {callout.type && (
-                              <div className="text-xs">
-                                <span className="text-white/60 font-light font-poppins">Type: </span>
-                                <span className="text-white/90 font-light font-poppins capitalize">
-                                  {callout.type.replace('_', ' ')}
-                                </span>
-                              </div>
-                            )}
+                            ) : null}
+                            
+                            {/* Metadata Section */}
+                            <div className="space-y-2">
+                              {callout.authors && callout.authors.length > 0 && (
+                                <div className="text-xs">
+                                  <span className="text-white/60 font-light font-poppins">Authors: </span>
+                                  <span className="text-white/90 font-light font-poppins">
+                                    {Array.isArray(callout.authors) ? callout.authors.join(', ') : callout.authors}
+                                  </span>
+                                </div>
+                              )}
+                              {callout.year && (
+                                <div className="text-xs">
+                                  <span className="text-white/60 font-light font-poppins">Year: </span>
+                                  <span className="text-white/90 font-light font-poppins">{callout.year}</span>
+                                </div>
+                              )}
+                              {callout.confidence && (
+                                <div className="text-xs">
+                                  <span className="text-white/60 font-light font-poppins">Confidence: </span>
+                                  <span className="text-white/90 font-light font-poppins">
+                                    {Math.round(callout.confidence * 100)}%
+                                  </span>
+                                </div>
+                              )}
+                              {callout.type && (
+                                <div className="text-xs">
+                                  <span className="text-white/60 font-light font-poppins">Type: </span>
+                                  <span className="text-white/90 font-light font-poppins capitalize">
+                                    {callout.type.replace('_', ' ')}
+                                  </span>
+                                </div>
+                              )}
+                              {callout.citationMarker && (
+                                <div className="text-xs">
+                                  <span className="text-white/60 font-light font-poppins">Citation Marker: </span>
+                                  <span className="text-white/90 font-light font-poppins">{callout.citationMarker}</span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
