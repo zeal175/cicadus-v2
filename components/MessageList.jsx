@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 
 // Removed simulation component
 
-const MessageList = React.memo(({ 
+const MessageList = ({ 
   messages, 
   markdownComponents, 
   userMarkdownComponents, 
@@ -178,6 +178,6 @@ const MessageList = React.memo(({
       </div>
     </div>
   );
-});
+};
 
 export default MessageList;

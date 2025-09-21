@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useRef, useEffect, useState, createContext, useContext, useMemo, useCallback } from "react";
+import React, { memo, useRef, useEffect, useState, createContext, useContext } from "react";
 import ReactMarkdown from "react-markdown";
 import { Clipboard, Check, ThumbsUp, ThumbsDown } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -215,30 +215,30 @@ const processText = (text, papers = []) => {
   
   // Split by CitationMarker, InlineMath/BlockMath components, and bold tags
   const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>)/g);
-    
-    return parts.map((part, index) => {
-      if (part.startsWith('<CitationMarker')) {
-        const numberMatch = part.match(/number="([^"]+)"/);
-        const number = numberMatch ? numberMatch[1] : '1';
-        const paperData = papers[parseInt(number) - 1] || null;
-        return <CitationMarker key={index} number={number} paperData={paperData} />;
-      } else if (part.startsWith('<InlineMath')) {
-        const mathMatch = part.match(/math="([^"]+)"/);
-        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
-        return <InlineMath key={index} math={math} />;
-      } else if (part.startsWith('<BlockMath')) {
-        const mathMatch = part.match(/math="([^"]+)"/);
-        const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
-        return <BlockMath key={index} math={math} />;
-      } else if (part.startsWith('<strong')) {
-        // Extract the text content from the strong tag
-        const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
-        const text = textMatch ? textMatch[1] : part;
-        return <strong key={index} className="font-semibold text-white">{text}</strong>;
-      } else {
-        return part;
-      }
-    });
+  
+  return parts.map((part, index) => {
+    if (part.startsWith('<CitationMarker')) {
+      const numberMatch = part.match(/number="([^"]+)"/);
+      const number = numberMatch ? numberMatch[1] : '1';
+      const paperData = papers[parseInt(number) - 1] || null;
+      return <CitationMarker key={index} number={number} paperData={paperData} />;
+    } else if (part.startsWith('<InlineMath')) {
+      const mathMatch = part.match(/math="([^"]+)"/);
+      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+      return <InlineMath key={index} math={math} />;
+    } else if (part.startsWith('<BlockMath')) {
+      const mathMatch = part.match(/math="([^"]+)"/);
+      const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
+      return <BlockMath key={index} math={math} />;
+    } else if (part.startsWith('<strong')) {
+      // Extract the text content from the strong tag
+      const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
+      const text = textMatch ? textMatch[1] : part;
+      return <strong key={index} className="font-semibold text-white">{text}</strong>;
+    } else {
+      return part;
+    }
+  });
 };
 
 // Default markdown components with citation and math support
@@ -287,106 +287,43 @@ const createMarkdownComponents = (papers = []) => ({
 // Search Evolution Dropdown Component
 
 
-// Memoized component for paginated papers list with virtual scrolling
-const PapersListWithPagination = React.memo(({ papers, userQuery }) => {
+// Component for paginated papers list
+const PapersListWithPagination = ({ papers, userQuery }) => {
   const [visibleCount, setVisibleCount] = useState(5);
   const papersPerPage = 5;
-  const [containerHeight, setContainerHeight] = useState(400);
-  const containerRef = useRef(null);
   
-  // Memoize visible papers to prevent unnecessary recalculations
-  const visiblePapers = useMemo(() => {
-    return papers.slice(0, visibleCount);
-  }, [papers, visibleCount]);
+  const visiblePapers = papers.slice(0, visibleCount);
+  const hasMore = visibleCount < papers.length;
   
-  const hasMore = useMemo(() => {
-    return visibleCount < papers.length;
-  }, [visibleCount, papers.length]);
-  
-  const handleShowMore = useCallback(() => {
+  const handleShowMore = () => {
     setVisibleCount(prev => Math.min(prev + papersPerPage, papers.length));
-  }, [papers.length, papersPerPage]);
-  
-  // Memoize processed papers to avoid recreating objects on every render
-  const processedPapers = useMemo(() => {
-    return visiblePapers.map((paper, index) => ({
-      ...paper,
-      title: paper.title || "Untitled",
-      author: paper.author || paper.authors?.join(', ') || "Unknown Author",
-      year: paper.year || "N/A",
-      abstract: paper.abstract || "No abstract available",
-      citations: paper.citations || paper.citationCount,
-      link: paper.url || paper.link,
-      paperNumber: index + 1
-    }));
-  }, [visiblePapers]);
-
-  // Virtual scrolling for large lists (50+ papers)
-  const shouldUseVirtualScrolling = papers.length > 50;
-  const itemHeight = 120; // Estimated height per paper item
-  
-  const virtualItems = useMemo(() => {
-    if (!shouldUseVirtualScrolling) return processedPapers;
-    
-    const visibleStart = Math.floor(containerHeight / itemHeight);
-    const visibleEnd = Math.min(visibleStart + 10, processedPapers.length); // Show 10 items at a time
-    
-    return processedPapers.slice(0, visibleEnd);
-  }, [processedPapers, shouldUseVirtualScrolling, containerHeight]);
-
-  // Update container height on resize
-  useEffect(() => {
-    const updateHeight = () => {
-      if (containerRef.current) {
-        setContainerHeight(containerRef.current.clientHeight);
-      }
-    };
-    
-    updateHeight();
-    window.addEventListener('resize', updateHeight);
-    return () => window.removeEventListener('resize', updateHeight);
-  }, []);
+  };
   
   return (
     <div className="border-l-2 font-poppins border-[#B7FF77]/30 pl-4 py-2">
+      
       {/* Papers list */}
-      <div 
-        ref={containerRef}
-        className="space-y-2"
-        style={shouldUseVirtualScrolling ? { height: '400px', overflowY: 'auto' } : {}}
-      >
-        {shouldUseVirtualScrolling ? (
-          // Virtual scrolling for large lists
-          <div style={{ height: `${processedPapers.length * itemHeight}px`, position: 'relative' }}>
-            {virtualItems.map((paper, index) => (
-              <div
-                key={`${paper.doi || paper.paperId || paper.title}-${index}`}
-                style={{
-                  position: 'absolute',
-                  top: `${index * itemHeight}px`,
-                  width: '100%',
-                  height: `${itemHeight}px`
-                }}
-              >
-                <PaperAccordion 
-                  paper={paper}
-                  userQuery={userQuery}
-                  paperNumber={paper.paperNumber}
-                />
-              </div>
-            ))}
-          </div>
-        ) : (
-          // Regular rendering for smaller lists
-          processedPapers.map((paper, index) => (
+      <div className="space-y-2">
+        {visiblePapers.map((paper, index) => (
             <PaperAccordion 
               key={`${paper.doi || paper.paperId || paper.title}-${index}`}
-              paper={paper}
+              paper={{
+                title: paper.title || "Untitled",
+                author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+                year: paper.year || "N/A",
+                abstract: paper.abstract || "No abstract available",
+                citations: paper.citations || paper.citationCount,
+                link: paper.url || paper.link,
+                doi: paper.doi,
+                source: paper.source,
+                searchStrategy: paper.searchStrategy,
+                relevanceScore: paper.relevanceScore,
+                relevanceReason: paper.relevanceReason
+              }}
               userQuery={userQuery}
-              paperNumber={paper.paperNumber}
+              paperNumber={index + 1}
             />
-          ))
-        )}
+        ))}
       </div>
       
       {/* Show More button */}
@@ -408,9 +345,9 @@ const PapersListWithPagination = React.memo(({ papers, userQuery }) => {
       )}
     </div>
   );
-});
+};
 
-const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
+const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [analysis, setAnalysis] = useState('');
@@ -424,53 +361,20 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
-  const [isInViewport, setIsInViewport] = useState(false);
-  const accordionRef = useRef(null);
 
-  // Memoize paper data processing to prevent recalculation on every render
-  const processedPaperData = useMemo(() => {
-    const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
-                     typeof paper.title === 'object' ? String(paper.title).trim() : 
-                     "Untitled";
-    const safeAuthors = typeof paper.author === 'string' ? paper.author : 
-                       Array.isArray(paper.author) ? paper.author.join(', ') :
-                       'Unknown Author';
-    const safeYear = paper.year ? String(paper.year) : "N/A";
-    const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
-                        typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
-                        "No abstract available";
-    const safeLink = typeof paper.link === 'string' ? paper.link :
-                    typeof paper.url === 'string' ? paper.url : "#";
-    
-    return {
-      safeTitle,
-      safeAuthors,
-      safeYear,
-      safeAbstract,
-      safeLink
-    };
-  }, [paper.title, paper.author, paper.year, paper.abstract, paper.link, paper.url]);
-
-  const { safeTitle, safeAuthors, safeYear, safeAbstract, safeLink } = processedPaperData;
-
-  // Intersection Observer for lazy loading
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsInViewport(true);
-          observer.disconnect(); // Stop observing once in viewport
-        }
-      },
-      { threshold: 0.1, rootMargin: '50px' }
-    );
-
-    if (accordionRef.current) {
-      observer.observe(accordionRef.current);
-    }
-
-    return () => observer.disconnect();
-  }, []);
+  // Ensure paper data is properly formatted with type checking
+  const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
+                   typeof paper.title === 'object' ? String(paper.title).trim() : 
+                   "Untitled";
+  const safeAuthors = typeof paper.author === 'string' ? paper.author : 
+                     Array.isArray(paper.author) ? paper.author.join(', ') :
+                     'Unknown Author';
+  const safeYear = paper.year ? String(paper.year) : "N/A";
+  const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
+                      typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
+                      "No abstract available";
+  const safeLink = typeof paper.link === 'string' ? paper.link :
+                  typeof paper.url === 'string' ? paper.url : "#";
 
   useEffect(() => {
     if (contentRef.current) {
@@ -478,8 +382,8 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
     }
   }, [isOpen, showAnalysis, analysis]);
 
-  const fetchAnalysis = useCallback(async () => {
-    if (!showAnalysis || analysis || !isInViewport) return;
+  const fetchAnalysis = async () => {
+    if (!showAnalysis || analysis) return;
     
     setIsLoadingAnalysis(true);
     try {
@@ -509,9 +413,9 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
     } finally {
       setIsLoadingAnalysis(false);
     }
-  }, [showAnalysis, analysis, isInViewport, userQuery, safeTitle, safeAuthors, safeYear, safeAbstract]);
+  };
 
-  const handleBuildTree = useCallback(async () => {
+  const handleBuildTree = async () => {
     // If we already have tree data, show it
     if (citationTreeData) {
       window.dispatchEvent(new CustomEvent('showCitationTree', {
@@ -523,8 +427,6 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
       }));
       return;
     }
-
-    if (!isInViewport) return; // Don't build tree if not in viewport
 
     setIsLoadingTree(true);
     try {
@@ -575,7 +477,7 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
       console.error('Error generating tree:', error);
       setIsLoadingTree(false);
     }
-  }, [citationTreeData, citationId, isInViewport, safeTitle]);
+  };
 
   const pollCitationJob = async (jobId) => {
     const pollInterval = 8000; // 8 seconds (KEEP - magic number)
@@ -751,12 +653,9 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
 
   return (
     <>
-      <div 
-        ref={accordionRef}
-        className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
-          isOpen ? 'border-[#B7FF77]' : 'border-[#333]'
-        }`}
-      >
+      <div className={`border rounded-lg mb-2  font-poppins overflow-hidden transition-all duration-300 ${
+        isOpen ? 'border-[#B7FF77]' : 'border-[#333]'
+      }`}>
         <div className="flex items-center justify-between p-3 hover:bg-[#282928] transition-colors">
           <button
             onClick={() => setIsOpen(!isOpen)}
@@ -929,7 +828,7 @@ const PaperAccordion = React.memo(({ paper, userQuery, paperNumber }) => {
       />
     </>
   );
-});
+};
 
 const MessageItem = memo(({ 
     message, 
@@ -1182,17 +1081,7 @@ const MessageItem = memo(({
       );
     }
 
-    // Helper function to detect JSON strings
-    const isJsonString = (str) => {
-      try {
-        const result = JSON.parse(str);
-        return typeof result === 'object' && result !== null;
-      } catch (e) {
-        return false;
-      }
-    };
-
-    const renderMessageContent = useMemo(() => {
+    const renderMessageContent = () => {
       // Safety check for message
       if (!message) {
         return <div className="text-red-400">Error: Message data not available</div>;
@@ -1374,7 +1263,17 @@ const MessageItem = memo(({
           />
         );
       }
-    }, [message, userMarkdownComponents, markdownComponents, isVisible, isNewResponse]);
+    };
+
+    // Helper function to detect JSON strings
+    const isJsonString = (str) => {
+      try {
+        const result = JSON.parse(str);
+        return typeof result === 'object' && result !== null;
+      } catch (e) {
+        return false;
+      }
+    };
 
     return (
         <div 
@@ -1406,7 +1305,7 @@ const MessageItem = memo(({
                         ? `transition-all duration-700 ease-in-out ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`
                         : ''
                     }>
-                        {renderMessageContent}
+                        {renderMessageContent()}
                     </div>
                 )}
 
