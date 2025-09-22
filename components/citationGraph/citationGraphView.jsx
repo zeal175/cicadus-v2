@@ -614,30 +614,49 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   // Handle clicking on a reference to open PaperDetailsSidebar
   const handleReferenceClick = useCallback((reference) => {
     console.log("🔍 Reference clicked:", reference)
+    console.log("🔍 Reference callouts:", reference.callouts)
     
     // Ensure callouts have proper context data mapped
     const referenceWithContext = {
       ...reference,
-      callouts: reference.callouts?.map(callout => ({
-        ...callout,
-        // Ensure context is properly structured for the sidebar - prioritize rawText
-        context: callout.context ? {
-          text: callout.rawText || callout.context.text || callout.context,
-          callout: callout.text || callout.citationMarker || 'No callout text',
-          confidence: callout.contextConfidence || callout.confidence || 0,
-          type: callout.contextType || 'extracted',
-          position: callout.position || null,
-          rawText: callout.rawText || null
-        } : null
-      })) || []
+      callouts: reference.callouts?.map(callout => {
+        console.log("🔍 Processing callout:", callout)
+        console.log("🔍 Callout rawText:", callout.rawText)
+        console.log("🔍 Callout context:", callout.context)
+        
+        return {
+          ...callout,
+          // Ensure context is properly structured for the sidebar - prioritize rawText
+          context: callout.context ? {
+            text: callout.rawText || callout.context.text || callout.context,
+            callout: callout.text || callout.citationMarker || 'No callout text',
+            confidence: callout.contextConfidence || callout.confidence || 0,
+            type: callout.contextType || 'extracted',
+            position: callout.position || null,
+            rawText: callout.rawText || null
+          } : {
+            // If no context object, create one with rawText
+            text: callout.rawText || callout.text || callout.description || 'No context available',
+            callout: callout.text || callout.citationMarker || 'No callout text',
+            confidence: callout.confidence || 0,
+            type: 'extracted',
+            position: callout.position || null,
+            rawText: callout.rawText || null
+          }
+        }
+      }) || []
     }
     
+    console.log("🔍 Reference with context:", referenceWithContext)
     setSelectedPaper(referenceWithContext)
   }, [])
 
   // Handle clicking on a callout to open PaperDetailsSidebar
   const handleCalloutClick = useCallback((callout, parentReference) => {
     console.log("🔍 Callout clicked:", callout, "from reference:", parentReference)
+    console.log("🔍 Callout rawText:", callout.rawText)
+    console.log("🔍 Callout context:", callout.context)
+    
     // Create a paper object from the callout data with proper context mapping
     const calloutPaper = {
       id: callout.id || `${parentReference.id}-callout-${callout.citationMarker || 'unknown'}`,
@@ -661,6 +680,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         rawText: callout.rawText || null
       }
     }
+    
+    console.log("🔍 Callout paper with context:", calloutPaper)
     setSelectedPaper(calloutPaper)
   }, [])
 
