@@ -5,6 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
+import { isResearchMatchChatEnabled, getAvailableCommands } from "@/lib/chatTools/researchMatchTools";
 import {
   Menu,
   ArrowDown,
@@ -84,6 +85,7 @@ export function ChatForm() {
   const [isResponding, setIsResponding] = useState(false);
   const [showNotesPanel, setShowNotesPanel] = useState(false);
   const [showPDFUpload, setShowPDFUpload] = useState(false);
+  const [showCommandHints, setShowCommandHints] = useState(false);
 
 
   const { user, loading: authLoading, signOut } = useAuth();
@@ -254,10 +256,26 @@ export function ChatForm() {
       }
     };
 
+    const handleResearchMatchAction = (event) => {
+      const { command } = event.detail;
+      console.log('🔬 Research Match action triggered:', command);
+      
+      // Set the command as input and submit
+      setInput(command);
+      setTimeout(() => {
+        const form = document.querySelector('form');
+        if (form) {
+          form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        }
+      }, 100);
+    };
+
     window.addEventListener('showCitationTree', handleShowCitationTree);
+    window.addEventListener('researchMatchAction', handleResearchMatchAction);
     
     return () => {
       window.removeEventListener('showCitationTree', handleShowCitationTree);
+      window.removeEventListener('researchMatchAction', handleResearchMatchAction);
     };
   }, []);
 
@@ -1351,7 +1369,7 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask Cicadus"
+                      placeholder={isResearchMatchChatEnabled() ? "Ask Cicadus or try /opps, /matches, /labs..." : "Ask Cicadus"}
                       className="min-h-[32px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-4 lg:px-3 pt-1 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins placeholder-white/50"
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
@@ -1361,6 +1379,8 @@ export function ChatForm() {
                           handleSubmit(e);
                         }
                       }}
+                      onFocus={() => setShowCommandHints(true)}
+                      onBlur={() => setTimeout(() => setShowCommandHints(false), 200)}
                     />
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
                       <div className="flex items-center gap-1">
@@ -1573,7 +1593,7 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask Cicadus"
+                      placeholder={isResearchMatchChatEnabled() ? "Ask Cicadus or try /opps, /matches, /labs..." : "Ask Cicadus"}
                       className="min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-0 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins placeholder-white/30"
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
@@ -1583,6 +1603,8 @@ export function ChatForm() {
                           handleSubmit(e);
                         }
                       }}
+                      onFocus={() => setShowCommandHints(true)}
+                      onBlur={() => setTimeout(() => setShowCommandHints(false), 200)}
                     />
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 lg:px-2 py-2 lg:py-1.5 bg-transparent">
                       <div className="flex items-center gap-1">
@@ -1630,6 +1652,23 @@ export function ChatForm() {
                   <div className="text-center mt-2 lg:mt-1.5 text-xs lg:text-[11px] text-gray-300">
                     Cicadus can make mistakes. Check important info.
                   </div>
+                  
+                  {/* Research Match Command Hints */}
+                  {isResearchMatchChatEnabled() && showCommandHints && (
+                    <div className="absolute bottom-full left-0 right-0 mb-2 bg-[#1a1a1a] border border-[#3A3A3A] rounded-lg shadow-xl z-50 max-h-48 overflow-y-auto">
+                      <div className="p-3">
+                        <div className="text-xs text-lime-400 font-medium mb-2">Research Match Commands:</div>
+                        <div className="space-y-1">
+                          {getAvailableCommands().map((cmd, index) => (
+                            <div key={index} className="text-xs text-gray-300">
+                              <span className="text-lime-300 font-mono">{cmd.command}</span>
+                              <span className="text-gray-400 ml-2">{cmd.description}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

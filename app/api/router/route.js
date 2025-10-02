@@ -10,6 +10,10 @@ import {
   getPaperMetadataFromCache,
   savePaperMetadataToCache,
 } from '@/lib/paper_search/paperMetadataCache';
+import { 
+  handleResearchMatchCommand, 
+  isResearchMatchChatEnabled 
+} from '@/lib/chatTools/researchMatchTools';
 import crypto from 'crypto'
 
 // Timeout helper function with retry logic
@@ -67,6 +71,38 @@ export async function POST(request) {
     }
 
     console.log("📨 Incoming user message:", message);
+
+    // 🔬 Research Match Slash Commands (if enabled)
+    if (isResearchMatchChatEnabled() && user?.id) {
+      const slashCommandMatch = message.match(/^\/(\w+)(?:\s+(.*))?$/);
+      if (slashCommandMatch) {
+        const [, command, argsString] = slashCommandMatch;
+        const args = argsString ? argsString.trim().split(/\s+/) : [];
+        
+        console.log("🔬 Research Match command detected:", command, "args:", args);
+        
+        try {
+          const result = await handleResearchMatchCommand(command, user.id, args);
+          
+          return NextResponse.json({
+            role: "assistant",
+            content: result.message || "Command processed",
+            type: result.type,
+            cards: result.cards,
+            actions: result.actions,
+            id: crypto.randomUUID()
+          });
+        } catch (error) {
+          console.error("❌ Research Match command error:", error);
+          return NextResponse.json({
+            role: "assistant",
+            content: `Error processing command: ${error.message}`,
+            type: "researchMatch.error",
+            id: crypto.randomUUID()
+          });
+        }
+      }
+    }
 
     // Get the base URL for internal API calls
     const baseUrl = getApiBaseUrl(request);

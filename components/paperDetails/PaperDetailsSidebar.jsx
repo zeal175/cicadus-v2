@@ -17,6 +17,37 @@ const getRelationshipColor = (relationshipType) => {
   return colors[relationshipType] || colors.unknown
 }
 
+// Helper functions for author name formatting
+const toLastFirst = (name) => {
+  const n = name.trim();
+  if (n.includes(',')) return n; // already Last, First
+  const parts = n.split(/\s+/);
+  if (parts.length === 1) return n;
+  const last = parts.pop();
+  return `${last}, ${parts.join(' ')}`;
+};
+
+const toFirstLast = (name) => {
+  const n = name.trim();
+  if (!n.includes(',')) return n;
+  const [last, rest] = n.split(',', 2);
+  return `${rest.trim()} ${last.trim()}`.replace(/\s+/g, ' ');
+};
+
+const formatAuthorAPA = (name) => {
+  const n = name.trim();
+  if (n.includes(',')) {
+    const [last, rest] = n.split(',', 2);
+    const initials = rest.trim().split(/\s+/).map(p => `${p[0].toUpperCase()}.`).join(' ');
+    return `${last.trim()}, ${initials}`;
+  } else {
+    const parts = n.split(/\s+/);
+    const last = parts.pop();
+    const initials = parts.map(p => `${p[0].toUpperCase()}.`).join(' ');
+    return `${last}, ${initials}`;
+  }
+};
+
 // Bibliography formatting functions
 const formatCitation = (paper, format) => {
   const authors = paper.authors && paper.authors.length > 0 ? paper.authors : ["Unknown Author"]
@@ -61,70 +92,28 @@ const formatCitation = (paper, format) => {
     if (authors.length === 0) return "Unknown Author"
     
     switch (format) {
-      case 'MLA':
-        if (authors.length === 1) return authors[0]
-        if (authors.length === 2) {
-          // Split first author into Last, First format
-          const firstAuthor = authors[0].includes(',') ? authors[0] : authors[0]
-          return `${firstAuthor}, and ${authors[1]}`
-        }
-        // For 3+ authors, use "Last, First, et al."
-        const firstAuthorMLA = authors[0].includes(',') ? authors[0] : authors[0]
-        return `${firstAuthorMLA}, et al`
+      case 'MLA': {
+        if (authors.length === 1) return toLastFirst(authors[0]);
+        if (authors.length === 2) return `${toLastFirst(authors[0])}, and ${toFirstLast(authors[1])}`;
+        return `${toLastFirst(authors[0])}, et al.`;
+      }
         
-      case 'APA':
-        // List all authors up to 20 in "Last, F. M." format
-        if (authors.length === 1) {
-          // Convert "First Last" to "Last, F."
-          const parts = authors[0].trim().split(' ')
-          if (parts.length >= 2) {
-            const lastName = parts[parts.length - 1]
-            const firstInitial = parts[0].charAt(0).toUpperCase()
-            const middleInitials = parts.slice(1, -1).map(name => name.charAt(0).toUpperCase()).join('. ')
-            return middleInitials ? `${lastName}, ${firstInitial}. ${middleInitials}.` : `${lastName}, ${firstInitial}.`
-          }
-          return authors[0]
-        }
-        if (authors.length === 2) {
-          // Format both authors as "Last, F. M."
-          const formatAuthor = (author) => {
-            const parts = author.trim().split(' ')
-            if (parts.length >= 2) {
-              const lastName = parts[parts.length - 1]
-              const firstInitial = parts[0].charAt(0).toUpperCase()
-              const middleInitials = parts.slice(1, -1).map(name => name.charAt(0).toUpperCase()).join('. ')
-              return middleInitials ? `${lastName}, ${firstInitial}. ${middleInitials}.` : `${lastName}, ${firstInitial}.`
-            }
-            return author
-          }
-          return `${formatAuthor(authors[0])}, & ${formatAuthor(authors[1])}`
-        }
-        // For 3+ authors, format all as "Last, F. M."
-        const formatAuthor = (author) => {
-          const parts = author.trim().split(' ')
-          if (parts.length >= 2) {
-            const lastName = parts[parts.length - 1]
-            const firstInitial = parts[0].charAt(0).toUpperCase()
-            const middleInitials = parts.slice(1, -1).map(name => name.charAt(0).toUpperCase()).join('. ')
-            return middleInitials ? `${lastName}, ${firstInitial}. ${middleInitials}.` : `${lastName}, ${firstInitial}.`
-          }
-          return author
-        }
-        const formattedAuthors = authors.map(formatAuthor)
-        const lastAuthor = formattedAuthors.pop()
-        return formattedAuthors.join(', ') + ', & ' + lastAuthor
+      case 'APA': {
+        const formatted = authors.map(formatAuthorAPA);
+        if (formatted.length === 1) return formatted[0];
+        const last = formatted.pop();
+        return `${formatted.join(', ')}, & ${last}`;
+      }
         
-      case 'Chicago':
-        // First Last format, all authors listed
-        if (authors.length === 1) return authors[0]
-        if (authors.length === 2) return `${authors[0]} and ${authors[1]}`
-        // For 3+ authors, add "and" before the last author
-        const finalAuthor = authors[authors.length - 1]
-        const remainingAuthors = authors.slice(0, -1)
-        return `${remainingAuthors.join(', ')}, and ${finalAuthor}`
+      case 'Chicago': {
+        if (authors.length === 1) return toFirstLast(authors[0]);
+        if (authors.length === 2) return `${toFirstLast(authors[0])} and ${toFirstLast(authors[1])}`;
+        const last = toFirstLast(authors[authors.length - 1]);
+        return `${authors.slice(0, -1).map(toFirstLast).join(', ')}, and ${last}`;
+      }
         
       case 'BibTeX':
-        return authors.join(' and ')
+        return authors.map(toLastFirst).join(' and ')
         
       default:
         return authors.join(', ')
@@ -359,12 +348,16 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     relationship: paper.relationship
   });
 
-  // Handle authors format - support both array and string
+  // Handle authors format - support both array and string with improved parsing
   const formatAuthors = (authors) => {
-    if (Array.isArray(authors)) {
-      return authors.filter(Boolean); // Filter out any null/undefined values
-    } else if (typeof authors === 'string') {
-      return authors.split(', ').filter(Boolean);
+    if (Array.isArray(authors)) return authors.filter(Boolean).map(a => a.trim());
+    if (typeof authors === 'string') {
+      const s = authors.trim();
+      if (!s) return [];
+      if (s.includes(';')) return s.split(';').map(a => a.trim()).filter(Boolean);
+      if (/\s+(?:and|&)\s+/i.test(s)) return s.split(/\s+(?:and|&)\s+/i).map(a => a.trim()).filter(Boolean);
+      if (/et al\.?/i.test(s)) return [s.replace(/,?\s*et al\.?/i, '').trim()];
+      return [s];
     }
     return [];
   };
@@ -675,6 +668,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                 <p className="text-xs text-gray-400 mb-2">Preview:</p>
                 <p 
                   className="text-sm text-gray-300 font-mono leading-relaxed break-words"
+
                   dangerouslySetInnerHTML={{ __html: currentCitation }}
                 />
               </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Settings, ChevronLeft } from "lucide-react";
+import { Settings, ChevronLeft, Home, Microscope, GraduationCap, FileText, Users, Briefcase } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -10,11 +10,23 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { Button } from "@/components/ui/button";
 import AssistanceInquiry from "@/components/AssistanceInquiry";
 import { useSidebar } from "@/hooks/use-sidebar";
+import { useAuth } from "@/contexts/AuthContext";
+import Link from "next/link";
 
 export default function MainLayout({ children }) {
   const { state, setState } = useSidebar();
+  const { user } = useAuth();
+
+  const navigationItems = [
+    { href: "/", label: "Home", icon: Home },
+    { href: "/micro-tasks", label: "Micro-Tasks", icon: Briefcase },
+    { href: "/applications", label: "My Applications", icon: FileText },
+    { href: "/labs", label: "My Labs", icon: Microscope },
+    { href: "/profile", label: "Profile", icon: Settings },
+  ];
 
   return (
     <SidebarProvider defaultOpen={state === "expanded"} onOpenChange={(open) => setState(open ? "expanded" : "collapsed")}>
@@ -34,13 +46,40 @@ export default function MainLayout({ children }) {
             </button>
           </SidebarHeader>
           <SidebarContent>
-            {/* Your sidebar content here */}
+            <nav className="space-y-1 p-2">
+              {navigationItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link key={item.href} href={item.href}>
+                    <Button
+                      variant="ghost"
+                      className="w-full justify-start text-white/70 hover:text-white hover:bg-[#2A2A2A]"
+                    >
+                      <Icon className="h-4 w-4 mr-2" />
+                      {state === "expanded" && <span>{item.label}</span>}
+                    </Button>
+                  </Link>
+                );
+              })}
+            </nav>
           </SidebarContent>
           <SidebarFooter>
-            <button className="flex w-full items-center gap-2 rounded-md p-2 text-sm text-white/70 transition-colors hover:bg-[#2A2A2A] hover:text-white">
-              <Settings className="h-4 w-4" />
-              <span>Settings</span>
-            </button>
+            <div className="p-2">
+              <div className="text-xs text-white/50 mb-2">
+                {user?.email}
+              </div>
+              <Button
+                variant="ghost"
+                className="w-full justify-start text-white/70 hover:text-white hover:bg-[#2A2A2A]"
+                onClick={() => {
+                  // Add logout functionality here
+                  window.location.href = '/api/auth/logout';
+                }}
+              >
+                <Settings className="h-4 w-4 mr-2" />
+                {state === "expanded" && <span>Sign Out</span>}
+              </Button>
+            </div>
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 bg-[#121212]">

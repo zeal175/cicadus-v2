@@ -849,6 +849,104 @@ const MessageItem = memo(({
                     </div>
                 )}
 
+                {/* Research Match Action Cards */}
+                {message.role === "assistant" && message.type?.startsWith('researchMatch') && message.actions && (
+                    <div className="mt-4 space-y-2">
+                        {message.actions.map((action, index) => (
+                            <div key={index} className="flex flex-wrap gap-2">
+                                <button
+                                    onClick={() => {
+                                        if (action.action === 'navigate') {
+                                            window.location.href = action.url;
+                                        } else if (action.action === 'apply') {
+                                            // Handle apply action - could trigger a command
+                                            const command = `/apply ${action.taskId}`;
+                                            // Dispatch a custom event or call a callback
+                                            window.dispatchEvent(new CustomEvent('researchMatchAction', {
+                                                detail: { action, command }
+                                            }));
+                                        } else if (action.action === 'sync-orcid') {
+                                            const command = `/sync-orcid ${action.orcid} ${action.labId || ''}`;
+                                            window.dispatchEvent(new CustomEvent('researchMatchAction', {
+                                                detail: { action, command }
+                                            }));
+                                        }
+                                    }}
+                                    className="px-3 py-1.5 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 hover:text-lime-200 border border-lime-500/30 rounded-md text-xs font-medium transition-colors"
+                                >
+                                    {action.label}
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                {/* Research Match Cards */}
+                {message.role === "assistant" && message.type?.startsWith('researchMatch') && message.cards && (
+                    <div className="mt-4 space-y-3">
+                        {message.cards.map((card, index) => (
+                            <div key={index} className="bg-[#1a1a1a] border border-[#3A3A3A] rounded-lg p-3">
+                                <div className="flex items-start justify-between">
+                                    <div className="flex-1">
+                                        <h4 className="text-sm font-medium text-white mb-1">{card.title}</h4>
+                                        <p className="text-xs text-gray-400 mb-2">{card.description}</p>
+                                        <div className="flex items-center gap-4 text-xs text-gray-500">
+                                            {card.lab && <span>Lab: {card.lab}</span>}
+                                            {card.duration && <span>Duration: {card.duration}</span>}
+                                            {card.score && <span>Match: {card.score}</span>}
+                                            {card.isPaid !== undefined && (
+                                                <span className={card.isPaid ? 'text-green-400' : 'text-gray-400'}>
+                                                    {card.isPaid ? 'Paid' : 'Volunteer'}
+                                                </span>
+                                            )}
+                                        </div>
+                                        {card.reasons && (
+                                            <div className="mt-2">
+                                                <div className="text-xs text-gray-500 mb-1">Why this matches:</div>
+                                                <ul className="text-xs text-gray-400 space-y-1">
+                                                    {card.reasons.map((reason, reasonIndex) => (
+                                                        <li key={reasonIndex} className="flex items-center gap-1">
+                                                            <span className="w-1 h-1 bg-lime-400 rounded-full"></span>
+                                                            {reason}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                {card.actions && (
+                                    <div className="mt-3 flex flex-wrap gap-2">
+                                        {card.actions.map((action, actionIndex) => (
+                                            <button
+                                                key={actionIndex}
+                                                onClick={() => {
+                                                    if (action.action === 'navigate') {
+                                                        window.location.href = action.url;
+                                                    } else if (action.action === 'apply') {
+                                                        const command = `/apply ${action.taskId}`;
+                                                        window.dispatchEvent(new CustomEvent('researchMatchAction', {
+                                                            detail: { action, command }
+                                                        }));
+                                                    } else if (action.action === 'sync-orcid') {
+                                                        const command = `/sync-orcid ${action.orcid} ${action.labId || ''}`;
+                                                        window.dispatchEvent(new CustomEvent('researchMatchAction', {
+                                                            detail: { action, command }
+                                                        }));
+                                                    }
+                                                }}
+                                                className="px-2 py-1 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 hover:text-lime-200 border border-lime-500/30 rounded text-xs font-medium transition-colors"
+                                            >
+                                                {action.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 {message.role === "assistant" && (
                     <div className="flex space-x-2 mt-4 text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200">
                         {/* Your copy / thumbs buttons */}
