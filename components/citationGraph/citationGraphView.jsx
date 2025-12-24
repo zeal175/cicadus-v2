@@ -4,10 +4,10 @@ import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home, X, ChevronDown, FileText, List, Bookmark, StickyNote } from "lucide-react"
+import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home, X, ChevronDown, FileText, List, Bookmark, BookOpen } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
+import PdfViewerWrapper from '@/components/pdfViewer/PdfViewerWrapper'
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
-import NoteTakingPanel from "../notes/NoteTakingPanel"
 import { Dock, DockIcon } from "src/components/magicui/dock"
 import { useToast } from "@/components/ui/use-toast"
 
@@ -190,7 +190,7 @@ const ReferenceItem = memo(({
 
 ReferenceItem.displayName = 'ReferenceItem'
 
-export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose, backButton }) {
+export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose, backButton, jobId }) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -211,8 +211,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewExpanded, setReviewExpanded] = useState(false)
   const [savedPapers, setSavedPapers] = useState(new Set())
-  const [showResearchNotes, setShowResearchNotes] = useState(false)
   const [savingPaper, setSavingPaper] = useState(false)
+  const [showPDFViewer, setShowPDFViewer] = useState(false)
+  const [pdfStorageUrl, setPdfStorageUrl] = useState(null)
   const referenceListRef = useRef(null)
   const [visibleReferencesCount, setVisibleReferencesCount] = useState(20)
   const { toast } = useToast()
@@ -371,6 +372,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   useEffect(() => {
     if (!citationId) return
+    console.log('🔄 [PDF VIEWER] Citation graph view mounted/updated with citationId:', citationId);
     setData(null)
     setRawTreeData(null)
     setError(null)
@@ -394,27 +396,312 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   useEffect(() => {
     if (citationData?.tree) {
       setData(citationData.tree)
+      console.log('📊 [PDF VIEWER] Citation tree data loaded, jobId:', citationData.tree.jobId || 'Not available');
     }
   }, [citationData])
 
-  // Load saved papers on component mount
+  // Load saved papers only when needed (lazy loading)
+  const [hasLoadedSavedPapers, setHasLoadedSavedPapers] = useState(false);
+  
+  // Load saved papers only when user interacts with save functionality
+  const loadSavedPapersIfNeeded = useCallback(async () => {
+    if (hasLoadedSavedPapers) return; // Already loaded
+    
+    try {
+      // Add timeout to prevent hanging requests
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+      
+      const response = await fetch('/api/saved-papers', {
+        signal: controller.signal
+      });
+      
+      clearTimeout(timeoutId);
+      
+      if (response.ok) {
+        const result = await response.json();
+        const savedPaperIds = new Set(result.papers?.map(paper => paper.root_paper_id).filter(Boolean) || []);
+        setSavedPapers(savedPaperIds);
+        setHasLoadedSavedPapers(true);
+        console.log('📚 Loaded saved papers:', savedPaperIds.size);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        console.warn('⚠️ Saved papers request timed out');
+      } else {
+        console.error('❌ Error loading saved papers:', error);
+      }
+    }
+  }, [hasLoadedSavedPapers]);
+  
+  // Load saved papers when component becomes visible or when save button might be shown
   useEffect(() => {
-    const loadSavedPapers = async () => {
+    // Only load if citation data is available (component is actually being used)
+    if (citationData && !hasLoadedSavedPapers) {
+      // Use Intersection Observer or delay to avoid blocking initial render
+      const timer = setTimeout(() => {
+        loadSavedPapersIfNeeded();
+      }, 1000); // Delay by 1 second to avoid blocking
+      
+      return () => clearTimeout(timer);
+    }
+  }, [citationData, hasLoadedSavedPapers, loadSavedPapersIfNeeded]);
+
+  // Helper function to log to server terminal
+  const logToTerminal = async (step, message, data = null, level = 'info') => {
+    try {
+      await fetch('/api/debug/terminal-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step, message, data, level })
+      });
+    } catch (error) {
+      // Fallback to browser console if server logging fails
+      console.error('Failed to log to terminal:', error);
+    }
+  };
+
+  // Load PDF storage URL from database field pdf_storage_url using jobId
+  useEffect(() => {
+    const loadPDFStorageUrl = async () => {
+      // Use jobId from props, data, or fall back to citationId
+      // Also check citationData for jobId in various possible locations
+      const currentJobId = jobId || 
+                          data?.jobId || 
+                          citationData?.jobId || 
+                          citationData?.tree?.jobId ||
+                          citationData?.metadata?.jobId ||
+                          citationData?.storagePath || // Try to extract from storage path
+                          citationId;
+      if (!currentJobId) {
+        await logToTerminal('STEP 7 - FRONTEND LOAD', 'No jobId available, skipping PDF storage URL load', {
+          propJobId: jobId,
+          dataJobId: data?.jobId,
+          citationDataJobId: citationData?.jobId,
+          citationDataTreeJobId: citationData?.tree?.jobId,
+          citationDataMetadataJobId: citationData?.metadata?.jobId,
+          citationId: citationId,
+          hasCitationData: !!citationData,
+          hasData: !!data
+        }, 'warn');
+        
+        // Try to find jobId by searching citation jobs table
+        if (data?.title || citationId) {
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'Attempting to find jobId by searching citation jobs', {
+            title: data?.title,
+            citationId: citationId
+          });
+          
+          try {
+            const searchResponse = await fetch(`/api/citation-jobs/search?title=${encodeURIComponent(data?.title || '')}&paperId=${encodeURIComponent(citationId || '')}`);
+            if (searchResponse.ok) {
+              const searchResult = await searchResponse.json();
+              if (searchResult.jobId) {
+                await logToTerminal('STEP 7 - FRONTEND LOAD', 'Found jobId via search, retrying PDF storage URL load', {
+                  foundJobId: searchResult.jobId
+                });
+                // Retry with found jobId
+                const retryResponse = await fetch(`/api/citation-jobs/status/${searchResult.jobId}`);
+                if (retryResponse.ok) {
+                  const retryResult = await retryResponse.json();
+                  if (retryResult.pdfStorageUrl) {
+                    setPdfStorageUrl(retryResult.pdfStorageUrl);
+                    await logToTerminal('STEP 7 - FRONTEND LOAD', 'Successfully loaded PDF storage URL via jobId search', {
+                      pdfStorageUrl: retryResult.pdfStorageUrl
+                    });
+                    return;
+                  }
+                }
+              }
+            }
+          } catch (searchError) {
+            await logToTerminal('STEP 7 - FRONTEND LOAD', 'JobId search failed', {
+              error: searchError.message
+            }, 'warn');
+          }
+        }
+        
+        // Fallback: Try to get the most recent completed citation tree job
+        try {
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'Trying fallback: get most recent completed citation tree job');
+          const fallbackResponse = await fetch('/api/citation-jobs/recent-completed');
+          if (fallbackResponse.ok) {
+            const fallbackResult = await fallbackResponse.json();
+            if (fallbackResult.jobId && fallbackResult.pdfStorageUrl) {
+              setPdfStorageUrl(fallbackResult.pdfStorageUrl);
+              await logToTerminal('STEP 7 - FRONTEND LOAD', 'Successfully loaded PDF storage URL via fallback', {
+                pdfStorageUrl: fallbackResult.pdfStorageUrl,
+                jobId: fallbackResult.jobId
+              });
+              return;
+            }
+          }
+        } catch (fallbackError) {
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'Fallback failed', {
+            error: fallbackError.message
+          }, 'warn');
+        }
+        
+        return;
+      }
+      
       try {
-        const response = await fetch('/api/saved-papers');
+        await logToTerminal('STEP 7 - FRONTEND LOAD', 'Starting PDF storage URL load for jobId', {
+          jobId: currentJobId,
+          jobIdType: typeof currentJobId,
+          url: `/api/citation-jobs/status/${currentJobId}`,
+          dataJobId: data?.jobId,
+          citationId: citationId,
+          propJobId: jobId
+        });
+        
+        // Get PDF storage URL from the citation job database field
+        const response = await fetch(`/api/citation-jobs/status/${currentJobId}`);
+        
+        await logToTerminal('STEP 7 - FRONTEND LOAD', 'Response received from status API', {
+          status: response.status,
+          statusText: response.statusText,
+          ok: response.ok
+        });
+        
         if (response.ok) {
           const result = await response.json();
-          const savedPaperIds = new Set(result.papers?.map(paper => paper.root_paper_id).filter(Boolean) || []);
-          setSavedPapers(savedPaperIds);
-          console.log('📚 Loaded saved papers:', savedPaperIds.size);
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'Citation job status response received', {
+            jobId: result.jobId,
+            jobType: result.jobType,
+            status: result.status,
+            hasPdfStorageUrl: !!result.pdfStorageUrl,
+            pdfStorageUrlType: typeof result.pdfStorageUrl,
+            pdfStorageUrlLength: result.pdfStorageUrl?.length || 0
+          });
+          
+          // Only process PDF storage URLs for citation_tree jobs
+          if (result.jobType !== 'citation_tree') {
+            await logToTerminal('STEP 7 - FRONTEND LOAD', 'Skipping PDF storage URL load - not a citation_tree job', {
+              jobType: result.jobType,
+              jobId: result.jobId
+            });
+            return;
+          }
+          
+          // Detailed PDF storage URL analysis
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'PDF Storage URL Analysis', {
+            jobId: result.jobId,
+            jobType: result.jobType,
+            rawPdfStorageUrl: result.pdfStorageUrl,
+            isNull: result.pdfStorageUrl === null,
+            isUndefined: result.pdfStorageUrl === undefined,
+            isEmpty: result.pdfStorageUrl === '',
+            isWhitespace: result.pdfStorageUrl?.trim() === '',
+            hasValue: !!result.pdfStorageUrl,
+            truthyCheck: result.pdfStorageUrl && result.pdfStorageUrl !== null && result.pdfStorageUrl !== ''
+          });
+          
+          // Check if pdf_storage_url field exists and is not null
+          if (result.pdfStorageUrl && result.pdfStorageUrl !== null && result.pdfStorageUrl !== '') {
+            await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF storage URL found, setting state', {
+              jobId: jobId,
+              pdfStorageUrl: result.pdfStorageUrl,
+              urlLength: result.pdfStorageUrl.length,
+              urlPreview: result.pdfStorageUrl.substring(0, 100) + '...'
+            }, 'success');
+            
+            setPdfStorageUrl(result.pdfStorageUrl);
+            
+            await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF STORAGE URL IDENTIFIED - PDF viewer toggle should now be visible', {
+              jobId: jobId,
+              pdfStorageUrl: result.pdfStorageUrl
+            }, 'success');
+            
+            // Log success to server terminal
+            try {
+              await fetch('/api/debug/pdf-viewer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'AUTO_PDF_STORAGE_URL_FOUND',
+                  jobId: jobId,
+                  pdfStorageUrl: result.pdfStorageUrl,
+                  message: 'PDF storage URL automatically found - PDF viewer toggle should be visible'
+                })
+              });
+            } catch (logError) {
+              await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Failed to log debug info', { error: logError.message }, 'error');
+            }
+          } else {
+            await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'pdf_storage_url is NULL or empty in database', {
+              jobId: jobId,
+              pdfStorageUrl: result.pdfStorageUrl,
+              reason: result.pdfStorageUrl === null ? 'NULL' : result.pdfStorageUrl === undefined ? 'UNDEFINED' : 'EMPTY_STRING'
+            }, 'warn');
+            
+            await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'NO PDF STORAGE URL FOUND - PDF viewer toggle will NOT be visible', {
+              jobId: jobId
+            }, 'error');
+            
+            setPdfStorageUrl(null);
+            
+            // Log failure to server terminal
+            try {
+              await fetch('/api/debug/pdf-viewer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'AUTO_PDF_STORAGE_URL_NOT_FOUND',
+                  jobId: jobId,
+                  message: 'No PDF storage URL found in database - PDF viewer toggle will NOT be visible'
+                })
+              });
+            } catch (logError) {
+              await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Failed to log debug info', { error: logError.message }, 'error');
+            }
+            
+            // Trigger detailed flow check for debugging
+            try {
+              await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Triggering detailed flow check for debugging');
+              const flowCheckResponse = await fetch('/api/debug/pdf-storage-flow', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  jobId: jobId,
+                  action: 'flow_check'
+                })
+              });
+              
+              if (flowCheckResponse.ok) {
+                const flowCheckResult = await flowCheckResponse.json();
+                await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Detailed flow check completed', {
+                  summary: flowCheckResult.summary,
+                  flowStatus: flowCheckResult.summary?.flow_status
+                });
+              } else {
+                await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Flow check failed', {
+                  status: flowCheckResponse.status,
+                  statusText: flowCheckResponse.statusText
+                }, 'error');
+              }
+            } catch (flowCheckError) {
+              await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Error running flow check', {
+                error: flowCheckError.message
+              }, 'error');
+            }
+          }
+        } else {
+          await logToTerminal('STEP 7 - FRONTEND LOAD', 'Failed to fetch citation job status', {
+            status: response.status,
+            statusText: response.statusText
+          }, 'error');
         }
       } catch (error) {
-        console.error('❌ Error loading saved papers:', error);
+        await logToTerminal('STEP 7 - FRONTEND LOAD', 'Error loading PDF storage URL', {
+          error: error.message,
+          stack: error.stack
+        }, 'error');
       }
     };
 
-    loadSavedPapers();
-  }, [])
+    loadPDFStorageUrl();
+  }, [data?.jobId, citationId, jobId])
 
   const processNode = (node, isParent = false, index = 0) => {
     if (!node || typeof node !== "object") return null
@@ -814,6 +1101,11 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const handleSavePaper = useCallback(async () => {
     if (!data || savingPaper) return;
     
+    // Load saved papers if not already loaded
+    if (!hasLoadedSavedPapers) {
+      await loadSavedPapersIfNeeded();
+    }
+    
     try {
       // Check if paper is already saved
       if (savedPapers.has(data.id)) {
@@ -832,7 +1124,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         name: data.title || 'Untitled Paper',
         description: data.abstract || 'No description available',
         citation_tree: rawTreeData || data, // Send the full citation tree data
-        root_paper_id: data.id
+        root_paper_id: data.id,
+        job_id: jobId || data?.jobId // Include the jobId for PDF storage URL access
       };
 
       console.log('💾 Saving paper:', {
@@ -873,18 +1166,171 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     } finally {
       setSavingPaper(false);
     }
-  }, [data, rawTreeData, savedPapers, savingPaper]);
+  }, [data, rawTreeData, savedPapers, savingPaper, hasLoadedSavedPapers, loadSavedPapersIfNeeded, jobId]);
 
-  // Handle research notes toggle
-  const handleResearchNotes = useCallback(() => {
-    setShowResearchNotes(prev => !prev);
-  }, []);
+  // Handle PDF viewer toggle
+  const handlePDFViewerToggle = useCallback(async () => {
+    await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF viewer toggle clicked', {
+      showPDFViewer: showPDFViewer,
+      pdfStorageUrl: pdfStorageUrl,
+      pdfStorageUrlExists: !!pdfStorageUrl
+    });
+    
+    const newState = !showPDFViewer;
+    setShowPDFViewer(newState);
+    
+    await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF viewer state changed', {
+      previousState: showPDFViewer,
+      newState: newState,
+      pdfStorageUrl: pdfStorageUrl,
+      willShowPDF: newState && !!pdfStorageUrl
+    });
+    
+    if (newState && pdfStorageUrl) {
+      await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF viewer activated - iframe should load PDF', {
+        pdfUrl: pdfStorageUrl
+      }, 'success');
+    } else if (newState && !pdfStorageUrl) {
+      await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF viewer activated but no PDF URL available', null, 'warn');
+    } else {
+      await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'PDF viewer deactivated - returning to citation graph');
+    }
+  }, [showPDFViewer, pdfStorageUrl, logToTerminal]);
 
-  // Handle note creation from research notes panel
-  const handleNoteCreated = useCallback((savedNote) => {
-    console.log('Research note created:', savedNote);
-    // The NoteTakingPanel handles its own state management
-    // This callback can be used for additional actions if needed
+  // Test function to set a PDF URL for testing
+  const setTestPDFUrl = useCallback(async () => {
+    // Check if pdfStorageUrl is empty or not
+    if (!pdfStorageUrl || pdfStorageUrl.trim() === '') {
+      console.log('❌ [PDF VIEWER] PDF storage URL is empty, cannot set test URL');
+      setPdfStorageUrl(null);
+      
+      // Log to server terminal
+      try {
+        await fetch('/api/debug/pdf-viewer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'PDF_URL_EMPTY',
+            pdfStorageUrl: null,
+            message: 'PDF storage URL is empty - cannot set test URL'
+          })
+        });
+      } catch (error) {
+        console.error('Failed to log debug info:', error);
+      }
+      return;
+    }
+    
+    // PDF storage URL is not empty, use it
+    setPdfStorageUrl(pdfStorageUrl);
+    console.log('🧪 [PDF VIEWER] PDF URL set for testing:', pdfStorageUrl);
+    console.log('✅ [PDF VIEWER] PDF viewer toggle should now be visible!');
+    
+    // Log to server terminal
+    try {
+      await fetch('/api/debug/pdf-viewer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PDF_URL_SET',
+          pdfStorageUrl: pdfStorageUrl,
+          message: 'PDF URL set - PDF viewer toggle should be visible',
+          isActualUrl: true
+        })
+      });
+    } catch (error) {
+      console.error('Failed to log debug info:', error);
+    }
+  }, [pdfStorageUrl]);
+
+  // Function to manually check PDF storage URL for a specific jobId
+  const checkPDFStorageUrl = useCallback(async (jobId) => {
+    if (!jobId) {
+      console.log('❌ [PDF VIEWER] No jobId provided for manual check');
+      return;
+    }
+    
+    try {
+      console.log('🔍 [PDF VIEWER] Manually checking PDF storage URL for jobId:', jobId);
+      
+      // Log to server terminal
+      try {
+        await fetch('/api/debug/pdf-viewer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'MANUAL_PDF_CHECK_START',
+            jobId: jobId,
+            message: 'Starting manual PDF storage URL check'
+          })
+        });
+      } catch (logError) {
+        console.error('Failed to log debug info:', logError);
+      }
+      
+      const response = await fetch(`/api/citation-jobs/status/${jobId}`);
+      if (response.ok) {
+        const result = await response.json();
+        console.log('🔍 [PDF VIEWER] Manual check response:', {
+          jobId: result.jobId,
+          jobType: result.jobType,
+          status: result.status,
+          hasPdfStorageUrl: !!result.pdfStorageUrl,
+          pdfStorageUrl: result.pdfStorageUrl
+        });
+        
+        // Only process PDF storage URLs for citation_tree jobs
+        if (result.jobType !== 'citation_tree') {
+          console.log('❌ [PDF VIEWER] Manual check skipped - not a citation_tree job:', result.jobType);
+          return;
+        }
+        
+        if (result.pdfStorageUrl && result.pdfStorageUrl !== null && result.pdfStorageUrl !== '') {
+          setPdfStorageUrl(result.pdfStorageUrl);
+          console.log('🎯 [PDF VIEWER] PDF STORAGE URL FOUND - Job UUID:', jobId, '| URL:', result.pdfStorageUrl);
+          console.log('✅ [PDF VIEWER] PDF viewer toggle should now be visible!');
+          
+          // Log success to server terminal
+          try {
+            await fetch('/api/debug/pdf-viewer', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'PDF_STORAGE_URL_FOUND',
+                jobId: jobId,
+                pdfStorageUrl: result.pdfStorageUrl,
+                message: 'PDF storage URL found - PDF viewer toggle should be visible'
+              })
+            });
+          } catch (logError) {
+            console.error('Failed to log debug info:', logError);
+          }
+        } else {
+          console.log('❌ [PDF VIEWER] NO PDF STORAGE URL FOUND - Job UUID:', jobId);
+          console.log('❌ [PDF VIEWER] PDF viewer toggle will NOT be visible');
+          setPdfStorageUrl(null);
+          
+          // Log failure to server terminal
+          try {
+            await fetch('/api/debug/pdf-viewer', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'PDF_STORAGE_URL_NOT_FOUND',
+                jobId: jobId,
+                message: 'No PDF storage URL found - PDF viewer toggle will NOT be visible'
+              })
+            });
+          } catch (logError) {
+            console.error('Failed to log debug info:', logError);
+          }
+        }
+      } else {
+        console.error('❌ [PDF VIEWER] Manual check failed:', response.status, response.statusText);
+      }
+    } catch (error) {
+      console.error('❌ [PDF VIEWER] Error checking PDF storage URL:', error);
+    }
   }, []);
 
   // Disable virtual scrolling for now due to overlap issues
@@ -952,6 +1398,29 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             {data?.title || "Untitled"}
           </div>
           
+          {/* Debug info for PDF storage URL */}
+          {process.env.NODE_ENV === 'development' && (
+            <div className="mt-2 bg-[#2a2a2a] rounded-lg px-4 py-2 text-white text-xs shadow-lg">
+              <div>PDF Storage URL: {pdfStorageUrl ? '✅ Found' : '❌ Not found'}</div>
+              <div>Job ID: {data?.jobId || citationId || 'None'}</div>
+              {pdfStorageUrl && <div className="text-green-400">URL: {pdfStorageUrl.substring(0, 50)}...</div>}
+              <div className="mt-2 flex gap-2">
+                <button 
+                  onClick={setTestPDFUrl}
+                  className="px-2 py-1 bg-blue-500 text-white rounded text-xs hover:bg-blue-600"
+                >
+                  Test PDF URL
+                </button>
+                <button 
+                  onClick={() => checkPDFStorageUrl(data?.jobId || citationId)}
+                  className="px-2 py-1 bg-green-500 text-white rounded text-xs hover:bg-green-600"
+                >
+                  Check Job PDF
+                </button>
+              </div>
+            </div>
+          )}
+          
           {/* Paper Review Section - Commented out for now */}
           {false && (paperReview || reviewLoading) && (
             <div className="mt-3 max-w-2xl">
@@ -999,6 +1468,22 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           )}
         </div>
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+          {/* PDF Viewer Toggle Button - Temporarily hidden while feature is in development */}
+          {/* {pdfStorageUrl && (
+            <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
+              <button 
+                onClick={handlePDFViewerToggle}
+                className={`p-2 text-white hover:bg-[#404040] rounded-lg transition-colors relative ${
+                  showPDFViewer ? 'bg-[#7AB627] hover:bg-[#6BA622]' : ''
+                }`}
+                title="Toggle PDF Viewer"
+              >
+                <BookOpen className="h-5 w-5" />
+                <div className="absolute -top-1 -right-1 w-3 h-3 bg-green-500 rounded-full border-2 border-[#2a2a2a]"></div>
+              </button>
+            </div>
+          )} */}
+          
           <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
             <button 
               onClick={() => handleZoom(-0.1)}
@@ -1043,35 +1528,89 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           )}
         </div>
         <div className="relative flex-1 z-10 w-full h-full">
-          {loading ? (
-            <div className="flex w-full h-full items-center justify-center">
-              <CircularProgress className="w-8 h-8 text-white" />
-              <span className="ml-2 text-white/70">Loading citation data...</span>
-            </div>
-          ) : error ? (
-            <div className="flex w-full h-full items-center justify-center flex-col">
-              <div className="text-red-500 mb-4">{error}</div>
-              <Button
-                onClick={() => fetchData(true)}
-                variant="outline"
-                size="sm"
-                className="border-white text-white hover:bg-white/10"
-              >
-                <RefreshCw className="mr-2 h-4 w-4" /> Retry
-              </Button>
-            </div>
-          ) : data ? (
-            <CitationForceGraph
-              key={`graph-view-${refreshKey}`}
-              data={data}
-              width={graphWidth}
-              height={graphHeight}
-              onNodeClick={handleNodeClick}
-              zoomLevel={zoomLevel}
-              selectedNodeId={selectedPaper?.id}
-            />
+          {showPDFViewer && pdfStorageUrl ? (
+            // PDF Viewer Mode
+            (() => {
+              // Log PDF viewer rendering to server terminal
+              logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Rendering PDF viewer iframe', {
+                showPDFViewer: showPDFViewer,
+                pdfStorageUrl: pdfStorageUrl,
+                pdfStorageUrlLength: pdfStorageUrl?.length || 0
+              });
+              
+              return (
+                <PdfViewerWrapper
+                  pdfUrl={pdfStorageUrl}
+                  className="w-full h-full"
+                  useCustomViewer={true} // Set to false to use original iframe
+                  enableAnnotations={false} // Set to true to enable annotation features
+                  showControls={true}
+                  showSidebar={true}
+                  initialZoom={100}
+                  onLoad={async (pdfDoc) => {
+                    await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Enhanced PDF viewer loaded successfully', {
+                      pdfUrl: pdfStorageUrl,
+                      totalPages: pdfDoc.numPages,
+                      viewerType: 'enhanced',
+                      features: ['continuous-scroll', 'hidpi', 'smooth-rendering', 'keyboard-shortcuts']
+                    }, 'success');
+                  }}
+                  onError={async (error) => {
+                    await logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Enhanced PDF viewer failed to load', {
+                      error: error.toString(),
+                      pdfUrl: pdfStorageUrl
+                    }, 'error');
+                  }}
+                />
+              );
+            })()
           ) : (
-            <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
+            // Citation Graph Mode (default)
+            (() => {
+              // Log citation graph rendering to server terminal
+              logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Rendering citation graph mode', {
+                showPDFViewer: showPDFViewer,
+                pdfStorageUrl: pdfStorageUrl,
+                loading: loading,
+                error: error,
+                hasData: !!data
+              });
+              
+              return (
+                <>
+                  {loading ? (
+                    <div className="flex w-full h-full items-center justify-center">
+                      <CircularProgress className="w-8 h-8 text-white" />
+                      <span className="ml-2 text-white/70">Loading citation data...</span>
+                    </div>
+                  ) : error ? (
+                    <div className="flex w-full h-full items-center justify-center flex-col">
+                      <div className="text-red-500 mb-4">{error}</div>
+                      <Button
+                        onClick={() => fetchData(true)}
+                        variant="outline"
+                        size="sm"
+                        className="border-white text-white hover:bg-white/10"
+                      >
+                        <RefreshCw className="mr-2 h-4 w-4" /> Retry
+                      </Button>
+                    </div>
+                  ) : data ? (
+                    <CitationForceGraph
+                      key={`graph-view-${refreshKey}`}
+                      data={data}
+                      width={graphWidth}
+                      height={graphHeight}
+                      onNodeClick={handleNodeClick}
+                      zoomLevel={zoomLevel}
+                      selectedNodeId={selectedPaper?.id}
+                    />
+                  ) : (
+                    <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
+                  )}
+                </>
+              );
+            })()
           )}
         </div>
         <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
@@ -1100,13 +1639,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                 <Bookmark className={`w-5 h-5 ${savedPapers.has(data?.id) ? 'text-[#7AB627]' : 'text-white/80'}`} />
               )}
             </DockIcon>
-            <DockIcon 
-              onClick={handleResearchNotes}
-              className={showResearchNotes ? 'bg-[#7AB627]/20' : ''}
-              title="Research Notes"
-            >
-              <StickyNote className="w-5 h-5 text-white/80" />
-            </DockIcon>
+            {/* PDF Viewer Toggle - Temporarily hidden while feature is in development */}
+            {/* {pdfStorageUrl && (
+              <DockIcon 
+                onClick={handlePDFViewerToggle}
+                className={showPDFViewer ? 'bg-[#7AB627]/20' : ''}
+                title="PDF Viewer"
+              >
+                <BookOpen className="w-5 h-5 text-white/80" />
+              </DockIcon>
+            )} */}
             <DockIcon onClick={toggleFullScreen}>{isFullScreen ? <Minimize2 className="w-5 h-5 text-white/80" /> : <Maximize2 className="w-5 h-5 text-white/80" />}</DockIcon>
             <DockIcon onClick={onClose || (backButton?.onClick)}><X className="w-5 h-5 text-white/80" /></DockIcon>
           </Dock>
@@ -1213,20 +1755,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         </div>
       )}
 
-      {/* Research Notes Panel */}
-      {showResearchNotes && (
-        <div className="absolute top-4 right-4 z-30 w-[600px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30 overflow-hidden">
-          <NoteTakingPanel
-            paperId={data?.id}
-            savedPaperId={savedPapers.has(data?.id) ? data?.id : null}
-            isResearchNote={true}
-            onNoteCreated={handleNoteCreated}
-            onClose={() => setShowResearchNotes(false)}
-            className="h-full"
-          />
-        </div>
-      )}
-
       {selectedPaper && (
         <PaperDetailsSidebar 
           paper={selectedPaper}
@@ -1237,3 +1765,4 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     </>
   )
 }
+

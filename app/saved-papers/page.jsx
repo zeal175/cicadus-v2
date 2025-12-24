@@ -7,10 +7,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Badge } from "@/components/ui/badge"
-import { ArrowLeft, Calendar, FileText, Eye, Trash2, BookOpen, Plus, RefreshCw } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import { toast } from "@/hooks/use-toast"
+import { ArrowLeft, Calendar, FileText, Eye, Trash2, Plus, RefreshCw, FolderPlus } from "lucide-react"
 
 import CitationGraphView from "@/components/citationGraph/citationGraphView"
-import NoteTakingPanel from "@/components/notes/NoteTakingPanel"
 
 // Cache for saved papers - persists across tab switches
 let papersCache = null
@@ -24,7 +25,12 @@ export default function SavedPapersPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [selectedPaper, setSelectedPaper] = useState(null)
-  const [viewMode, setViewMode] = useState('list') // 'list', 'graph', or 'notes'
+  const [viewMode, setViewMode] = useState('list') // 'list' or 'graph'
+  const [addToProjectDialogOpen, setAddToProjectDialogOpen] = useState(false)
+  const [selectedPaperForProject, setSelectedPaperForProject] = useState(null)
+  const [projects, setProjects] = useState([])
+  const [loadingProjects, setLoadingProjects] = useState(false)
+  const [addingToProject, setAddingToProject] = useState(null) // Store project ID being added to
 
   // Load saved papers with caching
   const loadSavedPapers = async (forceRefresh = false) => {
@@ -45,7 +51,16 @@ export default function SavedPapersPage() {
     console.log('🔄 Fetching saved papers from API')
     setLoading(true)
     try {
-      const response = await fetch('/api/saved-papers')
+      // Add timeout to prevent hanging requests
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000); // 20 second timeout for saved papers page
+      
+      const response = await fetch('/api/saved-papers', {
+        signal: controller.signal
+      })
+      
+      clearTimeout(timeoutId);
+      
       if (!response.ok) {
         throw new Error('Failed to fetch saved papers')
       }
@@ -59,8 +74,13 @@ export default function SavedPapersPage() {
       setSavedPapers(papers)
       setError(null)
     } catch (err) {
-      console.error('Error loading saved papers:', err)
-      setError('Failed to load saved papers')
+      if (err.name === 'AbortError') {
+        console.error('Error loading saved papers: Request timed out')
+        setError('Request timed out. Please try again.')
+      } else {
+        console.error('Error loading saved papers:', err)
+        setError('Failed to load saved papers')
+      }
     } finally {
       setLoading(false)
     }
@@ -105,16 +125,91 @@ export default function SavedPapersPage() {
     setViewMode('graph')
   }
 
-  // View notes for a paper
-  const handleViewNotes = (paper) => {
-    setSelectedPaper(paper)
-    setViewMode('notes')
-  }
-
   // Back to list view
   const handleBackToList = () => {
     setSelectedPaper(null)
     setViewMode('list')
+  }
+
+  // Load projects for the add to project dialog
+  const loadProjects = async () => {
+    if (!user) return
+    
+    setLoadingProjects(true)
+    try {
+      const response = await fetch('/api/projects')
+      if (!response.ok) {
+        throw new Error('Failed to fetch projects')
+      }
+      const result = await response.json()
+      setProjects(result.projects || [])
+    } catch (err) {
+      console.error('Error loading projects:', err)
+      toast({
+        title: "Error",
+        description: "Failed to load projects",
+        variant: "destructive",
+      })
+    } finally {
+      setLoadingProjects(false)
+    }
+  }
+
+  // Open add to project dialog
+  const handleOpenAddToProject = (paper) => {
+    setSelectedPaperForProject(paper)
+    setAddToProjectDialogOpen(true)
+    loadProjects()
+  }
+
+  // Add paper to project
+  const handleAddToProject = async (projectId) => {
+    if (!selectedPaperForProject || !user) return
+
+    setAddingToProject(projectId)
+    try {
+      const response = await fetch(`/api/projects/${projectId}/papers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          savedPaperId: selectedPaperForProject.id,
+          relevanceScore: 3
+        })
+      })
+
+      if (!response.ok) {
+        const errorData = await response.json()
+        throw new Error(errorData.error || 'Failed to add paper to project')
+      }
+
+      const result = await response.json()
+      
+      // Find project name for success message
+      const project = projects.find(p => p.id === projectId)
+      const projectName = project?.name || 'project'
+      
+      toast({
+        title: "Success",
+        description: `Paper added to "${projectName}" successfully`,
+        duration: 3000,
+      })
+
+      // Close dialog and reset state
+      setAddToProjectDialogOpen(false)
+      setSelectedPaperForProject(null)
+    } catch (err) {
+      console.error('Error adding paper to project:', err)
+      toast({
+        title: "Error",
+        description: err.message || "Failed to add paper to project",
+        variant: "destructive",
+        duration: 5000,
+      })
+    } finally {
+      setAddingToProject(null)
+    }
   }
 
   // Load papers when component mounts or user changes
@@ -172,29 +267,6 @@ export default function SavedPapersPage() {
     return null
   }
 
-  // Render notes view
-  if (viewMode === 'notes' && selectedPaper) {
-    return (
-      <div className="h-screen bg-[#1E1E1E] text-white">
-        <div className="h-full">
-          <NoteTakingPanel
-            savedPaperId={selectedPaper.id}
-            paperId={selectedPaper.root_paper_id}
-            isResearchNote={true}
-            showAllNotes={true}
-            onNoteCreated={(note) => {
-              console.log('Note created for saved paper:', note);
-              // Optionally refresh the saved papers to update note counts
-              loadSavedPapers();
-            }}
-            onClose={handleBackToList}
-            className="h-full"
-          />
-        </div>
-      </div>
-    )
-  }
-
   // Render citation graph view
   if (viewMode === 'graph' && selectedPaper) {
     return (
@@ -204,6 +276,7 @@ export default function SavedPapersPage() {
           citationId={selectedPaper.root_paper_id}
           citationData={selectedPaper.citation_tree}
           savedPaperId={selectedPaper.id}
+          jobId={selectedPaper.job_id}
           zoomLevel={100}
           backButton={{
             show: true,
@@ -338,24 +411,27 @@ export default function SavedPapersPage() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      onClick={() => handleOpenAddToProject(paper)}
+                      className="text-white/40 hover:text-white hover:bg-[#DDD]/5 h-8 px-2 rounded-md transition-all duration-200"
+                      title="Add to Project"
+                    >
+                      <FolderPlus className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
                       onClick={() => handleViewPaper(paper)}
                       className="text-white/40 hover:text-white hover:bg-[#DDD]/5 h-8 px-2 rounded-md transition-all duration-200"
+                      title="View Citation Tree"
                     >
                       <Eye className="w-4 h-4" />
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => handleViewNotes(paper)}
-                      className="text-white/40 hover:text-white hover:bg-[#DDD]/5 h-8 px-2 rounded-md transition-all duration-200"
-                    >
-                      <BookOpen className="w-4 h-4" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
                       onClick={() => handleDeletePaper(paper.id)}
                       className="text-white/30 hover:text-white/60 hover:bg-[#DDD]/5 h-8 px-2 rounded-md transition-all duration-200"
+                      title="Delete Paper"
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
@@ -367,6 +443,90 @@ export default function SavedPapersPage() {
         )}
       </div>
 
+      {/* Add to Project Dialog */}
+      <Dialog open={addToProjectDialogOpen} onOpenChange={setAddToProjectDialogOpen}>
+        <DialogContent className="bg-[#1B1B1B] border-[#DDD]/20 text-white max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-white">Add Paper to Project</DialogTitle>
+            <DialogDescription className="text-white/60">
+              {selectedPaperForProject?.name && (
+                <span className="block mt-2 text-sm">
+                  Select a project to add <span className="font-medium text-white/80">"{selectedPaperForProject.name}"</span>
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          
+          <div className="py-4">
+            {loadingProjects ? (
+              <div className="flex items-center justify-center py-8">
+                <CircularProgress className="w-6 h-6" />
+                <span className="ml-3 text-white/70 text-sm">Loading projects...</span>
+              </div>
+            ) : projects.length === 0 ? (
+              <div className="text-center py-8">
+                <p className="text-white/60 text-sm mb-4">No projects found</p>
+                <Button
+                  onClick={() => {
+                    setAddToProjectDialogOpen(false)
+                    router.push('/projects')
+                  }}
+                  className="bg-[#B7FF77] text-black hover:bg-[#9BE62A]"
+                  size="sm"
+                >
+                  Create Project
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[300px] overflow-y-auto">
+                {projects.map((project) => (
+                  <button
+                    key={project.id}
+                    onClick={() => handleAddToProject(project.id)}
+                    disabled={addingToProject !== null}
+                    className="w-full text-left p-3 rounded-lg border border-[#DDD]/20 hover:border-[#B7FF77]/40 hover:bg-[#DDD]/5 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-sm font-medium text-white truncate">
+                          {project.name}
+                        </h4>
+                        {project.description && (
+                          <p className="text-xs text-white/50 mt-1 line-clamp-1">
+                            {project.description}
+                          </p>
+                        )}
+                        {project.paper_count !== undefined && (
+                          <p className="text-xs text-white/40 mt-1">
+                            {project.paper_count} {project.paper_count === 1 ? 'paper' : 'papers'}
+                          </p>
+                        )}
+                      </div>
+                      {addingToProject === project.id && (
+                        <CircularProgress className="w-4 h-4 ml-2" />
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setAddToProjectDialogOpen(false)
+                setSelectedPaperForProject(null)
+              }}
+              className="text-white/60 hover:text-white hover:bg-[#DDD]/5"
+              disabled={addingToProject !== null}
+            >
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 } 

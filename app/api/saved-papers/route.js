@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
+import { generatePaperSummary } from '@/lib/paperSummarizationService';
+import { extractContentFromCitationTree } from '@/lib/paperContentService';
 
 // Helper function to get authenticated user
 async function getAuthenticatedUser() {
@@ -15,45 +17,26 @@ async function getAuthenticatedUser() {
   return { user, supabase };
 }
 
-// GET - Retrieve user's saved papers with associated notes
+// GET - Retrieve user's saved papers (notes feature removed)
 export async function GET(request) {
   try {
     const { user, supabase } = await getAuthenticatedUser();
     
-    // Fetch saved papers
+    // Fetch saved papers (notes feature removed, so no need to fetch notes)
     const { data: papers, error: papersError } = await supabase
       .from('saved_papers')
       .select('*')
       .eq('user_id', user.id)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(1000); // Add limit to prevent timeout on large datasets
 
     if (papersError) {
       console.error('Error fetching saved papers:', papersError);
       return NextResponse.json({ error: 'Failed to fetch saved papers' }, { status: 500 });
     }
 
-    // For each paper, fetch associated notes
-    const papersWithNotes = await Promise.all(
-      (papers || []).map(async (paper) => {
-        const { data: notes, error: notesError } = await supabase
-          .from('notes')
-          .select('*')
-          .eq('user_id', user.id)
-          .eq('saved_paper_id', paper.id)
-          .order('created_at', { ascending: false });
-
-        if (notesError) {
-          console.warn('Error fetching notes for paper:', paper.id, notesError);
-        }
-
-        return {
-          ...paper,
-          notes: notes || []
-        };
-      })
-    );
-
-    return NextResponse.json({ papers: papersWithNotes });
+    // Return papers without notes (notes feature was removed)
+    return NextResponse.json({ papers: papers || [] });
   } catch (error) {
     console.error('Auth error:', error);
     return NextResponse.json({ error: error.message }, { status: 401 });
@@ -64,29 +47,51 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const { user, supabase } = await getAuthenticatedUser();
-    const { name, description, citation_tree, root_paper_id } = await request.json();
+    const { name, description, citation_tree, root_paper_id, job_id } = await request.json();
 
     if (!name || !citation_tree) {
       return NextResponse.json({ error: 'Name and citation_tree are required' }, { status: 400 });
     }
 
+    // Build insert object with only fields that exist in the schema
+    const insertData = {
+      user_id: user.id,
+      name,
+      description: description || null,
+      citation_tree,
+      root_paper_id: root_paper_id || null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+
+    // Only include job_id if it's explicitly provided (column may not exist in all schemas)
+    if (job_id !== undefined && job_id !== null) {
+      insertData.job_id = job_id;
+    }
+
     const { data, error } = await supabase
       .from('saved_papers')
-      .insert({
-        user_id: user.id,
-        name,
-        description: description || null,
-        citation_tree,
-        root_paper_id: root_paper_id || null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      })
+      .insert(insertData)
       .select()
       .single();
 
     if (error) {
       console.error('Error saving paper:', error);
       return NextResponse.json({ error: 'Failed to save paper' }, { status: 500 });
+    }
+
+    // Trigger background summarization and content extraction (async, don't wait)
+    if (data.citation_tree) {
+      try {
+        generatePaperSummary(data.id, data.citation_tree, user.id)
+          .catch(err => console.error('Error generating summary:', err));
+        
+        extractContentFromCitationTree(data.id, data.citation_tree, user.id)
+          .catch(err => console.error('Error extracting content:', err));
+      } catch (err) {
+        console.error('Error in background processing:', err);
+        // Don't fail the request if background processing fails
+      }
     }
 
     return NextResponse.json({ paper: data, message: 'Paper saved successfully' });
@@ -100,21 +105,29 @@ export async function POST(request) {
 export async function PUT(request) {
   try {
     const { user, supabase } = await getAuthenticatedUser();
-    const { id, name, description, citation_tree, root_paper_id } = await request.json();
+    const { id, name, description, citation_tree, root_paper_id, job_id } = await request.json();
 
     if (!id) {
       return NextResponse.json({ error: 'Paper ID is required' }, { status: 400 });
     }
 
+    // Build update object with only provided fields
+    const updateData = {
+      updated_at: new Date().toISOString()
+    };
+
+    if (name !== undefined) updateData.name = name;
+    if (description !== undefined) updateData.description = description;
+    if (citation_tree !== undefined) updateData.citation_tree = citation_tree;
+    if (root_paper_id !== undefined) updateData.root_paper_id = root_paper_id;
+    // Only include job_id if it's provided (column may not exist in all schemas)
+    if (job_id !== undefined && job_id !== null) {
+      updateData.job_id = job_id;
+    }
+
     const { data, error } = await supabase
       .from('saved_papers')
-      .update({
-        name,
-        description,
-        citation_tree,
-        root_paper_id,
-        updated_at: new Date().toISOString()
-      })
+      .update(updateData)
       .eq('id', id)
       .eq('user_id', user.id) // Ensure user owns this paper
       .select()

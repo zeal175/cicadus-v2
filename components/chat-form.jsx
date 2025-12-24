@@ -42,24 +42,43 @@ import {
   Search,
   TrendingUp,
   GitCompare,
+  FolderOpen,
+  ChevronDown,
+  ChevronRight,
+  Pin,
+  PinOff,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { CircularProgress } from "@/components/ui/circular-progress";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Card, CardContent } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/hooks/use-toast";
+import { formatErrorForDisplay } from "@/lib/errorMessages";
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import ReactMarkdown from "react-markdown";
 import { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
 import TreeNodeHorizontal from "@/components/citationTree/treeNodeHorizontal";
-import NoteTakingPanel from "@/components/notes/NoteTakingPanel";
 import PDFUpload from "@/components/PDFUpload";
+import ProjectFileUpload from "@/components/ProjectFileUpload";
+import InlineOnboarding from "@/components/InlineOnboarding";
+import ShareDialog from "@/components/ShareDialog";
 
 
-export function ChatForm() {
+export function ChatForm({ projectId: propProjectId = null, conversationId: propConversationId = null }) {
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
-  const [currentConversationId, setCurrentConversationId] = useState(null);
+  const [currentConversationId, setCurrentConversationId] = useState(propConversationId);
   const [conversationWasNew, setConversationWasNew] = useState(false);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -84,12 +103,62 @@ export function ChatForm() {
   const [isResearch, setIsResearch] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
-  const [showNotesPanel, setShowNotesPanel] = useState(false);
   const [showPDFUpload, setShowPDFUpload] = useState(false);
   const [activeJobIds, setActiveJobIds] = useState([]);
   const [completedJobIds, setCompletedJobIds] = useState([]);
   const [processingLock, setProcessingLock] = useState(false);
+  const [projects, setProjects] = useState([]);
+  const [expandedProjects, setExpandedProjects] = useState(new Set());
+  const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectDescription, setNewProjectDescription] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState(propProjectId);
+  const [projectConversations, setProjectConversations] = useState([]);
+  const [projectDetails, setProjectDetails] = useState(null);
+  const [loadingProject, setLoadingProject] = useState(false);
+  const [showProjectFileUpload, setShowProjectFileUpload] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [mode, setMode] = useState('chat'); // Mode switcher state: 'chat' | 'research' | 'zen'
+  const [zenModeProjectId, setZenModeProjectId] = useState(null); // Selected project for zen mode
+  const [projectPapers, setProjectPapers] = useState([]); // Papers in selected project
+  const [showAddSavedPapersDialog, setShowAddSavedPapersDialog] = useState(false);
+  const [availableSavedPapers, setAvailableSavedPapers] = useState([]);
+  const [loadingSavedPapers, setLoadingSavedPapers] = useState(false);
+  const [selectedSavedPaperIds, setSelectedSavedPaperIds] = useState(new Set());
+  const [addingSavedPapers, setAddingSavedPapers] = useState(false);
+  const [showShareDialog, setShowShareDialog] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameConversationId, setRenameConversationId] = useState(null);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [showWelcomeMessage, setShowWelcomeMessage] = useState(false);
+  const [userProfile, setUserProfile] = useState(null);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onboardingChecked, setOnboardingChecked] = useState(false);
+  
+  // Use propProjectId if provided, otherwise use selectedProjectId state
+  const activeProjectId = propProjectId || selectedProjectId;
 
+  // Track active project details for header display fallback
+  const activeProjectDetails = activeProjectId
+    ? projectDetails || projects.find((project) => project.id === activeProjectId) || null
+    : null;
+
+  // Sync propConversationId with state
+  // Only sync if we're actually on a conversation page (not just project overview)
+  useEffect(() => {
+    if (propConversationId && propConversationId !== currentConversationId) {
+      // Only set if we're in a conversation route, not just project overview
+      if (propConversationId) {
+        setCurrentConversationId(propConversationId);
+      }
+    } else if (!propConversationId && currentConversationId && propProjectId) {
+      // If we're on a project page but no conversationId in URL, clear the conversation
+      // This happens when navigating from /project/[id]/chat/[convId] to /project/[id]
+      setCurrentConversationId(null);
+      setMessages([]);
+    }
+  }, [propConversationId, propProjectId]);
 
   const { user, loading: authLoading, signOut } = useAuth();
 
@@ -98,6 +167,11 @@ export function ChatForm() {
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
   const dropZoneRef = useRef(null);
+  
+  // Project cache for performance
+  const projectCache = useRef(new Map());
+  const projectCacheTimestamp = useRef(new Map());
+  const PROJECT_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 
   // Handle Page Visibility API to ensure thinking animations continue properly
@@ -129,6 +203,78 @@ export function ChatForm() {
     }
   }, [messages, isGenerating, isLoading]);
 
+  // Fetch user profile and check if new user
+  useEffect(() => {
+    if (!user || authLoading) return;
+    
+    const fetchUserProfile = async () => {
+      try {
+        const response = await fetch('/api/user/profile');
+        if (response.ok) {
+          const profile = await response.json();
+          setUserProfile(profile);
+          
+          // Check if user is new: created within last 24 hours, no jobs created, first login
+          if (profile) {
+            const createdAt = new Date(profile.created_at);
+            const now = new Date();
+            const hoursSinceCreation = (now - createdAt) / (1000 * 60 * 60);
+            const isNewUser = hoursSinceCreation < 24 && 
+                             (!profile.first_job_created_at || profile.total_jobs_count === 0) &&
+                             !localStorage.getItem('welcome_shown');
+            
+            if (isNewUser) {
+              setShowWelcomeMessage(true);
+              // Hide welcome after 5 seconds
+              setTimeout(() => {
+                setShowWelcomeMessage(false);
+                localStorage.setItem('welcome_shown', 'true');
+              }, 5000);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error fetching user profile:', error);
+      }
+    };
+    
+    fetchUserProfile();
+  }, [user, authLoading]);
+
+  // Check onboarding status
+  useEffect(() => {
+    const checkOnboardingStatus = async () => {
+      if (!user || authLoading || onboardingChecked) return;
+
+      try {
+        const response = await fetch('/api/user/onboarding-status');
+        if (response.ok) {
+          const data = await response.json();
+          console.log('📋 Onboarding status:', data);
+          // Show onboarding if onboarding_completed is false or null
+          const shouldShow = data.onboarding_completed === false || data.onboarding_completed === null;
+          console.log('📋 Should show onboarding:', shouldShow);
+          setShowOnboarding(shouldShow);
+          setOnboardingChecked(true);
+        } else {
+          console.warn('⚠️ Failed to fetch onboarding status, defaulting to show');
+          // If API fails, assume onboarding not completed
+          setShowOnboarding(true);
+          setOnboardingChecked(true);
+        }
+      } catch (error) {
+        console.error('❌ Error checking onboarding status:', error);
+        // On error, show onboarding to be safe
+        setShowOnboarding(true);
+        setOnboardingChecked(true);
+      }
+    };
+
+    if (user && !authLoading) {
+      checkOnboardingStatus();
+    }
+  }, [user, authLoading, onboardingChecked]);
+
   useEffect(() => {
     if (!user && !authLoading) {
       router.push('/login');
@@ -138,20 +284,75 @@ export function ChatForm() {
     if (user && !authLoading) {
       const loadInitialData = async () => {
         try {
+          // If propConversationId is provided, load that specific conversation
+          // But only if we're not in a project context OR if the conversation belongs to the project
+          if (propConversationId) {
+            console.log(`📂 Loading conversation from prop: ${propConversationId}`);
+            try {
+              const msgs = await chatService.getConversation(propConversationId);
+              
+              // Check if conversation belongs to the current project (if in project context)
+              if (propProjectId) {
+                const conv = msgs && msgs.length > 0 ? msgs[0] : null;
+                if (conv && conv.project_id !== propProjectId) {
+                  // Conversation doesn't belong to this project, don't load it
+                  console.log(`⚠️ Conversation ${propConversationId} doesn't belong to project ${propProjectId}, showing project list instead`);
+                  setCurrentConversationId(null);
+                  setMessages([]);
+                  // Load conversations list for context
+                  const convs = await loadConversations();
+                  setConversations(convs || []);
+                  return;
+                }
+              }
+              
+              setMessages(msgs || []);
+              setCurrentConversationId(propConversationId);
+              setConversationWasNew(false);
+              
+              // Load conversations list for context
+              const convs = await loadConversations();
+              setConversations(convs || []);
+              return;
+            } catch (err) {
+              console.error('Error loading conversation from prop:', err);
+              // Fall through to normal loading
+            }
+          }
+          
           console.log("🔄 Loading initial conversations...");
           const convs = await loadConversations();
 
-          if (!convs || convs.length === 0) {
-            console.log("📝 No conversations found, creating new one...");
-            const newConv = await chatService.createConversation();
-            setConversations([newConv]);
-            setCurrentConversationId(newConv.id);
+          // If we're in a project context but no conversationId is provided, just show the list
+          // Don't auto-create or auto-load any conversation
+          if (propProjectId && !propConversationId) {
+            console.log("📂 Project context without conversationId - showing project list");
+            setConversations(convs || []);
+            setCurrentConversationId(null);
             setMessages([]);
-            setConversationWasNew(true);
-            setCitationId(null);
+            return;
+          }
+
+          if (!convs || convs.length === 0) {
+            // Only auto-create if we're NOT in a project context
+            // In project context, user should explicitly create a chat
+            if (!propProjectId) {
+              console.log("📝 No conversations found, creating new one...");
+              const newConv = await chatService.createConversation('New Chat', null);
+              setConversations([newConv]);
+              setCurrentConversationId(newConv.id);
+              setMessages([]);
+              setConversationWasNew(true);
+              setCitationId(null);
+            } else {
+              // In project context, just show empty state
+              setConversations([]);
+              setCurrentConversationId(null);
+              setMessages([]);
+            }
           } else {
-            // Get saved conversation ID from localStorage
-            const savedConversationId = localStorage.getItem('currentConversationId');
+            // Get saved conversation ID from localStorage (only if not in project context)
+            const savedConversationId = !propProjectId ? localStorage.getItem('currentConversationId') : null;
 
             // Check if the saved conversation still exists
             const savedConversationExists = savedConversationId &&
@@ -288,8 +489,271 @@ export function ChatForm() {
 
       loadInitialData();
     }
+  }, [user, authLoading, propProjectId, propConversationId]);
+
+  // Load projects
+  useEffect(() => {
+    if (user && !authLoading) {
+      const loadProjects = async () => {
+        try {
+          const projectsData = await chatService.getProjectsWithConversations();
+          if (Array.isArray(projectsData)) {
+            setProjects(projectsData);
+          }
+        } catch (error) {
+          console.error("Error loading projects:", error);
+        }
+      };
+      loadProjects();
+    }
   }, [user, authLoading]);
 
+  // Load project papers when a project is selected (for zen mode and project overview)
+  const loadProjectPapers = async (projectId) => {
+    try {
+      const response = await fetch(`/api/projects/${projectId}`);
+      if (response.ok) {
+        const result = await response.json();
+        const papers = result.project?.papers || [];
+        const paperList = papers.map((pp) => pp.paper).filter(Boolean);
+        setProjectPapers(paperList);
+        return paperList;
+      }
+      return [];
+    } catch (error) {
+      console.error("Error loading project papers:", error);
+      return [];
+    }
+  };
+
+  // Load available saved papers (not already in project)
+  const loadAvailableSavedPapers = async () => {
+    if (!activeProjectId) return;
+    
+    setLoadingSavedPapers(true);
+    try {
+      const response = await fetch('/api/saved-papers');
+      if (!response.ok) {
+        throw new Error('Failed to fetch saved papers');
+      }
+      const result = await response.json();
+      const allPapers = result.papers || [];
+      
+      // Get papers already in project
+      const projectPaperIds = new Set((projectDetails?.papers || []).map(pp => pp.savedPaperId));
+      
+      // Filter out papers already in project
+      const available = allPapers.filter(p => !projectPaperIds.has(p.id));
+      setAvailableSavedPapers(available);
+    } catch (err) {
+      console.error('Error loading available saved papers:', err);
+      toast({
+        title: "Error",
+        description: "Failed to load saved papers",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingSavedPapers(false);
+    }
+  };
+
+  // Toggle saved paper selection
+  const handleToggleSavedPaper = (paperId) => {
+    setSelectedSavedPaperIds(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(paperId)) {
+        newSet.delete(paperId);
+      } else {
+        newSet.add(paperId);
+      }
+      return newSet;
+    });
+  };
+
+  // Add selected saved papers to project
+  const handleAddSelectedSavedPapers = async () => {
+    if (selectedSavedPaperIds.size === 0 || !activeProjectId) {
+      toast({
+        title: "No papers selected",
+        description: "Please select at least one paper to add",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setAddingSavedPapers(true);
+    const paperIdsArray = Array.from(selectedSavedPaperIds);
+    let successCount = 0;
+    let errorCount = 0;
+
+    try {
+      // Add papers sequentially to avoid overwhelming the server
+      for (const savedPaperId of paperIdsArray) {
+        try {
+          const response = await fetch(`/api/projects/${activeProjectId}/papers`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              savedPaperId,
+              relevanceScore: 3
+            })
+          });
+
+          if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(errorData.error || 'Failed to add paper');
+          }
+          successCount++;
+        } catch (err) {
+          errorCount++;
+          console.error('Error adding paper:', err);
+        }
+      }
+
+      // Refresh project data
+      if (activeProjectId) {
+        projectCache.current.delete(activeProjectId);
+        projectCacheTimestamp.current.delete(activeProjectId);
+        setLoadingProject(true);
+        try {
+          const [projectResponse] = await Promise.all([
+            fetch(`/api/projects/${activeProjectId}`),
+          ]);
+          if (projectResponse.ok) {
+            const projectResult = await projectResponse.json();
+            setProjectDetails(projectResult.project);
+            if (projectResult.project?.papers) {
+              setProjectPapers(projectResult.project.papers.map((pp) => pp.paper).filter(Boolean));
+            }
+            projectCache.current.set(activeProjectId, {
+              project: projectResult.project,
+              conversations: projectConversations
+            });
+            projectCacheTimestamp.current.set(activeProjectId, Date.now());
+          }
+        } catch (err) {
+          console.error('Error refreshing project:', err);
+        } finally {
+          setLoadingProject(false);
+        }
+      }
+
+      setSelectedSavedPaperIds(new Set());
+      setShowAddSavedPapersDialog(false);
+      
+      if (errorCount === 0) {
+        toast({
+          title: "Success",
+          description: `${successCount} paper${successCount > 1 ? 's' : ''} added to project`,
+        });
+      } else {
+        toast({
+          title: "Partial success",
+          description: `${successCount} paper${successCount > 1 ? 's' : ''} added, ${errorCount} failed`,
+          variant: successCount > 0 ? "default" : "destructive",
+        });
+      }
+    } catch (err) {
+      console.error('Error adding saved papers:', err);
+      toast({
+        title: "Error",
+        description: err.message || "Failed to add papers",
+        variant: "destructive",
+      });
+    } finally {
+      setAddingSavedPapers(false);
+    }
+  };
+
+  // Load project conversations when a project is selected (with caching)
+  useEffect(() => {
+    if (activeProjectId && user && !authLoading) {
+      const loadProjectData = async () => {
+        // Check cache first
+        const cachedProject = projectCache.current.get(activeProjectId);
+        const cacheTime = projectCacheTimestamp.current.get(activeProjectId);
+        const now = Date.now();
+        
+        if (cachedProject && cacheTime && (now - cacheTime) < PROJECT_CACHE_DURATION) {
+          // Use cached data
+          setProjectDetails(cachedProject.project);
+          setProjectConversations(cachedProject.conversations);
+          // Load papers from cached project
+          if (cachedProject.project?.papers) {
+            setProjectPapers(cachedProject.project.papers.map((pp) => pp.paper).filter(Boolean));
+          }
+          setLoadingProject(false);
+          return;
+        }
+
+        setLoadingProject(true);
+        try {
+          const [projectResponse, conversationsData] = await Promise.all([
+            fetch(`/api/projects/${activeProjectId}`),
+            chatService.getConversationsByProject(activeProjectId)
+          ]);
+
+          let projectData = null;
+          if (projectResponse.ok) {
+            const projectResult = await projectResponse.json();
+            projectData = projectResult.project;
+            setProjectDetails(projectData);
+            // Load papers
+            if (projectData?.papers) {
+              setProjectPapers(projectData.papers.map((pp) => pp.paper).filter(Boolean));
+            }
+          }
+
+          // Load first message for each conversation to use as description
+          const conversationsWithDescriptions = await Promise.all(
+            (conversationsData || []).map(async (conv) => {
+              try {
+                const messages = await chatService.getConversation(conv.id);
+                const firstUserMessage = messages.find(m => m.role === 'user');
+                return {
+                  ...conv,
+                  description: firstUserMessage?.content?.substring(0, 150) || null
+                };
+              } catch (err) {
+                console.error(`Error loading messages for conversation ${conv.id}:`, err);
+                return { ...conv, description: null };
+              }
+            })
+          );
+          
+          setProjectConversations(conversationsWithDescriptions);
+          
+          // Cache the data
+          if (projectData) {
+            projectCache.current.set(activeProjectId, {
+              project: projectData,
+              conversations: conversationsWithDescriptions
+            });
+            projectCacheTimestamp.current.set(activeProjectId, now);
+          }
+        } catch (error) {
+          console.error("Error loading project data:", error);
+        } finally {
+          setLoadingProject(false);
+        }
+      };
+      loadProjectData();
+    } else {
+      setProjectDetails(null);
+      setProjectConversations([]);
+      setProjectPapers([]);
+    }
+  }, [activeProjectId, user, authLoading]);
+
+  // Load available saved papers when dialog opens
+  useEffect(() => {
+    if (showAddSavedPapersDialog && activeProjectId) {
+      loadAvailableSavedPapers();
+      setSelectedSavedPaperIds(new Set());
+    }
+  }, [showAddSavedPapersDialog, activeProjectId, projectDetails]);
 
   useEffect(() => {
     if (currentConversationId && user) {
@@ -297,8 +761,64 @@ export function ChatForm() {
         try {
           console.log(`🔄 Loading messages for conversation: ${currentConversationId}`);
           const msgs = await chatService.getConversation(currentConversationId);
-          setMessages(msgs);
-          setConversationWasNew(msgs.length === 0);
+          
+          // Restore thinking state from localStorage for this conversation
+          const thinkingStateKey = `thinking_state_${currentConversationId}`;
+          const savedThinkingState = localStorage.getItem(thinkingStateKey);
+
+          if (savedThinkingState) {
+            try {
+              const thinkingData = JSON.parse(savedThinkingState);
+              console.log('🔄 Restoring thinking state:', thinkingData);
+
+              // Ensure we have a placeholder message for thinking state
+              let restoredMsgs = msgs;
+              const existingPlaceholder = msgs.find(msg => msg.id === thinkingData.placeholderId);
+              
+              if (!existingPlaceholder && thinkingData.isThinking) {
+                // Create a new placeholder message if it doesn't exist
+                const placeholderMsg = {
+                  id: thinkingData.placeholderId,
+                  role: 'assistant',
+                  content: '',
+                  isThinking: true,
+                  thinkingPhase: thinkingData.thinkingPhase || 0,
+                  progress: thinkingData.progress,
+                  progressMessage: thinkingData.progressMessage
+                };
+                restoredMsgs = [...msgs, placeholderMsg];
+              } else if (existingPlaceholder && thinkingData.isThinking) {
+                // Update existing placeholder with thinking state
+                restoredMsgs = msgs.map(msg => 
+                  msg.id === thinkingData.placeholderId 
+                    ? { ...msg, isThinking: true, thinkingPhase: thinkingData.thinkingPhase || 0, progress: thinkingData.progress, progressMessage: thinkingData.progressMessage }
+                    : msg
+                );
+              }
+
+              setMessages(restoredMsgs);
+              
+              // Restore loading states if thinking
+              if (thinkingData.isThinking) {
+                setIsGenerating(true);
+                setIsLoading(true);
+                setCurrentMessageId(thinkingData.placeholderId);
+              } else {
+                setMessages(msgs);
+                setIsGenerating(false);
+                setIsLoading(false);
+              }
+              
+              setConversationWasNew(restoredMsgs.length === 0 || (restoredMsgs.length === 1 && restoredMsgs[0].isThinking));
+            } catch (parseError) {
+              console.error('❌ Error parsing thinking state:', parseError);
+              setMessages(msgs);
+              setConversationWasNew(msgs.length === 0);
+            }
+          } else {
+            setMessages(msgs);
+            setConversationWasNew(msgs.length === 0);
+          }
 
           // Scroll to bottom after loading
           setTimeout(() => {
@@ -625,7 +1145,7 @@ export function ChatForm() {
             if (job.jobType === 'research') {
               if (job.result?.papers && Array.isArray(job.result.papers)) {
                 console.log('📊 Research job completed with papers, processing results:', job.result);
-                const finalMsg = await processResearchResponse(job.result, userQuery);
+                const finalMsg = await processResearchResponse(job.result, userQuery, jobId);
                 setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
                 setCurrentMessageId(finalMsg.id);
                 setIsGenerating(false);
@@ -748,7 +1268,7 @@ export function ChatForm() {
           const finalJob = await finalRes.json();
           if (finalJob.status === 'complete' && finalJob.jobType === 'research' && finalJob.result?.papers) {
             console.log('📊 Job completed during final check, processing results:', finalJob.result);
-            const finalMsg = await processResearchResponse(finalJob.result, userQuery);
+            const finalMsg = await processResearchResponse(finalJob.result, userQuery, data.jobId);
             setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
             setCurrentMessageId(finalMsg.id);
             setIsGenerating(false);
@@ -799,6 +1319,142 @@ export function ChatForm() {
     }
   };
 
+  // Handle new chat creation within a project
+  const handleNewChat = async (projectId = null) => {
+    try {
+      const newConv = await chatService.createConversation('New Chat', projectId);
+      if (projectId) {
+        // Invalidate cache for this project since we added a new conversation
+        projectCache.current.delete(projectId);
+        projectCacheTimestamp.current.delete(projectId);
+        
+        // Reload project conversations
+        const conversationsData = await chatService.getConversationsByProject(projectId);
+        const conversationsWithDescriptions = await Promise.all(
+          (conversationsData || []).map(async (conv) => {
+            try {
+              const messages = await chatService.getConversation(conv.id);
+              const firstUserMessage = messages.find(m => m.role === 'user');
+              return {
+                ...conv,
+                description: firstUserMessage?.content?.substring(0, 150) || null
+              };
+            } catch (err) {
+              return { ...conv, description: null };
+            }
+          })
+        );
+        setProjectConversations(conversationsWithDescriptions);
+        
+        // Update cache with new data
+        const cachedProject = projectCache.current.get(projectId);
+        if (cachedProject) {
+          projectCache.current.set(projectId, {
+            ...cachedProject,
+            conversations: conversationsWithDescriptions
+          });
+          projectCacheTimestamp.current.set(projectId, Date.now());
+        }
+        
+        // Navigate to the new conversation
+        router.push(`/project/${projectId}/chat/${newConv.id}`);
+      } else {
+        setCurrentConversationId(newConv.id);
+        setMessages([]);
+        setSelectedProjectId(null);
+        const convs = await loadConversations();
+        setConversations(convs || []);
+      }
+    } catch (error) {
+      console.error('Error creating new chat:', error);
+      toast({
+        title: "Error",
+        description: "Failed to create new chat",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // Handle project selection
+  const handleProjectClick = (projectId) => {
+    // Only change the main content area, keep sidebar untouched
+    // Show the list of chats for this project, don't navigate to any chat
+    if (selectedProjectId === projectId) {
+      // If clicking the same project, deselect it
+      setSelectedProjectId(null);
+      setCurrentConversationId(null);
+      setMessages([]);
+      // Navigate back to base project view (no chat)
+      router.push(`/project/${projectId}`);
+    } else {
+      // Select the project (main content will change to show chat list)
+      setSelectedProjectId(projectId);
+      setCurrentConversationId(null);
+      setMessages([]);
+      // Navigate to project view (no chat selected)
+      router.push(`/project/${projectId}`);
+    }
+    // Don't clear cache - let it be used if available
+  };
+
+  // Handle project creation
+  const handleCreateProject = async () => {
+    if (!newProjectName.trim()) {
+      toast({
+        title: "Error",
+        description: "Project name is required",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setCreatingProject(true);
+    try {
+      const response = await fetch('/api/projects', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: newProjectName.trim(),
+          description: newProjectDescription.trim() || null
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to create project');
+      }
+
+      const result = await response.json();
+      
+      // Reload projects
+      const projectsData = await chatService.getProjectsWithConversations();
+      if (Array.isArray(projectsData)) {
+        setProjects(projectsData);
+        setExpandedProjects(prev => new Set([...prev, result.project.id]));
+      }
+      
+      setNewProjectName("");
+      setNewProjectDescription("");
+      setCreateProjectDialogOpen(false);
+      
+      toast({
+        title: "Success",
+        description: "Project created successfully",
+      });
+    } catch (err) {
+      console.error('Error creating project:', err);
+      toast({
+        title: "Error",
+        description: err.message || "Failed to create project",
+        variant: "destructive",
+      });
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
   const createNewChat = async () => {
     // Check if a "New Chat" already exists (with no messages)
     const existingNewChat = conversations.find(
@@ -825,8 +1481,19 @@ export function ChatForm() {
 
   const deleteConversation = async (conversationId) => {
     try {
+      // Find which project this conversation belongs to before deleting
+      const convToDelete = conversations.find(c => c.id === conversationId);
+      const projectId = convToDelete?.project_id;
+      
       await chatService.deleteConversation(conversationId);
       setConversations(prev => prev.filter(conv => conv.id !== conversationId));
+      
+      // Invalidate cache if conversation belonged to a project
+      if (projectId) {
+        projectCache.current.delete(projectId);
+        projectCacheTimestamp.current.delete(projectId);
+      }
+      
       if (currentConversationId === conversationId) {
         setCurrentConversationId(null);
         setMessages([]);
@@ -836,6 +1503,98 @@ export function ChatForm() {
       }
     } catch (error) {
       console.error('Error deleting conversation:', error);
+      toast({
+        title: "Error",
+        description: "Failed to delete conversation",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const pinConversation = async (conversationId) => {
+    try {
+      await chatService.pinConversation(conversationId);
+      setConversations(prev => 
+        prev.map(conv => 
+          conv.id === conversationId ? { ...conv, pinned: true } : conv
+        )
+      );
+      setActiveDropdownId(null);
+      toast({
+        title: "Pinned",
+        description: "Conversation pinned",
+      });
+    } catch (error) {
+      console.error('Error pinning conversation:', error);
+      toast({
+        title: "Error",
+        description: "Failed to pin conversation",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const unpinConversation = async (conversationId) => {
+    try {
+      await chatService.unpinConversation(conversationId);
+      setConversations(prev => 
+        prev.map(conv => 
+          conv.id === conversationId ? { ...conv, pinned: false } : conv
+        )
+      );
+      setActiveDropdownId(null);
+      toast({
+        title: "Unpinned",
+        description: "Conversation unpinned",
+      });
+    } catch (error) {
+      console.error('Error unpinning conversation:', error);
+      toast({
+        title: "Error",
+        description: "Failed to unpin conversation",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleRenameClick = (conversationId, currentTitle) => {
+    setRenameConversationId(conversationId);
+    setRenameTitle(currentTitle || "");
+    setRenameDialogOpen(true);
+    setActiveDropdownId(null);
+  };
+
+  const handleRenameSubmit = async () => {
+    if (!renameConversationId || !renameTitle.trim()) {
+      toast({
+        title: "Error",
+        description: "Please enter a valid title",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      await chatService.updateConversationTitle(renameConversationId, renameTitle.trim());
+      setConversations(prev => 
+        prev.map(conv => 
+          conv.id === renameConversationId ? { ...conv, title: renameTitle.trim() } : conv
+        )
+      );
+      setRenameDialogOpen(false);
+      setRenameConversationId(null);
+      setRenameTitle("");
+      toast({
+        title: "Renamed",
+        description: "Conversation renamed successfully",
+      });
+    } catch (error) {
+      console.error('Error renaming conversation:', error);
+      toast({
+        title: "Error",
+        description: "Failed to rename conversation",
+        variant: "destructive",
+      });
     }
   };
 
@@ -855,12 +1614,14 @@ export function ChatForm() {
       role: "assistant",
       content: data.content?.trim() || "No response received.",
       conversation_id: currentConversationId,
-      contentType: "chat"
+      contentType: "chat",
+      papersUsed: data.papersUsed || null, // Include papersUsed for Zen mode citations
+      mode: data.mode || null
     };
   };
 
   // Define processResearchResponse at component level so it can be accessed by polling
-  const processResearchResponse = async (data, userQuery = null) => {
+  const processResearchResponse = async (data, userQuery = null, jobId = null) => {
     // Helper function to ensure string values
     const ensureString = (value) => {
       if (typeof value === 'string') return value.trim();
@@ -904,7 +1665,10 @@ export function ChatForm() {
           source: paper.source,
           searchStrategy: paper.searchStrategy,
           relevanceScore: paper.relevanceScore,
-          relevanceReason: paper.relevanceReason
+          relevanceReason: paper.relevanceReason,
+          excerpt: paper.excerpt || null, // Include excerpt for citation modal
+          doi: paper.doi || null,
+          url: paper.url || paper.link || null
         };
       })
       : [];
@@ -927,7 +1691,8 @@ export function ChatForm() {
       conclusion,
       enhancedSummary: data.enhancedSummary,
       searchMetadata: data.searchMetadata,
-      metadata: data.metadata
+      metadata: data.metadata,
+      jobId: jobId || null // Store jobId in content for export functionality
     };
 
     return {
@@ -935,7 +1700,8 @@ export function ChatForm() {
       role: "assistant",
       content: JSON.stringify(formattedContent),
       conversation_id: currentConversationId,
-      contentType: "research" // Mark as research type for rendering
+      contentType: "research", // Mark as research type for rendering
+      jobId: jobId || null // Store jobId for export functionality
     };
   };
 
@@ -1008,28 +1774,73 @@ export function ChatForm() {
                   conv.id === conversationId ? { ...conv, title: titleData.title } : conv
                 )
               );
+              
+              // Invalidate cache if conversation belongs to a project
+              if (activeProjectId) {
+                projectCache.current.delete(activeProjectId);
+                projectCacheTimestamp.current.delete(activeProjectId);
+              }
             }
           }
         }
 
         // Create conversation if none
         if (!conversationId) {
-          const newConversation = await chatService.createConversation();
+          const newConversation = await chatService.createConversation('New Chat', activeProjectId);
           conversationId = newConversation.id;
           setCurrentConversationId(newConversation.id);
           setConversations((prev) => [newConversation, ...prev]);
+          
+          // Invalidate cache if in a project
+          if (activeProjectId) {
+            projectCache.current.delete(activeProjectId);
+            projectCacheTimestamp.current.delete(activeProjectId);
+          }
+          
+          // Navigate to project-based URL if projectId is provided
+          if (activeProjectId) {
+            router.push(`/project/${activeProjectId}/chat/${newConversation.id}`);
+          }
         }
 
         // Save user message to DB
         await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
 
-        // Decide if it's a research or chat request
-        const endpoint = "/api/router";
+        // Route based on selected mode
+        let endpoint = "/api/router";
+        
+        // Determine projectId and endpoint based on mode
+        let projectIdForRequest = null;
+        if (mode === 'zen') {
+          // Zen mode uses projectId from zen mode selector (not sidebar)
+          projectIdForRequest = zenModeProjectId;
+          if (!zenModeProjectId) {
+            toast({
+              title: "Project Required",
+              description: "Please select a project in Zen mode to continue",
+              variant: "destructive",
+            });
+            setIsLoading(false);
+            return;
+          }
+          // Zen mode uses projectId to route to zen-query endpoint
+        } else if (mode === 'chat') {
+          projectIdForRequest = null; // Chat mode doesn't use projects
+          // For chat mode, we can add a hint to the message to avoid research detection
+          // The router will detect it as chat if no research keywords are present
+        } else if (mode === 'research') {
+          projectIdForRequest = null; // Research mode doesn't use projects
+          // For research mode, we can add research keywords to ensure it's detected as research
+          // Or we can directly call the research endpoint
+        }
 
         const payload = {
           messages: [...messages, userMessage],
           fileContent,
           fileName: uploadedFile?.name,
+          projectId: projectIdForRequest,
+          // Add mode hint for router to respect user's choice
+          mode: mode
         };
 
         const controller = new AbortController();
@@ -1060,9 +1871,6 @@ export function ChatForm() {
 
         const data = await response.json();
         let assistantMessage;
-
-        // Debug log for needsClarification and intent
-        console.log('[DEBUG] API response:', data);
 
         // Check if response indicates an error
         if (data.error || data.fallback) {
@@ -1157,7 +1965,7 @@ export function ChatForm() {
                   markJobCompleted(data.jobId);
 
                   console.log('📊 Research job completed, processing results:', job.result);
-                  const finalMsg = await processResearchResponse(job.result, userMessage.content);
+                  const finalMsg = await processResearchResponse(job.result, userMessage.content, data.jobId);
                   setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
                   setCurrentMessageId(finalMsg.id);
                   setIsGenerating(false);
@@ -1292,7 +2100,7 @@ export function ChatForm() {
                 const finalJob = await finalRes.json();
                 if (finalJob.status === 'complete' && finalJob.jobType === 'research' && finalJob.result?.papers) {
                   console.log('📊 Job completed during final check, processing results:', finalJob.result);
-                  const finalMsg = await processResearchResponse(finalJob.result, userMessage.content);
+                  const finalMsg = await processResearchResponse(finalJob.result, userMessage.content, data.jobId);
                   setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
                   setCurrentMessageId(finalMsg.id);
                   setIsGenerating(false);
@@ -1328,7 +2136,6 @@ export function ChatForm() {
 
         // Handle research clarification
         if (data.needsClarification) {
-          console.log('[DEBUG] Showing clarification message:', data.content);
           assistantMessage = {
             id: data.id,
             role: "assistant",
@@ -1341,16 +2148,11 @@ export function ChatForm() {
           };
         } else if (data.intent === "research" && data.papers) {
           setIsResearch(true);
-          console.log('[DEBUG] Showing research response:', data.papers);
-          assistantMessage = await processResearchResponse(data, userMessage.content);
+          assistantMessage = await processResearchResponse(data, userMessage.content, data.jobId || null);
         } else {
           setIsResearch(false);
-          console.log('[DEBUG] Showing chat response:', data.content);
           assistantMessage = processChatResponse(data);
         }
-
-        // Debug log for final assistantMessage
-        console.log('[DEBUG] Final assistantMessage:', assistantMessage);
 
         // Handle citationTree intent or if tree is present in research result
         if (assistantMessage.intent === "citationTree" && assistantMessage.tree) {
@@ -1372,15 +2174,146 @@ export function ChatForm() {
 
       } catch (error) {
         console.error("Error in handleSubmit:", error);
-        setError("An error occurred. Please try again.");
-        // Remove user message and placeholder if error
-        setMessages((prev) => prev.filter((msg) => msg.id !== userMessage.id && msg.id !== placeholderId));
+        
+        // Format error with user-friendly message
+        const friendlyError = formatErrorForDisplay(error, { type: mode === 'research' ? 'research' : 'chat' });
+        
+        const errorMessage = {
+          id: placeholderId,
+          role: "assistant",
+          content: friendlyError.message,
+          conversation_id: conversationId,
+          error: error,
+          timeout: error.name === 'AbortError' || error.message?.includes('timeout'),
+        };
+        
+        setMessages((prev) => prev.map(msg => 
+          msg.id === placeholderId ? errorMessage : msg
+        ));
+        setCurrentMessageId(placeholderId);
+        setError(friendlyError.message);
       } finally {
         setIsLoading(false);
         setIsGenerating(false);
         clearTimeout(timeout);
       }
     })();
+  };
+
+  // Retry handler for failed messages
+  const handleRetry = async (messageId) => {
+    const failedMessage = messages.find(m => m.id === messageId);
+    if (!failedMessage) return;
+
+    // Find the user message that preceded this error
+    const messageIndex = messages.findIndex(m => m.id === messageId);
+    if (messageIndex === -1) return;
+
+    // Find the previous user message
+    let userMessageIndex = messageIndex - 1;
+    while (userMessageIndex >= 0 && messages[userMessageIndex].role !== 'user') {
+      userMessageIndex--;
+    }
+
+    if (userMessageIndex >= 0) {
+      const userMessage = messages[userMessageIndex];
+      // Remove the error message and retry with the user message
+      setMessages(prev => prev.filter(m => m.id !== messageId));
+      setInput(userMessage.content);
+      // Trigger submit after a brief delay
+      setTimeout(() => {
+        const form = document.querySelector('form');
+        if (form) {
+          const submitEvent = new Event('submit', { bubbles: true, cancelable: true });
+          form.dispatchEvent(submitEvent);
+        }
+      }, 100);
+    }
+  };
+
+  // Cancel handler for running jobs
+  const handleCancel = async (messageId) => {
+    const thinkingMessage = messages.find(m => m.id === messageId && m.isThinking);
+    if (!thinkingMessage) return;
+
+    // Get jobId from message - check multiple possible locations
+    let jobId = thinkingMessage.jobId;
+    if (!jobId && thinkingMessage.content) {
+      try {
+        const content = typeof thinkingMessage.content === 'string' 
+          ? JSON.parse(thinkingMessage.content) 
+          : thinkingMessage.content;
+        jobId = content?.jobId;
+      } catch (e) {
+        // Content might not be JSON
+      }
+    }
+    
+    // Also check if jobId is stored in localStorage thinking state
+    if (!jobId) {
+      try {
+        const savedThinkingState = localStorage.getItem(`thinking_${messageId}`);
+        if (savedThinkingState) {
+          const thinkingData = JSON.parse(savedThinkingState);
+          jobId = thinkingData.jobId;
+        }
+      } catch (e) {
+        // Ignore localStorage errors
+      }
+    }
+    
+    if (jobId) {
+      try {
+        // Call cancel API endpoint
+        const response = await fetch(`/api/citation-jobs/${jobId}/cancel`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (!response.ok) {
+          const error = await response.json();
+          console.error('Failed to cancel job:', error);
+          toast({
+            title: "Error",
+            description: error.error || "Failed to cancel job",
+            variant: "destructive",
+          });
+          return;
+        }
+      } catch (error) {
+        console.error('Error cancelling job:', error);
+        toast({
+          title: "Error",
+          description: "Failed to cancel job",
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+
+    // Remove the thinking message
+    setMessages(prev => prev.filter(m => m.id !== messageId));
+    setIsGenerating(false);
+    setIsLoading(false);
+    
+    // Stop polling for this job if it was being polled
+    if (jobId) {
+      removeActiveJob(jobId);
+    }
+    
+    // Clear localStorage thinking state
+    try {
+      localStorage.removeItem(`thinking_${messageId}`);
+    } catch (e) {
+      // Ignore localStorage errors
+    }
+    
+    toast({
+      title: "Cancelled",
+      description: jobId ? "Job cancelled" : "Cancelled",
+    });
   };
 
   const handleShowCitationTree = async (id) => {
@@ -1516,7 +2449,7 @@ export function ChatForm() {
   const setInputAndFocus = (text) => {
     setInput(text);
     setTimeout(() => {
-      const textarea = document.querySelector('textarea[placeholder="Ask Cicadus"]');
+      const textarea = document.querySelector('textarea[placeholder*="Ask Cicadus"], textarea[placeholder*="Query knowledge"]');
       if (textarea) {
         textarea.focus();
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
@@ -1894,13 +2827,34 @@ export function ChatForm() {
 
   if (!user) return null;
 
+  // Helper function to handle query selection from onboarding
+  const handleOnboardingQuerySelect = (query) => {
+    setInput(query);
+    // Auto-detect if it's a research query and set mode
+    if (query.toLowerCase().includes('research') || 
+        query.toLowerCase().includes('papers') || 
+        query.toLowerCase().includes('arxiv') ||
+        query.toLowerCase().includes('citation tree')) {
+      setMode('research');
+    }
+    // Focus the textarea
+    setTimeout(() => {
+      const textarea = document.querySelector('textarea[placeholder*="Ask Cicadus"], textarea[placeholder*="Query knowledge"]');
+      if (textarea) {
+        textarea.focus();
+        // Move cursor to end
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      }
+    }, 100);
+  };
+
   return (
     <TooltipProvider>
       <div className="min-h-screen flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B]">
 
         {/* Sidebar Container */}
         <div
-          className={`fixed left-0 top-0 z-50 h-screen bg-[#121212] border-r border-transparent transition-all duration-300 ease-in-out ${sidebarCollapsed
+          className={`fixed left-0 top-0 z-30 h-screen bg-[#121212] border-r border-transparent transition-all duration-300 ease-in-out ${sidebarCollapsed
               ? 'w-20'
               : 'w-[85vw] sm:w-[320px] md:w-[256px]'
             } ${
@@ -1913,12 +2867,12 @@ export function ChatForm() {
           {/* Mobile overlay backdrop */}
           {!sidebarCollapsed && (
             <div
-              className="fixed inset-0 bg-black/50 z-30 md:hidden transition-opacity duration-100"
+              className="fixed inset-0 bg-black/50 z-20 md:hidden transition-opacity duration-100"
               onClick={() => setSidebarCollapsed(true)}
             />
           )}
 
-          <div className="flex flex-col h-full p-3 lg:p-3 p-4  relative z-50 bg-[#121212]">
+          <div className="flex flex-col h-full p-3 lg:p-3 p-4  relative z-30 bg-[#121212]">
             {/* Sidebar Header */}
             <div className="flex justify-between items-center mb-6 lg:mb-6 mb-8">
               <button
@@ -1946,19 +2900,168 @@ export function ChatForm() {
                 <span className={`whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Saved Papers</span>
               </button>
 
-              <button
-                onClick={() => setShowNotesPanel(!showNotesPanel)}
-                className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
-              >
-                <FileText className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
-                <span className={`whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Research Notes</span>
-              </button>
-
-
             </div>
+
+            {/* Projects Section - Only show when sidebar is expanded */}
+            {!sidebarCollapsed && (
+              <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
+                {/* New Project Button - Hidden for now */}
+                {/* Rename Conversation Dialog */}
+                <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+                  <DialogContent className="bg-[#1E1E1E] border-[#DDD]/20 text-white">
+                    <DialogHeader>
+                      <DialogTitle>Rename Conversation</DialogTitle>
+                      <DialogDescription className="text-white/60">
+                        Enter a new name for this conversation
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 py-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="rename-title">Title</Label>
+                        <Input
+                          id="rename-title"
+                          value={renameTitle}
+                          onChange={(e) => setRenameTitle(e.target.value)}
+                          placeholder="Enter conversation title"
+                          className="bg-[#2A2A2A] border-[#3A3A3A] text-white placeholder:text-gray-500"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleRenameSubmit();
+                            }
+                            if (e.key === 'Escape') {
+                              setRenameDialogOpen(false);
+                            }
+                          }}
+                          autoFocus
+                        />
+                      </div>
+                    </div>
+                    <DialogFooter>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setRenameDialogOpen(false);
+                          setRenameConversationId(null);
+                          setRenameTitle("");
+                        }}
+                        className="bg-transparent border-[#3A3A3A] text-gray-300 hover:bg-[#3A3A3A]"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        onClick={handleRenameSubmit}
+                        className="bg-[#B7FF77] text-black hover:bg-[#9BE62A]"
+                        disabled={!renameTitle.trim()}
+                      >
+                        Rename
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+
+                {/* New Project Dialog - Hidden for now */}
+                {/* <Dialog open={createProjectDialogOpen} onOpenChange={setCreateProjectDialogOpen}>
+                  <DialogTrigger asChild>
+                    <button className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
+                      <div className="relative">
+                <FolderOpen className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
+                        <Plus className="h-3 w-3 absolute -top-1 -right-1" />
+                      </div>
+                      <span className="text-sm">New project</span>
+              </button>
+                  </DialogTrigger>
+                  <DialogContent className="bg-[#1E1E1E] border-[#DDD]/20 text-white">
+                    <DialogHeader>
+                      <DialogTitle>Create New Project</DialogTitle>
+                      <DialogDescription className="text-white/60">
+                        Create a new knowledge base project for organizing your papers.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 py-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="project-name">Project Name</Label>
+                        <Input
+                          id="project-name"
+                          value={newProjectName}
+                          onChange={(e) => setNewProjectName(e.target.value)}
+                          placeholder="e.g., My Research Project"
+                          className="bg-[#0A0A0A] border-[#DDD]/20 text-white"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="project-description">Description (Optional)</Label>
+                        <Textarea
+                          id="project-description"
+                          value={newProjectDescription}
+                          onChange={(e) => setNewProjectDescription(e.target.value)}
+                          placeholder="Brief description of this project"
+                          className="bg-[#0A0A0A] border-[#DDD]/20 text-white"
+                          rows={3}
+                        />
+                      </div>
+                    </div>
+                    <DialogFooter>
+                      <Button
+                        variant="outline"
+                        onClick={() => setCreateProjectDialogOpen(false)}
+                        className="border-[#DDD]/20"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        onClick={handleCreateProject}
+                        disabled={creatingProject || !newProjectName.trim()}
+                        className="bg-lime-500 text-black hover:bg-lime-400"
+                      >
+                        {creatingProject ? "Creating..." : "Create Project"}
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog> */}
+
+                {/* Projects List - Simple buttons, no dropdown */}
+                {projects.length > 0 && (
+                  <div className="space-y-1">
+                    {projects.map((project) => {
+                      const isActive = activeProjectId === project.id;
+                      
+                      return (
+                        <button
+                          key={project.id}
+                          onClick={() => handleProjectClick(project.id)}
+                          className={cn(
+                            "w-full flex items-center gap-2 h-9 px-3 rounded-md text-sm text-gray-300 hover:bg-[#1B1B1B]",
+                            isActive ? "bg-[#B7FF77]/20 hover:bg-[#B7FF77]/30" : ""
+                          )}
+                        >
+                          <FolderOpen className="h-4 w-4 flex-shrink-0" />
+                          <span className="text-sm truncate flex-1 text-left">
+                            {project.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Conversations List - make only this scrollable */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              {!sidebarCollapsed && conversations.length > 0 && (
+              {!sidebarCollapsed && (() => {
+                // Always show all conversations in sidebar (both project and non-project)
+                // Sort: pinned first, then by created_at descending
+                const regularConversations = conversations
+                  .filter(conv => !conv.project_id)
+                  .sort((a, b) => {
+                    // Pinned conversations first
+                    if (a.pinned && !b.pinned) return -1;
+                    if (!a.pinned && b.pinned) return 1;
+                    // Then by created_at descending
+                    return new Date(b.created_at) - new Date(a.created_at);
+                  });
+                
+                return (
                 <>
                   <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium px-2.5 mb-3 lg:mb-3 xl:mb-4 flex-shrink-0 transition-all duration-150 ease-out">Recent</h2>
                   {error && (
@@ -1966,8 +3069,9 @@ export function ChatForm() {
                       {error}
                     </div>
                   )}
+                  {regularConversations.length > 0 ? (
                   <div className="flex-1 overflow-y-auto space-y-0.5 lg:space-y-0.5 space-y-1 w-full scrollbar-hide">
-                    {conversations.map((conv, index) => {
+                      {regularConversations.map((conv, index) => {
                       const customTitle = conv.title || "New Chat";
                       return (
                         <div
@@ -1980,11 +3084,17 @@ export function ChatForm() {
                           )}
                           onClick={() => {
                             setCurrentConversationId(conv.id);
+                            setSelectedProjectId(null); // Clear project selection when clicking a regular conversation
                           }}
                         >
-                          <span className={cn("text-xs lg:text-xs truncate text-left",
-                            currentConversationId === conv.id ? "text-[#E4FFCD]/90" : "text-gray-300"
-                          )}>{customTitle}</span>
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            {conv.pinned && (
+                              <Pin className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4 text-[#84CC16] flex-shrink-0" />
+                            )}
+                            <span className={cn("text-xs lg:text-xs truncate text-left flex-1",
+                              currentConversationId === conv.id ? "text-[#E4FFCD]/90" : "text-gray-300"
+                            )}>{customTitle}</span>
+                          </div>
                           <div className="relative">
                             <button
                               onClick={(e) => {
@@ -2001,16 +3111,26 @@ export function ChatForm() {
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="py-1">
+                                  {conv.pinned ? (
+                                    <button
+                                      className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                      onClick={() => unpinConversation(conv.id)}
+                                    >
+                                      <PinOff className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
+                                      <span>Unpin</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
+                                      onClick={() => pinConversation(conv.id)}
+                                    >
+                                      <Pin className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
+                                      <span>Pin</span>
+                                    </button>
+                                  )}
                                   <button
                                     className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                    onClick={() => console.log("Pin chat:", conv.id)}
-                                  >
-                                    <DiamondPlus className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
-                                    <span>Pin</span>
-                                  </button>
-                                  <button
-                                    className="flex items-center gap-2 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-300 hover:bg-[#3A3A3A]"
-                                    onClick={() => console.log("Rename chat:", conv.id)}
+                                    onClick={() => handleRenameClick(conv.id, conv.title)}
                                   >
                                     <Clipboard className="h-3 w-3 lg:h-3 lg:w-3 h-4 w-4" />
                                     <span>Rename</span>
@@ -2033,51 +3153,58 @@ export function ChatForm() {
                       );
                     })}
                   </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center py-8 px-4">
+                      <div className="w-12 h-12 rounded-lg bg-[#DDD]/5 flex items-center justify-center mb-4">
+                        <MessageSquare className="w-6 h-6 text-[#DDD]/40" />
+                      </div>
+                      <h3 className="text-sm font-light text-white/60 mb-1">No conversations yet</h3>
+                      <p className="text-xs text-white/40 text-center max-w-xs">
+                        Start a new chat to begin exploring research topics
+                      </p>
+                    </div>
+                  )}
                 </>
-              )}
+                );
+              })()}
             </div>
 
-            {/* Settings Button - sticky at bottom */}
-            <div className="sticky bottom-0 left-0 right-0 bg-[#11111] pt-3 pb-2 z-10">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button className="flex items-center gap-3 w-full px-2.5 py-1.5 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
-                    <Settings className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 flex-shrink-0" />
-                    <span className={`whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Settings</span>
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="w-52 lg:w-52 w-60 bg-[#282928] border-[#3A3A3A] text-white p-2" side="top" align="end" alignOffset={-120}>
-                  <div className="flex flex-col gap-1">
-                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <User className="h-4 w-4" />
-                      <span>Personalization</span>
-                    </button>
-                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <Bot className="h-4 w-4" />
-                      <span>AI assistant behavior</span>
-                    </button>
-                    <button className="flex items-center gap-3 w-full px-2 lg:px-2 px-3 py-1.5 lg:py-1.5 py-2 text-xs lg:text-xs text-sm text-gray-200 hover:bg-[#3A3A3A] rounded-md text-left">
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>Data and privacy</span>
-                    </button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            </div>
+            {/* Settings Button - Hidden for now (can be implemented later) */}
+            {/* Settings UI can be implemented with:
+                - Personalization: Theme preferences, display settings
+                - AI assistant behavior: Response style, verbosity
+                - Data and privacy: Export data, delete account, privacy settings
+            */}
           </div>
         </div>
 
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col bg-[#1B1B1B] transition-all duration-200 ease-out ${
+          className={`flex-1 flex flex-col transition-all duration-500 ease-out bg-[#1B1B1B] ${
             // On mobile, always full width. On md+, adjust based on sidebar state
             'ml-0 md:ml-20 md:transition-all md:duration-200 md:ease-out'
             } ${!sidebarCollapsed ? 'md:ml-[256px]' : ''
             }`}
         >
           {conversationWasNew ? (
-            <div className="flex flex-col h-full bg-[#1B1B1B] text-white mb-15 ">
-              <header className="flex items-center justify-end p-4 relative">
+            <div className="flex flex-col h-full text-white mb-15 transition-all duration-500 bg-[#1B1B1B]">
+              <header className="flex items-center justify-between p-4 relative z-10">
+                {/* Welcome message for new users */}
+                {showWelcomeMessage && (
+                  <div className="flex items-center gap-2 animate-fade-in">
+                    <h1 className="text-lg font-light text-white">
+                      Hi {displayName}
+                    </h1>
+                    <span className="text-lg font-light text-[#B7FF77] animate-fade-in" style={{ animationDelay: '0.3s', opacity: 0, animation: 'fadeIn 1s ease-in-out 0.3s forwards' }}>
+                      Welcome to Cicadus
+                    </span>
+                  </div>
+                )}
+                {!showWelcomeMessage && (
+                  <h1 className="text-lg font-light text-white">
+                    Hi {displayName}
+                  </h1>
+                )}
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
@@ -2113,17 +3240,288 @@ export function ChatForm() {
                   )}
                 </div>
               </header>
+              {/* Project Overview View - Show when project is selected but no conversation */}
+              {activeProjectId && !currentConversationId && (
+                <div className="flex-1 flex flex-col bg-[#1B1B1B] text-white overflow-hidden">
+                  {/* Header - Minimal height with project title and Add Papers button */}
+                  <div className="sticky top-0 z-10 border-b border-white/5 bg-[#1B1B1B]/95 backdrop-blur-xl flex-shrink-0">
+                    <div className="max-w-4xl mx-auto px-6 py-2">
+                      <div className="flex items-center justify-between">
+                        <h1 className="text-base font-medium text-white">
+                          {activeProjectDetails?.name || 'Project'}
+                        </h1>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setShowAddSavedPapersDialog(true)}
+                            className="flex items-center gap-2 px-3 py-1.5 bg-[#DDD]/10 hover:bg-[#DDD]/20 text-white border border-[#DDD]/20 rounded-md text-sm font-medium transition-colors"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                            <span>Add Saved Papers</span>
+                          </button>
+                          <button
+                            onClick={() => setShowProjectFileUpload(true)}
+                            className="flex items-center gap-2 px-3 py-1.5 bg-lime-500/20 hover:bg-lime-500/30 text-lime-400 border border-lime-500/30 rounded-md text-sm font-medium transition-colors"
+                            disabled={uploadingFile}
+                          >
+                            {uploadingFile ? (
+                              <>
+                                <CircularProgress className="w-4 h-4" />
+                                <span>Uploading...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-4 w-4" />
+                                <span>Add Papers</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Papers List */}
+                  <div className="flex-1 overflow-y-auto">
+                    <div className="max-w-4xl mx-auto px-6 py-5">
+                      {loadingProject ? (
+                        <div className="flex items-center justify-center py-12">
+                          <CircularProgress className="w-8 h-8" />
+                        </div>
+                      ) : (() => {
+                        if (projectPapers.length === 0) {
+                          return (
+                            <div className="text-center py-12">
+                              <p className="text-white/50 text-sm mb-4">No papers yet</p>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="space-y-2">
+                            {projectPapers.map((paper, idx) => (
+                              <div
+                                key={paper.id || idx}
+                                className="bg-[#050505]/30 backdrop-blur-sm border border-[#DDD]/20 hover:border-[#DDD]/40 transition-all duration-300 group rounded-lg p-4"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                                    <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#DDD]/5 flex items-center justify-center group-hover:bg-[#DDD]/10 transition-all duration-200">
+                                      <FileText className="w-4 h-4 text-[#DDD]" />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                      <h3 className="text-sm font-light text-white group-hover:text-[#DDD] transition-colors truncate">
+                                        {paper.name || 'Untitled Paper'}
+                                      </h3>
+                                      {paper.description && (
+                                        <p className="text-white/40 text-xs mt-1 line-clamp-1 leading-relaxed">
+                                          {paper.description}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  {/* Add Papers Button at Bottom - Only show when there are papers */}
+                  {projectPapers.length > 0 && (
+                    <div className="sticky bottom-0 border-t border-white/5 bg-[#1B1B1B]/95 backdrop-blur-xl flex-shrink-0">
+                      <div className="max-w-4xl mx-auto px-6 py-4">
+                        <button
+                          onClick={() => setShowProjectFileUpload(true)}
+                          className="w-full px-4 py-3 bg-lime-500/20 hover:bg-lime-500/30 text-lime-400 border border-lime-500/30 rounded-md text-sm font-medium flex items-center justify-center gap-2"
+                          disabled={uploadingFile}
+                        >
+                          {uploadingFile ? (
+                            <>
+                              <CircularProgress className="w-4 h-4" />
+                              <span>Uploading...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="h-4 w-4" />
+                              <span>Add Papers</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Project File Upload Dialog */}
+                  <Dialog open={showProjectFileUpload} onOpenChange={setShowProjectFileUpload}>
+                    <DialogContent className="max-w-md bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                      <DialogHeader>
+                        <DialogTitle className="text-[#67FFAA]">Add File to Project</DialogTitle>
+                        <DialogDescription className="text-white/60">
+                          Upload a PDF file to add to this project's knowledge base
+                        </DialogDescription>
+                      </DialogHeader>
+                      <ProjectFileUpload
+                        projectId={activeProjectId}
+                        onUploadComplete={async () => {
+                          setShowProjectFileUpload(false);
+                          // Refresh project data
+                          if (activeProjectId) {
+                            projectCache.current.delete(activeProjectId);
+                            projectCacheTimestamp.current.delete(activeProjectId);
+                            // Reload project data
+                            setLoadingProject(true);
+                            try {
+                              const [projectResponse] = await Promise.all([
+                                fetch(`/api/projects/${activeProjectId}`),
+                              ]);
+                              if (projectResponse.ok) {
+                                const projectResult = await projectResponse.json();
+                                setProjectDetails(projectResult.project);
+                                // Reload papers
+                                if (projectResult.project?.papers) {
+                                  setProjectPapers(projectResult.project.papers.map((pp) => pp.paper).filter(Boolean));
+                                }
+                                // Update cache
+                                projectCache.current.set(activeProjectId, {
+                                  project: projectResult.project,
+                                  conversations: projectConversations
+                                });
+                                projectCacheTimestamp.current.set(activeProjectId, Date.now());
+                              }
+                            } catch (err) {
+                              console.error('Error refreshing project:', err);
+                            } finally {
+                              setLoadingProject(false);
+                            }
+                          }
+                          toast({
+                            title: "File Added",
+                            description: "The file has been successfully added to the project.",
+                          });
+                        }}
+                        onUploadStart={() => setUploadingFile(true)}
+                        onUploadEnd={() => setUploadingFile(false)}
+                      />
+                    </DialogContent>
+                  </Dialog>
+
+                  {/* Add Saved Papers Dialog */}
+                  <Dialog open={showAddSavedPapersDialog} onOpenChange={setShowAddSavedPapersDialog}>
+                    <DialogContent className="bg-[#1E1E1E] border-[#DDD]/20 text-white max-h-[80vh] flex flex-col w-full max-w-2xl">
+                      <DialogHeader>
+                        <DialogTitle>Add Saved Papers to Project</DialogTitle>
+                        <DialogDescription className="text-white/60">
+                          Select one or more saved papers to add to this project
+                        </DialogDescription>
+                      </DialogHeader>
+                      <div className="flex-1 overflow-y-auto min-h-0 space-y-2 pr-2">
+                        {loadingSavedPapers ? (
+                          <div className="flex items-center justify-center py-8">
+                            <CircularProgress className="w-6 h-6" />
+                          </div>
+                        ) : availableSavedPapers.length === 0 ? (
+                          <div className="text-center py-8 text-white/40">
+                            No available papers. All your saved papers are already in this project.
+                          </div>
+                        ) : (
+                          availableSavedPapers.map((paper) => (
+                            <Card
+                              key={paper.id}
+                              className={`bg-[#050505]/30 border-[#DDD]/20 hover:border-[#DDD]/40 cursor-pointer transition-colors ${
+                                selectedSavedPaperIds.has(paper.id) ? 'border-[#DDD]/60 bg-[#DDD]/5' : ''
+                              }`}
+                              onClick={() => handleToggleSavedPaper(paper.id)}
+                            >
+                              <CardContent className="p-4">
+                                <div className="flex items-start gap-3">
+                                  <Checkbox
+                                    checked={selectedSavedPaperIds.has(paper.id)}
+                                    onCheckedChange={() => handleToggleSavedPaper(paper.id)}
+                                    className="mt-0.5 flex-shrink-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <h3 className="text-sm font-light text-white break-words">
+                                      {paper.name}
+                                    </h3>
+                                    {paper.description && (
+                                      <p className="text-xs text-white/40 mt-1 line-clamp-2 break-words">
+                                        {paper.description}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              </CardContent>
+                            </Card>
+                          ))
+                        )}
+                      </div>
+                      <DialogFooter className="mt-4 flex-shrink-0">
+                        <div className="flex items-center justify-between w-full">
+                          <span className="text-sm text-white/60">
+                            {selectedSavedPaperIds.size} paper{selectedSavedPaperIds.size !== 1 ? 's' : ''} selected
+                          </span>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              onClick={() => {
+                                setShowAddSavedPapersDialog(false);
+                                setSelectedSavedPaperIds(new Set());
+                              }}
+                              disabled={addingSavedPapers}
+                              className="border-[#DDD]/20 text-white hover:bg-[#DDD]/10"
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              onClick={handleAddSelectedSavedPapers}
+                              disabled={selectedSavedPaperIds.size === 0 || addingSavedPapers}
+                              className="bg-[#DDD]/10 hover:bg-[#DDD]/20 text-white border border-[#DDD]/20"
+                            >
+                              {addingSavedPapers ? (
+                                <>
+                                  <CircularProgress className="w-4 h-4 mr-2" />
+                                  Adding...
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-4 h-4 mr-2" />
+                                  Add Selected
+                                </>
+                              )}
+                            </Button>
+                          </div>
+                        </div>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+              )}
+
+              {/* Regular Chat View - Show when conversation is selected or no project */}
+              {(!activeProjectId || currentConversationId) && (
+                <>
               <main className="flex-1 flex flex-col items-center justify-center p-4">
-                <h1 className="text-5xl lg:text-4xl text-[#8BFF7D] font-poppins font-normal mb-8 lg:mb-6 mb-8 tracking-wide">
-                  Hi, {displayName}
-                </h1>
+                {!activeProjectId && (
+                  <div className="text-center mb-10 lg:mb-8">
+                    <h1 className="text-5xl lg:text-4xl font-poppins font-light mb-3 tracking-tight text-[#8BFF7D]">
+                      Hi, {displayName}
+                    </h1>
+                  </div>
+                )}
                 <div className="w-full max-w-3xl  lg:max-w-2xl max-w-3xl relative">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#191919] py-3 rounded-2xl shadow-lg border-2 border-[#2F2F2F]"
+                    className={`relative flex flex-col py-4 rounded-xl transition-all duration-300 ${
+                      activeProjectId 
+                        ? 'border border-lime-500/20 bg-white/[0.02] shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm' 
+                        : 'border-2 border-[#2F2F2F] bg-[#191919] shadow-lg'
+                    }`}
                   >
                     {uploadedFile && (
-                      <div className="px-4 pt-3">
+                      <div className="px-4 pt-2">
                         <div
                           className={cn(
                             "inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm",
@@ -2145,8 +3543,12 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask Cicadus"
-                      className="min-h-[32px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-4 lg:px-3 pt-1 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins placeholder-white/50"
+                      placeholder={activeProjectId ? "Query knowledge base..." : "Ask Cicadus"}
+                      className={`min-h-[32px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-1 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
+                        activeProjectId 
+                          ? 'placeholder:text-lime-400/30 placeholder:font-light' 
+                          : 'placeholder:text-white/50'
+                      }`}
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
@@ -2157,7 +3559,7 @@ export function ChatForm() {
                       }}
                     />
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-2 bg-transparent">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5">
                         <input
                           type="file"
                           ref={fileInputRef}
@@ -2168,57 +3570,275 @@ export function ChatForm() {
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="p-1 hover:bg-gray-800 rounded-md"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            activeProjectId
+                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                          }`}
                         >
-                          <PaperclipIcon className="h-5 w-5 text-white/50" />
+                          <PaperclipIcon className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowPDFUpload(true)}
-                          className="p-1 hover:bg-gray-800 rounded-md"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            activeProjectId
+                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                          }`}
                           title="Upload PDF for Citation Tree"
                         >
-                          <Upload className="h-5 w-5 text-white/50" />
+                          <Upload className="h-4 w-4" />
                         </button>
-
+                        {/* Mode Switcher - Adjacent to upload buttons */}
+                        <div className="flex items-center gap-0.5 ml-1">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                onClick={() => setMode('chat')}
+                                className={cn(
+                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                  mode === 'chat'
+                                    ? activeProjectId
+                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                      : 'text-lime-500 bg-white/5'
+                                    : activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                )}
+                              >
+                                Chat
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                              <p className="text-xs">Ask general questions and get AI-powered answers</p>
+                            </TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                onClick={() => setMode('research')}
+                                className={cn(
+                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                  mode === 'research'
+                                    ? activeProjectId
+                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                      : 'text-lime-500 bg-white/5'
+                                    : activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                )}
+                              >
+                                Research
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="bg-[#1B1B1B] border-[#C3FF38]/40 text-white">
+                              <p className="text-xs">Search for papers across multiple academic databases</p>
+                            </TooltipContent>
+                          </Tooltip>
+                          {mode === 'zen' ? (
+                            <HoverCard>
+                              <HoverCardTrigger asChild>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className={cn(
+                                        "p-2 rounded-lg transition-all duration-200 text-xs font-medium flex items-center gap-1",
+                                        zenModeProjectId
+                                          ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                          : 'text-lime-500 bg-white/5'
+                                      )}
+                                    >
+                                      Zen
+                                      <ChevronDown className="h-3 w-3" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                    <p className="text-xs">Deep Q&A using your project's knowledge base</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </HoverCardTrigger>
+                              <HoverCardContent className="w-80 bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                <div className="space-y-2">
+                                  <div className="text-sm font-semibold text-[#67FFAA] mb-3">Select Project</div>
+                                  {projects.length === 0 ? (
+                                    <div className="text-sm text-white/60 py-4 text-center">
+                                      No projects available. Create one first.
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1 max-h-64 overflow-y-auto">
+                                      {projects.map((project) => (
+                                        <div key={project.id} className="space-y-2">
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              setZenModeProjectId(project.id);
+                                              await loadProjectPapers(project.id);
+                                            }}
+                                            className={cn(
+                                              "w-full text-left px-3 py-2 rounded-md text-sm transition-colors",
+                                              zenModeProjectId === project.id
+                                                ? 'bg-lime-500/20 text-lime-400 border border-lime-500/30'
+                                                : 'hover:bg-white/5 text-white/80'
+                                            )}
+                                          >
+                                            <div className="flex items-center gap-2">
+                                              <FolderOpen className="h-4 w-4" />
+                                              <span className="font-medium">{project.name}</span>
+                                            </div>
+                                          </button>
+                                          {zenModeProjectId === project.id && projectPapers.length > 0 && (
+                                            <div className="ml-6 space-y-1 border-l border-lime-500/20 pl-3">
+                                              <div className="text-xs text-white/50 mb-1">PDFs in project:</div>
+                                              {projectPapers.map((paper, idx) => (
+                                                <div key={idx} className="text-xs text-white/60 flex items-center gap-2">
+                                                  <FileText className="h-3 w-3" />
+                                                  <span className="truncate">{paper.name || 'Untitled'}</span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </HoverCardContent>
+                            </HoverCard>
+                          ) : (
+                            /* Zen Mode Button - Hidden for now */
+                            null
+                            /* <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  type="button"
+                                  onClick={() => setMode('zen')}
+                                  className={cn(
+                                    "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                    activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                  )}
+                                >
+                                  Zen
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                <p className="text-xs">Deep Q&A using your project's knowledge base</p>
+                              </TooltipContent>
+                            </Tooltip> */
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          className="p-1 hover:bg-gray-800 rounded-md"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            selectedProjectId
+                              ? 'text-white/40 hover:text-white/60 hover:bg-white/5'
+                              : 'text-white/50 hover:bg-white/5'
+                          }`}
                         >
-                          <MoreHorizontalIcon className="h-5 w-5 text-white/50" />
+                          <MoreHorizontalIcon className="h-4 w-4" />
                         </button>
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="p-1.5  hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
+                          className={`p-2 rounded-lg transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${
+                            selectedProjectId
+                              ? input.trim()
+                                ? 'bg-lime-500/20 text-lime-400 hover:bg-lime-500/30 border border-lime-500/30'
+                                : 'text-white/30'
+                              : input.trim()
+                                ? 'text-lime-500 hover:bg-white/5'
+                                : 'text-white/30'
+                          }`}
                         >
-                          <ArrowUp className={`h-5 w-5 ${input.trim() ? 'text-lime-500' : 'text-gray-500'} disabled:text-gray-600`} />
+                          <ArrowUp className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
                   </form>
 
 
-                  {/* Suggestive Divs */}
-                  <div className="mt-4 animate-slide-in-up">
-                    <div className="flex justify-left">
-                      <button
-                        onClick={() => setInputAndFocus("I need papers relevant to ")}
-                        className="group px-3 py-1.5 bg-[#1A1A1A] hover:bg-[#2A2A2A] text-[#8BFF7D]/60 hover:text-[#8BFF7D]/100 border border-[#8BFF7D]/20 hover:border-[#8BFF7D]/70 rounded-full transition-all duration-200 text-left"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <div className="p-1 bg-[#B7FF77]/10 group-hover:bg-[#B7FF77]/20 rounded-full transition-colors">
-                            <Search className="h-3.5 w-3.5 text-[#B7FF77]" />
+                  {/* Research Field Widgets - Only show when not in project mode and no messages */}
+                  {!activeProjectId && messages.length === 0 && !isGenerating && (
+                    <div className="mt-6 animate-slide-in-up">
+                      <p className="text-xs text-white/40 mb-3 font-poppins">Explore research topics:</p>
+                      <div className="flex flex-wrap gap-2">
+                        {/* AI & Machine Learning */}
+                        <button
+                          onClick={() => {
+                            setInputAndFocus("I'm investigating whether transformer architectures fundamentally outperform recurrent neural networks for sequential learning tasks, particularly in scenarios with limited training data. What does the current literature reveal about their comparative performance, architectural trade-offs, and practical deployment considerations?");
+                            setMode('research');
+                          }}
+                          className="group px-3 py-1.5 bg-[#1A1A1A] hover:bg-[#2A2A2A] text-[#67FFAA]/60 hover:text-[#67FFAA]/100 border border-[#67FFAA]/20 hover:border-[#67FFAA]/70 rounded-full transition-all duration-200 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div className="p-1 bg-[#67FFAA]/10 group-hover:bg-[#67FFAA]/20 rounded-full transition-colors">
+                              <TrendingUp className="h-3.5 w-3.5 text-[#67FFAA]" />
+                            </div>
+                            <span className="font-light font-poppins text-xs">AI & ML</span>
                           </div>
-                          <span className="font-light font-poppins text-xs">Search Papers</span>
-                        </div>
-                      </button>
+                        </button>
+
+                        {/* Quantum Computing */}
+                        <button
+                          onClick={() => {
+                            setInputAndFocus("I need to understand how quantum error correction mechanisms differ across various quantum computing architectures, and whether current approaches can scale to practical fault-tolerant quantum systems. What are the fundamental limitations and recent breakthroughs in this area?");
+                            setMode('research');
+                          }}
+                          className="group px-3 py-1.5 bg-[#1A1A1A] hover:bg-[#2A2A2A] text-[#C3FF38]/60 hover:text-[#C3FF38]/100 border border-[#C3FF38]/20 hover:border-[#C3FF38]/70 rounded-full transition-all duration-200 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div className="p-1 bg-[#C3FF38]/10 group-hover:bg-[#C3FF38]/20 rounded-full transition-colors">
+                              <GitCompare className="h-3.5 w-3.5 text-[#C3FF38]" />
+                            </div>
+                            <span className="font-light font-poppins text-xs">Quantum Computing</span>
+                          </div>
+                        </button>
+
+                        {/* Neuroscience & Brain Research */}
+                        <button
+                          onClick={() => {
+                            setInputAndFocus("I'm exploring the mechanisms of synaptic plasticity and how they relate to memory formation. Specifically, I want to understand whether long-term potentiation and depression follow similar molecular pathways across different brain regions, and what recent experimental evidence reveals about their temporal dynamics.");
+                            setMode('research');
+                          }}
+                          className="group px-3 py-1.5 bg-[#1A1A1A] hover:bg-[#2A2A2A] text-[#8BFF7D]/60 hover:text-[#8BFF7D]/100 border border-[#8BFF7D]/20 hover:border-[#8BFF7D]/70 rounded-full transition-all duration-200 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div className="p-1 bg-[#8BFF7D]/10 group-hover:bg-[#8BFF7D]/20 rounded-full transition-colors">
+                              <FileText className="h-3.5 w-3.5 text-[#8BFF7D]" />
+                            </div>
+                            <span className="font-light font-poppins text-xs">Neuroscience</span>
+                          </div>
+                        </button>
+
+                        {/* Computer Vision & Image Processing */}
+                        <button
+                          onClick={() => {
+                            setInputAndFocus("I'm comparing vision transformer architectures with traditional convolutional neural networks for medical image analysis. What are the trade-offs in terms of computational efficiency, accuracy on small datasets, and interpretability? Are there hybrid approaches that combine the strengths of both?");
+                            setMode('research');
+                          }}
+                          className="group px-3 py-1.5 bg-[#1A1A1A] hover:bg-[#2A2A2A] text-[#67FFAA]/60 hover:text-[#67FFAA]/100 border border-[#67FFAA]/20 hover:border-[#67FFAA]/70 rounded-full transition-all duration-200 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div className="p-1 bg-[#67FFAA]/10 group-hover:bg-[#67FFAA]/20 rounded-full transition-colors">
+                              <Layout className="h-3.5 w-3.5 text-[#67FFAA]" />
+                            </div>
+                            <span className="font-light font-poppins text-xs">Computer Vision</span>
+                          </div>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </main>
+                </>
+              )}
             </div>
           ) : (
             <div
@@ -2240,85 +3860,117 @@ export function ChatForm() {
                   </div>
                 </div>
               )}
-              {/* Top Bar with Avatar */}
-              <div className="h-16 lg:h-14 border-b border-transparent flex items-center justify-between px-4 lg:px-3 sticky top-0 bg-[#1B1B1B] z-10">
-                <div className="flex items-center gap-4 lg:gap-3">
-                  {/* Mobile hamburger menu button */}
-                  <button
-                    onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-                    className="p-2 hover:bg-[#3A3A3A] rounded-md md:hidden"
-                  >
-                    <Menu className="h-5 w-5 text-gray-300" />
-                  </button>
-                  <div className="text-[#fff] text-[16px] lg:text-[14px] font-poppins font-normal">
-                    {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
+              {/* Top Bar with Avatar - Hidden when in project mode */}
+              {!activeProjectId && (
+                <div className="h-16 lg:h-14 border-b border-transparent flex items-center justify-between px-6 lg:px-4 sticky top-0 z-10 bg-[#1B1B1B]">
+                  <div className="flex items-center gap-4 lg:gap-3">
+                    {/* Mobile hamburger menu button */}
+                    <button
+                      onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                      className="p-2 hover:bg-white/5 rounded-lg md:hidden transition-colors"
+                    >
+                      <Menu className="h-5 w-5 text-white/50" />
+                    </button>
+                    <div className="text-[15px] lg:text-[13px] font-medium tracking-tight text-white/90">
+                      {conversations.find(conv => conv.id === currentConversationId)?.title || "New Chat"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {/* Share button hidden for now */}
+                    {/* <button 
+                      onClick={() => setShowShareDialog(true)}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 bg-white/5 text-white/70 hover:bg-white/10"
+                    >
+                      <Share className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Share</span>
+                    </button> */}
+                    <button
+                      onClick={() => deleteConversation(currentConversationId)}
+                      className="p-1.5 rounded-lg transition-all duration-200 bg-white/5 text-white/70 hover:bg-white/10"
+                    >
+                      <Trash2Icon className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+                      className="rounded-full overflow-hidden"
+                    >
+                      <Avatar className="h-8 w-8">
+                        {user?.user_metadata?.avatar_url ? (
+                          <img
+                            src={user.user_metadata.avatar_url}
+                            alt="User Avatar"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+                        )}
+                      </Avatar>
+                    </button>
+                    {activeDropdownId === 'user-menu' && (
+                      <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                        <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
+                          {user.email}
+                        </div>
+                        <div className="py-2">
+                          <button
+                            className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
+                            onClick={handleSignOut}
+                          >
+                            <LogOutIcon className="w-4 h-4" />
+                            Sign out
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-3 lg:gap-2">
-                  <button className="flex items-center gap-2 px-3 lg:px-2 py-1.5 lg:py-1 bg-[#1B1B1B] text-sm lg:text-xs font-poppins text-white hover:bg-[#3A3A3A] rounded-xl transition-colors">
-                    <Share className="h-4 w-4 lg:h-3 lg:w-3" />
-                    <span>Share</span>
-                  </button>
-                  <button
-                    onClick={() => deleteConversation(currentConversationId)}
-                    className="p-2 lg:p-1.5 bg-[#1B1B1B] text-white hover:bg-[#3A3A3A] rounded-xl transition-colors"
-                  >
-                    <Trash2Icon className="h-4 w-4 lg:h-3 lg:w-3" />
-                  </button>
-                  <button
-                    onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-                    className="rounded-full overflow-hidden"
-                  >
-                    <Avatar className="h-8 w-8">
-                      {user?.user_metadata?.avatar_url ? (
-                        <img
-                          src={user.user_metadata.avatar_url}
-                          alt="User Avatar"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
-                      )}
-                    </Avatar>
-                  </button>
-                  {activeDropdownId === 'user-menu' && (
-                    <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-                      <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
-                        {user.email}
-                      </div>
-                      <div className="py-2">
-                        <button
-                          className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
-                          onClick={handleSignOut}
-                        >
-                          <LogOutIcon className="w-4 h-4" />
-                          Sign out
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
+              )}
 
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative custom-scrollbar"
+                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative custom-scrollbar transition-all duration-500"
                 style={{
                   overscrollBehavior: 'contain'
                 }}
               >
-                <MessageList
-                  messages={messages}
-                  markdownComponents={markdownComponents}
-                  userMarkdownComponents={userMarkdownComponents}
-                  currentTypingMessageId={currentMessageId}
-                  onCopy={handleCopy}
-                  onFeedback={handleFeedback}
-                  copiedMessageId={copiedMessageId}
-                  isGenerating={isGenerating}
-                  queryType={isResearch ? "research" : "chat"}
-                />
+                {/* Show inline onboarding when no messages and onboarding not completed */}
+                {messages.length === 0 && !isGenerating && showOnboarding && onboardingChecked ? (
+                  <div className="flex items-center justify-center min-h-[60vh] px-4 py-8">
+                    <InlineOnboarding
+                      onQuerySelect={handleOnboardingQuerySelect}
+                      onDismiss={() => {
+                        setShowOnboarding(false);
+                      }}
+                      showPointers={true}
+                    />
+                  </div>
+                ) : messages.length > 0 || isGenerating ? (
+                  <MessageList
+                    messages={messages}
+                    markdownComponents={markdownComponents}
+                    userMarkdownComponents={userMarkdownComponents}
+                    currentTypingMessageId={currentMessageId}
+                    onCopy={handleCopy}
+                    onFeedback={handleFeedback}
+                    copiedMessageId={copiedMessageId}
+                    isGenerating={isGenerating}
+                    queryType={isResearch ? "research" : "chat"}
+                    isZenMode={false} // Will be determined per message based on message.mode
+                    onRetry={handleRetry}
+                    onCancel={handleCancel}
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center min-h-[60vh] px-4 py-8">
+                    <div className="w-16 h-16 rounded-lg bg-[#DDD]/5 flex items-center justify-center mb-4">
+                      <MessageSquare className="w-8 h-8 text-[#DDD]/40" />
+                    </div>
+                    <h3 className="text-base font-light text-white/60 mb-2">Start a conversation</h3>
+                    <p className="text-sm text-white/40 text-center max-w-md mb-6">
+                      Ask a question or explore a research topic to get started
+                    </p>
+                  </div>
+                )}
 
                 {/* Scroll to bottom button */}
                 {showScrollButton && (
@@ -2333,7 +3985,11 @@ export function ChatForm() {
                   </div>
                 )}
               </div>
-              <div className={`fixed bottom-0 left-0 right-0 bg-[#1B1B1B] py-6 lg:py-4 transition-all duration-300 ease-in-out ${
+              <div className={`fixed bottom-0 left-0 right-0 py-6 lg:py-5 transition-all duration-300 ease-in-out backdrop-blur-xl ${
+                activeProjectId 
+                  ? 'bg-[#1B1B1B]/95 border-t border-lime-500/10' 
+                  : 'bg-[#1B1B1B]'
+              } ${
                 // On mobile, full width. On md+, adjust based on sidebar state
                 'md:left-20'
                 } ${!sidebarCollapsed ? 'md:left-[256px]' : ''
@@ -2341,7 +3997,11 @@ export function ChatForm() {
                 <div className="max-w-[800px] lg:max-w-[700px] mx-auto px-8 lg:px-6">
                   <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col bg-[#191919] py-3 rounded-2xl shadow-lg border-2 border-[#2F2F2F]"
+                    className={`relative flex flex-col py-4 rounded-xl transition-all duration-300 ${
+                      selectedProjectId 
+                        ? 'border border-lime-500/20 bg-white/[0.02] shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm' 
+                        : 'border border-white/10 bg-[#191919]'
+                    }`}
                   >
                     {uploadedFile && (
                       <div className="px-4 lg:px-3 pt-3 lg:pt-2">
@@ -2366,8 +4026,12 @@ export function ChatForm() {
                     <AutoResizeTextarea
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask Cicadus"
-                      className="min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-0 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins placeholder-white/30"
+                      placeholder={activeProjectId ? "Query knowledge base..." : "Ask Cicadus"}
+                      className={`min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-0 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
+                        activeProjectId 
+                          ? 'placeholder:text-lime-400/30 placeholder:font-light' 
+                          : 'placeholder:text-white/30'
+                      }`}
                       rows={1}
                       style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                       onKeyDown={(e) => {
@@ -2377,8 +4041,8 @@ export function ChatForm() {
                         }
                       }}
                     />
-                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 lg:px-2 py-2 lg:py-1.5 bg-transparent">
-                      <div className="flex items-center gap-1">
+                    <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-4 lg:px-3 py-2.5 lg:py-2 bg-transparent">
+                      <div className="flex items-center gap-0.5">
                         <input
                           type="file"
                           ref={fileInputRef}
@@ -2389,39 +4053,206 @@ export function ChatForm() {
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="p-2 lg:p-1.5 border border-transparent hover:text-lime-500 rounded-md transition-colors"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            activeProjectId
+                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                          }`}
                         >
-                          <PaperclipIcon className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
+                          <PaperclipIcon className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowPDFUpload(true)}
-                          className="p-2 lg:p-1.5 border border-transparent hover:text-lime-500 rounded-md transition-colors"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            activeProjectId
+                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                          }`}
                           title="Upload PDF for Citation Tree"
                         >
-                          <Upload className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-600'} disabled:text-gray-900`} />
+                          <Upload className="h-4 w-4" />
                         </button>
-
+                        {/* Mode Switcher - Adjacent to upload buttons */}
+                        <div className="flex items-center gap-0.5 ml-1">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                onClick={() => setMode('chat')}
+                                className={cn(
+                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                  mode === 'chat'
+                                    ? activeProjectId
+                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                      : 'text-lime-500 bg-white/5'
+                                    : activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                )}
+                              >
+                                Chat
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                              <p className="text-xs">Ask general questions and get AI-powered answers</p>
+                            </TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                onClick={() => setMode('research')}
+                                className={cn(
+                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                  mode === 'research'
+                                    ? activeProjectId
+                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                      : 'text-lime-500 bg-white/5'
+                                    : activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                )}
+                              >
+                                Research
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="bg-[#1B1B1B] border-[#C3FF38]/40 text-white">
+                              <p className="text-xs">Search for papers across multiple academic databases</p>
+                            </TooltipContent>
+                          </Tooltip>
+                          {mode === 'zen' ? (
+                            <HoverCard>
+                              <HoverCardTrigger asChild>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className={cn(
+                                        "p-2 rounded-lg transition-all duration-200 text-xs font-medium flex items-center gap-1",
+                                        zenModeProjectId
+                                          ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
+                                          : 'text-lime-500 bg-white/5'
+                                      )}
+                                    >
+                                      Zen
+                                      <ChevronDown className="h-3 w-3" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                    <p className="text-xs">Deep Q&A using your project's knowledge base</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </HoverCardTrigger>
+                              <HoverCardContent className="w-80 bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                <div className="space-y-2">
+                                  <div className="text-sm font-semibold text-[#67FFAA] mb-3">Select Project</div>
+                                  {projects.length === 0 ? (
+                                    <div className="text-sm text-white/60 py-4 text-center">
+                                      No projects available. Create one first.
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1 max-h-64 overflow-y-auto">
+                                      {projects.map((project) => (
+                                        <div key={project.id} className="space-y-2">
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              setZenModeProjectId(project.id);
+                                              await loadProjectPapers(project.id);
+                                            }}
+                                            className={cn(
+                                              "w-full text-left px-3 py-2 rounded-md text-sm transition-colors",
+                                              zenModeProjectId === project.id
+                                                ? 'bg-lime-500/20 text-lime-400 border border-lime-500/30'
+                                                : 'hover:bg-white/5 text-white/80'
+                                            )}
+                                          >
+                                            <div className="flex items-center gap-2">
+                                              <FolderOpen className="h-4 w-4" />
+                                              <span className="font-medium">{project.name}</span>
+                                            </div>
+                                          </button>
+                                          {zenModeProjectId === project.id && projectPapers.length > 0 && (
+                                            <div className="ml-6 space-y-1 border-l border-lime-500/20 pl-3">
+                                              <div className="text-xs text-white/50 mb-1">PDFs in project:</div>
+                                              {projectPapers.map((paper, idx) => (
+                                                <div key={idx} className="text-xs text-white/60 flex items-center gap-2">
+                                                  <FileText className="h-3 w-3" />
+                                                  <span className="truncate">{paper.name || 'Untitled'}</span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </HoverCardContent>
+                            </HoverCard>
+                          ) : (
+                            /* Zen Mode Button - Hidden for now */
+                            null
+                            /* <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  type="button"
+                                  onClick={() => setMode('zen')}
+                                  className={cn(
+                                    "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
+                                    activeProjectId
+                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
+                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
+                                  )}
+                                >
+                                  Zen
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+                                <p className="text-xs">Deep Q&A using your project's knowledge base</p>
+                              </TooltipContent>
+                            </Tooltip> */
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          className="p-1 hover:bg-gray-800 rounded-md"
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            selectedProjectId
+                              ? 'text-white/40 hover:text-white/60 hover:bg-white/5'
+                              : 'text-white/50 hover:bg-white/5'
+                          }`}
                         >
-                          <MoreHorizontalIcon className="h-5 w-5 lg:h-4 lg:w-4 text-white/50" />
+                          <MoreHorizontalIcon className="h-4 w-4" />
                         </button>
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="p-2 lg:p-1.5 hover:bg-[#3A3A3A] rounded-md disabled:opacity-50 disabled:border-gray-600 disabled:cursor-not-allowed transition-colors"
+                          className={`p-2 rounded-lg transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${
+                            selectedProjectId
+                              ? input.trim()
+                                ? 'bg-lime-500/20 text-lime-400 hover:bg-lime-500/30 border border-lime-500/30'
+                                : 'text-white/30'
+                              : input.trim()
+                                ? 'text-lime-500 hover:bg-white/5'
+                                : 'text-white/30'
+                          }`}
                         >
-                          <ArrowUp className={`h-5 w-5 lg:h-4 lg:w-4 ${input.trim() ? 'text-lime-500' : 'text-neutral-500'} disabled:text-gray-600`} />
+                          <ArrowUp className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
                   </form>
-                  <div className="text-center mt-2 lg:mt-1.5 text-xs lg:text-[11px] text-gray-300">
-                    Cicadus can make mistakes. Check important info.
+                  <div className={`text-center mt-3 lg:mt-2 text-[10px] font-medium uppercase tracking-wider ${
+                    activeProjectId 
+                      ? 'text-lime-400/30' 
+                      : 'text-white/30'
+                  }`}>
+                    {activeProjectId 
+                      ? 'Powered by RAG • Knowledge Base Active' 
+                      : 'Cicadus can make mistakes. Check important info.'}
                   </div>
                 </div>
               </div>
@@ -2443,33 +4274,6 @@ export function ChatForm() {
             citationId={selectedCitationId}
             citationData={selectedCitationData}
           />
-        )}
-
-        {/* Notes Panel */}
-        {showNotesPanel && (
-          <div className="fixed right-0 top-0 h-full w-96 bg-[#1a1a1a] border-l border-gray-800 z-40 shadow-xl">
-            <div className="h-full flex flex-col">
-              <div className="p-4 border-b border-gray-800 flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-white">Research Notes</h2>
-                <button
-                  onClick={() => setShowNotesPanel(false)}
-                  className="p-2 hover:bg-gray-800 rounded-md text-white/50 hover:text-white transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex-1">
-                <NoteTakingPanel
-                  conversationId={currentConversationId}
-                  showAllNotes={true}
-                  onNoteCreated={(note) => {
-                    // Optional: Handle note creation, maybe show a toast
-                    console.log('Note created:', note);
-                  }}
-                />
-              </div>
-            </div>
-          </div>
         )}
 
         {/* PDF Upload Modal */}
@@ -2507,6 +4311,17 @@ export function ChatForm() {
         )}
 
       </div>
+
+      {/* Share Dialog */}
+      <ShareDialog
+        open={showShareDialog}
+        onOpenChange={setShowShareDialog}
+        conversationId={currentConversationId}
+        conversationTitle={conversations.find(conv => conv.id === currentConversationId)?.title}
+      />
     </TooltipProvider>
   );
 }
+
+// Default export for compatibility
+export default ChatForm;

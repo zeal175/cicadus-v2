@@ -53,7 +53,7 @@ function extractBasicMetadataFromPDFText(text, filename) {
 // Helper function to extract topics and focus areas from PDF text
 async function extractTopicsAndFocusAreas(text, title, abstract) {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
     
     const prompt = `
 Analyze this research paper and extract key topics and focus areas.
@@ -159,7 +159,7 @@ export async function generateRecommendation({ title, abstract, topics, focusAre
       throw new Error('No paper content provided')
     }
 
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
 
     const prompt = `
 You are an expert research paper analyst.  

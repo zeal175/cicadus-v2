@@ -16,6 +16,9 @@
       },
       "app/api/citation-jobs/process-edge/route.js": {
         "maxDuration": 300
+      },
+      "app/api/projects/[projectId]/zen-query/route.js": {
+        "maxDuration": 120
       }
 
     },

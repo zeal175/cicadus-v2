@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
-import { CircularProgress } from "@/components/ui/circular-progress"
 import { ExternalLink, X, Copy, ChevronDown, Check } from "lucide-react"
 import { useState, useEffect } from "react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { extractAuthorsFromReference, extractCleanTitle, formatAuthorsForDisplay } from "@/lib/utils/authorExtractor"
 
 const getRelationshipColor = (relationshipType) => {
   const colors = {
@@ -16,6 +16,155 @@ const getRelationshipColor = (relationshipType) => {
     unknown: "bg-gray-500",
   }
   return colors[relationshipType] || colors.unknown
+}
+
+// Simple author extraction function for fallback
+const extractAuthorsFromTitleSimple = (title) => {
+  if (!title || typeof title !== 'string') return [];
+  
+  // Common false positives to avoid
+  const falsePositives = [
+    'empathic', 'autism', 'diagnostic', 'observation', 'schedule', 'generic', 
+    'standard', 'measure', 'social', 'communication', 'deficits', 'associated', 
+    'spectrum', 'psychological', 'assessment', 'evaluation', 'analysis', 'study',
+    'research', 'investigation', 'examination', 'review', 'methodology', 'approach',
+    'framework', 'model', 'theory', 'concept', 'principle', 'method', 'technique',
+    'procedure', 'process', 'system', 'structure', 'organization', 'institution',
+    'university', 'college', 'school', 'department', 'division', 'unit', 'center',
+    'institute', 'laboratory', 'facility', 'program', 'initiative', 'project',
+    'conference', 'symposium', 'workshop', 'seminar', 'colloquium', 'lecture',
+    'journal', 'proceedings', 'publication', 'article', 'paper', 'report',
+    'findings', 'results', 'discussion', 'introduction', 'conclusion', 'summary',
+    'overview', 'perspective', 'viewpoint', 'insight', 'understanding', 'knowledge',
+    'information', 'data', 'evidence', 'proof', 'demonstration', 'illustration',
+    'example', 'case', 'instance', 'situation', 'scenario', 'context', 'background',
+    'history', 'development', 'evolution', 'progress', 'advancement', 'improvement',
+    'enhancement', 'optimization', 'refinement', 'modification', 'adaptation',
+    'adjustment', 'change', 'transformation', 'transition', 'shift', 'movement',
+    'trend', 'pattern', 'behavior', 'characteristic', 'feature', 'aspect', 'element',
+    'component', 'factor', 'variable', 'parameter', 'dimension', 'scope', 'range',
+    'extent', 'degree', 'level', 'intensity', 'strength', 'power', 'force', 'impact',
+    'effect', 'influence', 'significance', 'importance', 'relevance', 'value', 'worth',
+    'benefit', 'advantage', 'merit', 'quality', 'standard', 'criterion', 'measure',
+    'indicator', 'marker', 'signal', 'sign', 'symbol', 'representation', 'expression',
+    'manifestation', 'reflection', 'projection', 'extension', 'expansion', 'growth',
+    'increase', 'decrease', 'reduction', 'minimization', 'maximization', 'optimization',
+    'efficiency', 'effectiveness', 'performance', 'outcome', 'result', 'consequence',
+    'implication', 'ramification', 'repercussion'
+  ];
+  
+  // Pattern 1: "Author, A., & Second, B. (Year). Title" format
+  const authorYearPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*(?:,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*)*\(\d{4}\)\.?\s*(.+)$/;
+  const authorYearMatch = title.match(authorYearPattern);
+  if (authorYearMatch) {
+    const authors = [];
+    // Extract first author
+    if (authorYearMatch[1] && !falsePositives.includes(authorYearMatch[1].toLowerCase())) {
+      authors.push(authorYearMatch[1].trim());
+    }
+    // Extract second author if present
+    if (authorYearMatch[2] && !falsePositives.includes(authorYearMatch[2].toLowerCase())) {
+      authors.push(authorYearMatch[2].trim());
+    }
+    if (authors.length > 0) return authors;
+  }
+  
+  // Pattern 2: "Author, A. A., Second, B. B., & Third, C. C. (Year). Title" format
+  const multiAuthorPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*(?:,\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*)*,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)\.?\s*(.+)$/;
+  const multiAuthorMatch = title.match(multiAuthorPattern);
+  if (multiAuthorMatch) {
+    const authors = [];
+    if (multiAuthorMatch[1] && !falsePositives.includes(multiAuthorMatch[1].toLowerCase())) {
+      authors.push(multiAuthorMatch[1].trim());
+    }
+    if (multiAuthorMatch[2] && !falsePositives.includes(multiAuthorMatch[2].toLowerCase())) {
+      authors.push(multiAuthorMatch[2].trim());
+    }
+    if (multiAuthorMatch[3] && !falsePositives.includes(multiAuthorMatch[3].toLowerCase())) {
+      authors.push(multiAuthorMatch[3].trim());
+    }
+    if (authors.length > 0) return authors;
+  }
+  
+  // Pattern 3: "Author, A. A. Title" format (no year)
+  const noYearPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*(.+)$/;
+  const noYearMatch = title.match(noYearPattern);
+  if (noYearMatch) {
+    const author = noYearMatch[1].trim();
+    if (!falsePositives.includes(author.toLowerCase())) {
+      return [author];
+    }
+  }
+  
+  // Pattern 4: Try to extract from raw text if available
+  if (title.includes('(') && title.includes(')')) {
+    // Look for patterns like "Author, A. (Year)" at the beginning
+    const rawTextPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)/;
+    const rawTextMatch = title.match(rawTextPattern);
+    if (rawTextMatch) {
+      const author = rawTextMatch[1].trim();
+      if (!falsePositives.includes(author.toLowerCase())) {
+        return [author];
+      }
+    }
+  }
+  
+  return [];
+}
+
+// Enhanced author extraction from reference entries
+const extractAuthorsFromReferenceEntry = (paper) => {
+  // Try to extract from raw text first
+  const rawText = paper.rawText || paper.text || paper.title;
+  if (!rawText) return [];
+  
+  console.log("🔍 Attempting to extract authors from reference entry:", rawText.substring(0, 200) + "...");
+  
+  // Pattern 1: "Author, A., & Second, B. (Year). Title" format
+  const authorYearPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*(?:,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*)*\(\d{4}\)\.?\s*(.+)$/;
+  const authorYearMatch = rawText.match(authorYearPattern);
+  if (authorYearMatch) {
+    const authors = [];
+    if (authorYearMatch[1]) authors.push(authorYearMatch[1].trim());
+    if (authorYearMatch[2]) authors.push(authorYearMatch[2].trim());
+    console.log("🔍 Found authors with year pattern:", authors);
+    return authors;
+  }
+  
+  // Pattern 2: "Author, A. A., Second, B. B., & Third, C. C. (Year). Title" format
+  const multiAuthorPattern = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*(?:,\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*)*,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)\.?\s*(.+)$/;
+  const multiAuthorMatch = rawText.match(multiAuthorPattern);
+  if (multiAuthorMatch) {
+    const authors = [];
+    if (multiAuthorMatch[1]) authors.push(multiAuthorMatch[1].trim());
+    if (multiAuthorMatch[2]) authors.push(multiAuthorMatch[2].trim());
+    if (multiAuthorMatch[3]) authors.push(multiAuthorMatch[3].trim());
+    console.log("🔍 Found authors with multi-author pattern:", authors);
+    return authors;
+  }
+  
+  // Pattern 3: Look for common author patterns in the text
+  const commonAuthorPatterns = [
+    // "Author, A. (Year)" at the beginning
+    /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)/,
+    // "Author, A., & Second, B. (Year)" at the beginning
+    /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)/,
+    // "Author, A. A., Second, B. B., & Third, C. C. (Year)" at the beginning
+    /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*,\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*,\s*&\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*[A-Z]\.(?:\s*[A-Z]\.)*\s*\(\d{4}\)/
+  ];
+  
+  for (const pattern of commonAuthorPatterns) {
+    const match = rawText.match(pattern);
+    if (match) {
+      const authors = match.slice(1).filter(Boolean).map(author => author.trim());
+      if (authors.length > 0) {
+        console.log("🔍 Found authors with common pattern:", authors);
+        return authors;
+      }
+    }
+  }
+  
+  return [];
 }
 
 // Bibliography formatting functions
@@ -144,7 +293,7 @@ const formatCitation = (paper, format) => {
   
   // Enhanced URL extraction - prioritize extracted links
   const getBestUrl = (paper) => {
-    console.log("🔍 DEBUG: getBestUrl called with paper:", {
+    console.log(" getBestUrl called with paper:", {
       id: paper.id,
       title: paper.title,
       url: paper.url,
@@ -336,20 +485,16 @@ const formatCitation = (paper, format) => {
   }
 }
 
-export default function PaperDetailsSidebar({ paper, onClose, paperRecommendation, recommendationLoading }) {
+export default function PaperDetailsSidebar({ paper, onClose }) {
   const [selectedFormat, setSelectedFormat] = useState('APA')
   const [copied, setCopied] = useState(false)
   const [bookmarkExpanded, setBookmarkExpanded] = useState(false)
   const [showContext, setShowContext] = useState(false) // Toggle between reason and context
-  const [selectedCallout, setSelectedCallout] = useState(null) // Track selected callout
-  const [showCallouts, setShowCallouts] = useState(false) // Toggle callouts view
 
   if (!paper) return null
 
-  // Paper recommendation will be displayed if available
-
   // Debug logging to see what paper data we're receiving
-  console.log("🔍 DEBUG: PaperDetailsSidebar received paper data:", {
+  console.log(" PaperDetailsSidebar received paper data:", {
     id: paper.id,
     title: paper.title,
     authors: paper.authors,
@@ -361,11 +506,11 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
     doi: paper.doi,
     links: paper.links, // Log the extracted links
     isParent: paper.isParent,
-    relationship: paper.relationship,
-    callouts: paper.callouts, // Log the callouts
-    calloutsCount: paper.callouts?.length || 0
+    relationship: paper.relationship
   });
 
+  // Use existing author and title data directly, with fallback to utility functions
+  
   // Handle authors format - support both array and string
   const formatAuthors = (authors) => {
     if (Array.isArray(authors)) {
@@ -376,11 +521,105 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
     return [];
   };
 
-  const authorsArray = formatAuthors(paper.authors);
-  const authorsString = authorsArray.length > 0 ? authorsArray.join(', ') : "Unknown Authors";
+  // Prioritize existing authors data, fallback to extraction if needed
+  let authorsArray;
+  if (paper.authors && (Array.isArray(paper.authors) || typeof paper.authors === 'string')) {
+    authorsArray = formatAuthors(paper.authors);
+    // Only use extraction if existing authors look incomplete or are "Unknown Author"
+    if (authorsArray.length === 0 || 
+        (authorsArray.length === 1 && (authorsArray[0].length < 3 || authorsArray[0] === 'Unknown Author')) ||
+        authorsArray.includes('Unknown Author')) {
+      console.log("🔍 Using extraction because existing authors are incomplete:", authorsArray);
+      authorsArray = extractAuthorsFromReference(paper);
+      
+      // If extraction still fails, try a simple pattern match on the title
+      if (authorsArray.length === 0 || (authorsArray.length === 1 && authorsArray[0] === 'Unknown Author')) {
+        console.log("🔍 Extraction failed, trying simple pattern match on title");
+        const titleAuthors = extractAuthorsFromTitleSimple(paper.title);
+        if (titleAuthors.length > 0) {
+          authorsArray = titleAuthors;
+          console.log("🔍 Simple pattern match found authors:", authorsArray);
+        }
+      }
+    }
+  } else {
+    console.log("🔍 No existing authors, using extraction");
+    authorsArray = extractAuthorsFromReference(paper);
+    
+    // If extraction fails, try simple pattern match
+    if (authorsArray.length === 0 || (authorsArray.length === 1 && authorsArray[0] === 'Unknown Author')) {
+      console.log("🔍 Extraction failed, trying simple pattern match on title");
+      const titleAuthors = extractAuthorsFromTitleSimple(paper.title);
+      if (titleAuthors.length > 0) {
+        authorsArray = titleAuthors;
+        console.log("🔍 Simple pattern match found authors:", authorsArray);
+      }
+    }
+  }
+  
+  // Additional check: if we still have "Empathic" or other false positives, try to extract from raw text
+  if (authorsArray.length === 1 && authorsArray[0].toLowerCase() === 'empathic') {
+    console.log("🔍 Detected false positive 'Empathic', trying to extract from raw text");
+    const rawTextAuthors = extractAuthorsFromReferenceEntry(paper);
+    if (rawTextAuthors.length > 0) {
+      authorsArray = rawTextAuthors;
+      console.log("🔍 Reference entry extraction found authors:", authorsArray);
+    } else {
+      // Try simple pattern match as fallback
+      const rawText = paper.rawText || paper.text || paper.title;
+      if (rawText && rawText !== paper.title) {
+        const titleAuthors = extractAuthorsFromTitleSimple(rawText);
+        if (titleAuthors.length > 0) {
+          authorsArray = titleAuthors;
+          console.log("🔍 Simple pattern match on raw text found authors:", authorsArray);
+        }
+      }
+    }
+  }
+  
+  // Final fallback: if we still don't have good authors, try the reference entry extraction
+  if (authorsArray.length === 0 || (authorsArray.length === 1 && authorsArray[0] === 'Unknown Author')) {
+    console.log("🔍 Final fallback: trying reference entry extraction");
+    const referenceAuthors = extractAuthorsFromReferenceEntry(paper);
+    if (referenceAuthors.length > 0) {
+      authorsArray = referenceAuthors;
+      console.log("🔍 Reference entry extraction found authors:", authorsArray);
+    }
+  }
+  
+  const authorsString = formatAuthorsForDisplay(authorsArray);
+
+  // Prioritize existing title data, fallback to extraction if needed
+  let cleanTitle;
+  if (paper.title && paper.title.trim()) {
+    cleanTitle = paper.title.trim();
+    // Only use extraction if title looks like it contains author information
+    if (cleanTitle.match(/^[A-Z][a-z]+,\s*[A-Z]\./)) {
+      cleanTitle = extractCleanTitle(paper);
+    }
+  } else {
+    cleanTitle = extractCleanTitle(paper);
+  }
+
+  // Debug logging for author extraction
+  console.log(" Author extraction results:", {
+    originalAuthors: paper.authors,
+    extractedAuthors: authorsArray,
+    authorsString: authorsString,
+    title: paper.title,
+    cleanTitle: cleanTitle,
+    finalDisplayAuthors: authorsString || "No authors found",
+    paperObject: {
+      id: paper.id,
+      title: paper.title,
+      authors: paper.authors,
+      year: paper.year,
+      rawText: paper.rawText || paper.text
+    }
+  });
 
   const citationFormats = ['MLA', 'APA', 'Chicago', 'BibTeX']
-  const currentCitation = formatCitation({ ...paper, authors: authorsArray }, selectedFormat)
+  const currentCitation = formatCitation({ ...paper, authors: authorsArray, title: cleanTitle }, selectedFormat)
   
   // Function to strip HTML tags for copying
   const stripHtmlTags = (html) => {
@@ -394,7 +633,7 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
     } else {
       // Second click: open the paper using extracted links
       const getVisitUrl = (paper) => {
-        console.log("🔍 DEBUG: handleBookmarkClick - getting visit URL for paper:", {
+        console.log(" handleBookmarkClick - getting visit URL for paper:", {
           id: paper.id,
           title: paper.title,
           url: paper.url,
@@ -522,83 +761,77 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
   }
 
   return (
-    <div className="absolute top-4 right-4 z-30 w-[480px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30">
-      <div className="p-6 border-b border-gray-700/30 relative">
+    <div className="absolute top-4 right-4 z-30 w-[480px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/80 backdrop-blur-sm text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/50">
+      <div className="p-6 border-b border-gray-700/50 relative">
         {/* Side Bookmark-style Open Button */}
         <Button
           onClick={handleBookmarkClick}
-          className={`absolute -left-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-r-lg rounded-l-none shadow-lg z-10 transition-all ease-in-out duration-300 ${
+          className={`absolute -left-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-r-lg rounded-l-none shadow-lg z-10 transition-all ease-in-out duration-500 ${
             bookmarkExpanded 
               ? 'px-4 py-2 w-auto' 
               : 'px-1 py-3'
           }`}
           disabled={!paper.url || paper.url === "#"}
         >
-          <ExternalLink className={`w-4 h-4 transition-all ease-in-out duration-300 ${bookmarkExpanded ? 'mr-1' : ''}`} />
-          <span className={`transition-all ease-out duration-300 font-poppins ${bookmarkExpanded ? 'opacity-100' : 'opacity-0 w-0 overflow-hidden'}`}>
+          <ExternalLink className={`w-4 h-4 transition-all ease-in-out duration-400 ${bookmarkExpanded ? 'mr-1' : ''}`} />
+          <span className={`transition-all ease-out duration-500 ${bookmarkExpanded ? 'opacity-100' : 'opacity-0 w-0 overflow-hidden'}`}>
             {bookmarkExpanded ? "Visit Paper" : ""}
           </span>
         </Button>
         
-        <h2 className="text-xl font-light leading-tight pr-8 text-white font-poppins">{paper.title}</h2>
+        <h2 className="text-xl font-bold leading-tight pr-8">{cleanTitle}</h2>
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors duration-200"
+          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors"
         >
           <X className="w-6 h-6" />
         </button>
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-4">
           <div>
-            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Authors</h3>
-            <p className="text-sm text-white/90 font-light font-poppins">
-              {authorsString} {paper.year ? `(${paper.year})` : "(No year)"}
+            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
+            <p className="text-sm text-gray-300">
+              {authorsString && authorsString !== "Unknown Author" && authorsString.length > 0 ? 
+                `${authorsString} ${paper.year ? `(${paper.year})` : "(No year)"}` : 
+                `No authors found ${paper.year ? `(${paper.year})` : "(No year)"}`
+              }
             </p>
+            {/* Debug info - remove in production */}
+            {process.env.NODE_ENV === 'development' && (
+              <p className="text-xs text-gray-500 mt-1">
+                Debug: {authorsArray.length} author(s) extracted: {JSON.stringify(authorsArray)}
+              </p>
+            )}
           </div>
           
           <div>
-            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Abstract</h3>
-            <div className="bg-[#DDD]/5 p-4 rounded-lg text-sm text-white/90 font-light font-poppins max-h-60 overflow-y-auto border border-white/10">
+            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Abstract</h3>
+            <div className="bg-black/20 p-4 rounded-lg text-sm text-gray-300 max-h-60 overflow-y-auto">
               {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
             </div>
           </div>
 
-          {/* Paper Recommendation Section - Show for all papers if available */}
-          {paperRecommendation && (
-            <div>
-              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Paper Recommendation</h3>
-              <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
-                <div className="text-sm text-white/90 font-light font-poppins leading-relaxed">
-                  <div 
-                    dangerouslySetInnerHTML={{ __html: paperRecommendation }}
-                    className="prose prose-invert prose-sm max-w-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
           {paper.relationship && (
             <div>
-              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Relationship</h3>
-              <div className="flex flex-col items-start gap-3">
-                <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-light font-poppins px-3 py-1 rounded-full`}>
+              <h3 className="font-semibold text-gray-400 mb-2 text-sm">Relationship</h3>
+              <div className="flex flex-col items-start gap-2">
+                <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-semibold px-3 py-1`}>
                   {paper.relationship.type?.toUpperCase()}
                 </Badge>
                 
                 {/* Toggle between Reason and Context */}
                 <div className="w-full">
-                  <div className="flex gap-1 mb-3">
+                  <div className="flex gap-1 mb-2">
                     <Button
                       onClick={() => setShowContext(false)}
                       variant="outline"
                       size="sm"
-                      className={`text-xs px-4 py-2 h-8 font-light font-poppins rounded-full transition-all duration-200 ${
+                      className={`text-xs px-3 py-1 h-7 ${
                         !showContext 
                           ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
-                          : 'bg-transparent border-white/20 text-white/80 hover:bg-white/10 hover:text-white'
+                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
                       }`}
                     >
                       Reason
@@ -607,10 +840,10 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
                       onClick={() => setShowContext(true)}
                       variant="outline"
                       size="sm"
-                      className={`text-xs px-4 py-2 h-8 font-light font-poppins rounded-full transition-all duration-200 ${
+                      className={`text-xs px-3 py-1 h-7 ${
                         showContext 
                           ? 'bg-lime-400 text-black border-lime-400 hover:bg-lime-300' 
-                          : 'bg-transparent border-white/20 text-white/80 hover:bg-white/10 hover:text-white'
+                          : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
                       }`}
                     >
                       Context
@@ -618,32 +851,32 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
                   </div>
                   
                   {/* Content area */}
-                  <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
+                  <div className="bg-black/20 p-3 rounded-lg border border-gray-700/30">
                     {!showContext ? (
                       // Show reason/description (usual flow)
                       <div>
-                        <p className="text-xs text-white/60 mb-2 font-light font-poppins">Reasoning:</p>
-                        <p className="text-sm text-white/90 leading-relaxed font-light font-poppins">
+                        <p className="text-xs text-gray-400 mb-1">Reasoning:</p>
+                        <p className="text-sm text-gray-300 leading-relaxed">
                           {paper.relationship.description || paper.relationship.reasoning || 'No reasoning available.'}
                         </p>
                       </div>
                     ) : (
                       // Show context text from JSON
                       <div>
-                        <p className="text-xs text-white/60 mb-2 font-light font-poppins">Context:</p>
-                        <div className="text-sm text-white/90 leading-relaxed font-light font-poppins">
+                        <p className="text-xs text-gray-400 mb-1">Context:</p>
+                        <div className="text-sm text-gray-300 leading-relaxed">
                           {paper.context && paper.context.text ? (
                             <div>
-                              <p className="mb-3">{paper.context.text}</p>
+                              <p className="mb-2">{paper.context.text}</p>
                               {paper.context.callout && (
                                 <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
-                                  <p className="text-lime-300 font-light text-xs mb-1 font-poppins">Citation:</p>
-                                  <p className="text-lime-200 font-light font-poppins">{paper.context.callout}</p>
+                                  <p className="text-lime-300 font-medium text-xs mb-1">Citation:</p>
+                                  <p className="text-lime-200">{paper.context.callout}</p>
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <p className="text-white/50 italic font-light font-poppins">No context available.</p>
+                            <p className="text-gray-500 italic">No context available.</p>
                           )}
                         </div>
                       </div>
@@ -654,150 +887,28 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
             </div>
           )}
 
-          {/* Callouts Section - Only show for reference nodes (not parent) */}
-          {!paper.isParent && paper.callouts && paper.callouts.length > 0 && (
-            <div>
-              <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Callouts</h3>
-              <div className="space-y-3">
-                {/* Callouts Toggle Button */}
-                <Button
-                  onClick={() => setShowCallouts(!showCallouts)}
-                  variant="outline"
-                  className="w-full bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white justify-between font-light font-poppins rounded-lg transition-all duration-200"
-                >
-                  <span>View Callouts ({paper.callouts.length})</span>
-                  <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showCallouts ? 'rotate-180' : ''}`} />
-                </Button>
-                
-                {/* Callouts List */}
-                {showCallouts && (
-                  <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {paper.callouts.map((callout, index) => (
-                      <div
-                        key={index}
-                        className={`p-3 rounded-lg border cursor-pointer transition-all duration-200 ${
-                          selectedCallout === index
-                            ? 'bg-lime-400/20 border-lime-400 text-lime-200'
-                            : 'bg-[#DDD]/5 border-white/10 text-white/90 hover:bg-white/10 hover:border-white/20'
-                        }`}
-                        onClick={() => setSelectedCallout(selectedCallout === index ? null : index)}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="text-xs text-white/60 mb-1 font-light font-poppins">
-                              Callout {index + 1}
-                            </div>
-                            <div className="text-sm font-light font-poppins leading-relaxed">
-                              {callout.rawText || callout.text || callout.context || callout.description || 'No callout text available'}
-                            </div>
-                            {callout.citationMarker && (
-                              <div className="text-xs text-lime-400 mt-1 font-light font-poppins">
-                                Marker: {callout.citationMarker}
-                              </div>
-                            )}
-                          </div>
-                          <div className="ml-2 text-xs text-white/40">
-                            {selectedCallout === index ? '−' : '+'}
-                          </div>
-                        </div>
-                        
-                        {/* Expanded callout details */}
-                        {selectedCallout === index && (
-                          <div className="mt-3 pt-3 border-t border-white/10 space-y-3">
-                            {/* Context Section - Show if available, prioritize rawText */}
-                            {callout.rawText || (callout.context && callout.context.text) ? (
-                              <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
-                                <p className="text-lime-300 font-light text-xs mb-2 font-poppins">Context:</p>
-                                <p className="text-lime-200 font-light font-poppins text-sm leading-relaxed">
-                                  {callout.rawText || callout.context?.text}
-                                </p>
-                                {callout.context?.confidence && (
-                                  <p className="text-lime-400/70 font-light text-xs mt-1 font-poppins">
-                                    Confidence: {Math.round(callout.context.confidence * 100)}%
-                                  </p>
-                                )}
-                                {callout.context?.text && callout.rawText && callout.rawText !== callout.context.text && (
-                                  <div className="mt-2 pt-2 border-t border-lime-400/20">
-                                    <p className="text-lime-300/80 font-light text-xs mb-1 font-poppins">Additional Context:</p>
-                                    <p className="text-lime-200/80 font-light font-poppins text-xs leading-relaxed italic">
-                                      {callout.context.text}
-                                    </p>
-                                  </div>
-                                )}
-                              </div>
-                            ) : null}
-                            
-                            {/* Metadata Section */}
-                            <div className="space-y-2">
-                              {callout.authors && callout.authors.length > 0 && (
-                                <div className="text-xs">
-                                  <span className="text-white/60 font-light font-poppins">Authors: </span>
-                                  <span className="text-white/90 font-light font-poppins">
-                                    {Array.isArray(callout.authors) ? callout.authors.join(', ') : callout.authors}
-                                  </span>
-                                </div>
-                              )}
-                              {callout.year && (
-                                <div className="text-xs">
-                                  <span className="text-white/60 font-light font-poppins">Year: </span>
-                                  <span className="text-white/90 font-light font-poppins">{callout.year}</span>
-                                </div>
-                              )}
-                              {callout.confidence && (
-                                <div className="text-xs">
-                                  <span className="text-white/60 font-light font-poppins">Confidence: </span>
-                                  <span className="text-white/90 font-light font-poppins">
-                                    {Math.round(callout.confidence * 100)}%
-                                  </span>
-                                </div>
-                              )}
-                              {callout.type && (
-                                <div className="text-xs">
-                                  <span className="text-white/60 font-light font-poppins">Type: </span>
-                                  <span className="text-white/90 font-light font-poppins capitalize">
-                                    {callout.type.replace('_', ' ')}
-                                  </span>
-                                </div>
-                              )}
-                              {callout.citationMarker && (
-                                <div className="text-xs">
-                                  <span className="text-white/60 font-light font-poppins">Citation Marker: </span>
-                                  <span className="text-white/90 font-light font-poppins">{callout.citationMarker}</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Bibliography Export Section */}
           <div>
-            <h3 className="font-light text-white/80 mb-3 text-sm font-poppins">Bibliography Export</h3>
-            <div className="space-y-4">
+            <h3 className="font-semibold text-gray-400 mb-2 text-sm">Bibliography Export</h3>
+            <div className="space-y-3">
               {/* Format Selection and Copy Button */}
               <div className="flex gap-2">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button 
                       variant="outline" 
-                      className="flex-1 bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white justify-between font-light font-poppins rounded-full transition-all duration-200"
+                      className="flex-1 bg-[#1e1e1e] border-gray-600 text-white hover:bg-[#333333] justify-between"
                     >
                       {selectedFormat}
                       <ChevronDown className="w-4 h-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent className="bg-[#2a2a2a]/95 backdrop-blur-md border-white/20">
+                  <DropdownMenuContent className="bg-[#2a2a2a] border-gray-600">
                     {citationFormats.map((format) => (
                       <DropdownMenuItem
                         key={format}
                         onClick={() => setSelectedFormat(format)}
-                        className="text-white/90 hover:bg-white/10 cursor-pointer font-light font-poppins transition-colors duration-200"
+                        className="text-white hover:bg-[#404040] cursor-pointer"
                       >
                         {format}
                       </DropdownMenuItem>
@@ -808,17 +919,18 @@ export default function PaperDetailsSidebar({ paper, onClose, paperRecommendatio
                 <Button
                   onClick={handleCopy}
                   variant="outline"
-                  className="bg-transparent border-white/20 text-white/90 hover:bg-white/10 hover:text-white px-4 rounded-full transition-all duration-200"
+                  className="bg-[#1e1e1e] border-gray-600 text-white hover:bg-[#333333] px-3"
                 >
                   {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 </Button>
               </div>
 
               {/* Citation Preview */}
-              <div className="bg-[#DDD]/5 p-4 rounded-lg border border-white/10">
-                <p className="text-xs text-white/60 mb-3 font-light font-poppins">Preview:</p>
+              <div className="bg-black/20 p-4 rounded-lg border border-gray-700/30">
+                <p className="text-xs text-gray-400 mb-2">Preview:</p>
                 <p 
-                  className="text-sm text-white/90 font-mono leading-relaxed break-words font-light"
+                  className="text-sm text-gray-300 font-mono leading-relaxed break-words"
+
                   dangerouslySetInnerHTML={{ __html: currentCitation }}
                 />
               </div>

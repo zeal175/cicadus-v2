@@ -150,10 +150,31 @@ export async function POST(request) {
       new RegExp(keyword, 'i').test(message)
     );
     
+    // Check if mode is explicitly set (from mode switcher)
+    const explicitMode = payload.mode;
     let intent = "chat"; // Default to chat
     let topic = null;
     let paperTitle = null;
     
+    // If mode is explicitly set, use it (but still check for citation_tree as it's special)
+    if (explicitMode === 'chat') {
+      intent = "chat";
+    } else if (explicitMode === 'research') {
+      intent = "research";
+      // Extract topic for research mode
+      let extractedTopic = message;
+      extractedTopic = extractedTopic.replace(/^(i\s+)?(need|want|find|search|look\s+for|get|show\s+me)\s+(papers?\s+)?(related\s+to|about|on|for)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(i\s+)?(need|want|find|search|look\s+for|get|show\s+me)\s+papers?\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/^(papers?\s+)?(related\s+to|about|on|for)\s+/gi, '');
+      extractedTopic = extractedTopic.replace(/\s+/g, ' ').trim();
+      topic = extractedTopic || message;
+    } else if (explicitMode === 'zen') {
+      // Zen mode is handled via projectId below
+      intent = "chat"; // Will be overridden by zen mode logic
+    }
+    
+    // Auto-detection only applies if explicit mode is not set (explicit mode is authoritative)
+    // Citation tree detection takes precedence (even over explicit mode) as it's a special command
     if (hasCitationTreeKeywords) {
       intent = "citation_tree";
       // Extract paper title from quotes or after "for" - handle multiple quote patterns
@@ -180,7 +201,8 @@ export async function POST(request) {
           .replace(/["'"]/g, '')
           .trim();
       }
-    } else if ((hasResearchKeywords || hasScientificTerms || hasResearchQuestionPattern) && messageLength > 10) {
+    } else if (!explicitMode && (hasResearchKeywords || hasScientificTerms || hasResearchQuestionPattern) && messageLength > 10) {
+      // Only auto-detect research mode if explicit mode is not set
       intent = "research";
       
       // Better topic extraction for research queries
@@ -219,23 +241,87 @@ export async function POST(request) {
       console.log("📝 Extracted title:", paperTitle);
     }
 
-    // 🌳 Citation Tree Mode
-    if (intent === "citation_tree") {
+    // 🧘 Zen Mode - Check FIRST if project_id is provided (takes priority over research mode)
+    const projectId = payload.projectId;
+    if (projectId) {
       try {
-        console.log("[DEBUG] 🚀 Citation tree processing started");
-        console.log("[DEBUG] 📝 Paper title:", paperTitle);
-        console.log("[DEBUG] 🌐 Base URL:", baseUrl);
+        console.log(`🧘 Zen mode active - skipping research mode for project ${projectId}`);
+        console.log(`🧘 Zen mode query for project ${projectId}: "${message}"`);
         
         // Forward the user's cookies to maintain authentication
         const cookieHeader = request.headers.get('cookie') || '';
-        console.log("[DEBUG] 🍪 Cookie header length:", cookieHeader.length);
         
-        console.log("[DEBUG] 📤 About to call citation-jobs endpoint...");
-        console.log("[DEBUG] 📋 Request payload:", {
-          jobType: "citation_tree",
-          title: paperTitle,
-          paperId: paperTitle
+        // Get conversation history for context
+        const conversationHistory = payload.messages?.slice(0, -1) || [];
+        const latestMessage = payload.messages?.[payload.messages.length - 1]?.content || message;
+        
+        // Zen mode queries need more time due to PDF processing, semantic search, and RAG context building
+        const zenRes = await fetchWithTimeout(`${baseUrl}/api/projects/${projectId}/zen-query`, {
+          method: "POST",
+          headers: { 
+            "Content-Type": "application/json",
+            "Cookie": cookieHeader
+          },
+          body: JSON.stringify({
+            query: latestMessage,
+            conversationHistory: conversationHistory
+          })
+        }, 120000, 1); // 120 seconds timeout, 1 retry
+
+        if (!zenRes.ok) {
+          const errBody = await zenRes.json().catch(() => ({}));
+          console.error("❌ Zen mode query failed:", errBody);
+          return NextResponse.json({
+            role: "assistant",
+            content: errBody.error || "I'm having trouble processing your Zen mode query. Please try again.",
+            intent: "chat",
+            mode: "zen",
+            error: true,
+            id: crypto.randomUUID()
+          }, { status: zenRes.status });
+        }
+
+        const zenData = await zenRes.json();
+        
+        return NextResponse.json({
+          role: "assistant",
+          content: zenData.answer,
+          intent: "chat",
+          mode: "zen",
+          citations: zenData.citations,
+          papersUsed: zenData.papersUsed,
+          projectId: zenData.projectId,
+          projectName: zenData.projectName,
+          id: crypto.randomUUID()
         });
+        
+      } catch (error) {
+        console.error("❌ Zen mode error:", error);
+        
+        // Provide more specific error messages
+        let errorMessage = "I'm having trouble processing your Zen mode query. Please try again.";
+        if (error.message?.includes('timeout') || error.message?.includes('Request timed out')) {
+          errorMessage = "The query is taking longer than expected. This can happen when processing many papers or extracting content from PDFs. Please try again with a more specific query, or wait a moment and retry.";
+        } else if (error.message?.includes('Connection refused') || error.message?.includes('ECONNREFUSED')) {
+          errorMessage = "Unable to connect to the Zen mode service. Please check your connection and try again.";
+        }
+        
+        return NextResponse.json({
+          role: "assistant",
+          content: errorMessage,
+          intent: "chat",
+          mode: "zen",
+          error: true,
+          id: crypto.randomUUID()
+        }, { status: 500 });
+      }
+    }
+
+    // 🌳 Citation Tree Mode
+    if (intent === "citation_tree") {
+      try {
+        // Forward the user's cookies to maintain authentication
+        const cookieHeader = request.headers.get('cookie') || '';
         
         const triggerRes = await fetchWithTimeout(`${baseUrl}/api/citation-jobs`, {
           method: "POST",
@@ -251,10 +337,6 @@ export async function POST(request) {
           })
         }, 15000);
 
-        console.log("[DEBUG] ✅ Citation-jobs response received");
-        console.log("[DEBUG] 📊 Response status:", triggerRes.status);
-        console.log("[DEBUG] 📊 Response ok:", triggerRes.ok);
-
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));
           console.error("❌ Citation tree job submission failed:", errBody);
@@ -267,12 +349,7 @@ export async function POST(request) {
           }, { status: 502 });
         }
 
-        console.log("[DEBUG] 📥 Parsing response JSON...");
         const jobData = await triggerRes.json();
-        console.log("[DEBUG] 📋 Job data received:", jobData);
-        console.log("[DEBUG] 🆔 Job ID:", jobData.jobId);
-        
-        console.log("[DEBUG] 🎯 Returning success response to frontend");
         return NextResponse.json({
           role: "assistant", 
           content: "",
@@ -297,10 +374,9 @@ export async function POST(request) {
       }
     }
 
-    // 🔬 Research Mode
-    if (intent === "research") {
+    // 🔬 Research Mode (only if Zen mode is not active)
+    if (intent === "research" && !projectId) {
       try {
-        console.log("[DEBUG] Proceeding to research processing");
         const researchQuery = topic || message;
 
         // Route through new citation jobs system for async processing

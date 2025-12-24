@@ -1,16 +1,20 @@
 "use client";
 
-import React, { memo, useRef, useEffect, useState, createContext, useContext } from "react";
+import React, { memo, useRef, useEffect, useState, createContext, useContext, isValidElement, cloneElement } from "react";
 import ReactMarkdown from "react-markdown";
-import { Clipboard, Check, ThumbsUp, ThumbsDown } from "lucide-react";
+import { Clipboard, Check, ThumbsUp, ThumbsDown, Bookmark, X, ExternalLink, RefreshCw, XCircle, Clock } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TypingAnimation } from "@/components/typing-animation";
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { Search as SearchIcon } from 'lucide-react';
-import CitationTreePopup from "@/components/citationTree/citationTreePopup";
+import { toast } from "@/hooks/use-toast";
+import { formatErrorForDisplay } from "@/lib/errorMessages";
+import { Button } from "@/components/ui/button";
+// import CitationTreePopup from "@/components/citationTree/citationTreePopup"; // Hidden for now
 import { CircularProgress } from "@/components/ui/circular-progress";
 import { PulsingDot } from "@/components/ui/pulsing-dot";
 import { InlineMath, BlockMath } from 'react-katex';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import 'katex/dist/katex.min.css';
 import "@/styles/animations.css";
 
@@ -122,48 +126,182 @@ const cleanAbstract = (abstract) => {
     .trim();
 };
 
-// Citation Marker Component with hover popup
+// Citation Marker Component with hover popup and click modal
 const CitationMarker = ({ number, className = "", paperData = null }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(false);
   const paperContext = useContext(PaperContext);
   
   // Get paper data from context or props
   const papers = paperContext?.papers || [];
   const paper = paperData || papers[parseInt(number) - 1];
   
+  const handleClick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (paper) {
+      setIsModalOpen(true);
+    }
+  };
+  
   return (
-    <span 
-      className={`relative inline-flex items-center justify-center w-5 h-5 text-xs font-medium text-[#67FFAA] bg-transparent border border-[#67FFAA] rounded-sm mx-0.5 cursor-pointer ${className}`}
-      style={{ 
-        minWidth: '20px',
-        minHeight: '20px',
-        fontSize: '11px',
-        lineHeight: '1',
-        verticalAlign: 'super'
-      }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-    >
-      {number}
-      
-      {/* Hover popup */}
-      {isHovered && paper && (
-        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 z-50">
-          <div className="bg-[#1B1B1B] border border-[#67FFAA]/40 rounded-lg px-3 py-2 shadow-lg max-w-xs">
-            <div className="text-[#67FFAA] text-xs font-semibold mb-1">
-              Paper #{number}
-            </div>
-            <div className="text-white text-xs leading-tight">
-              {paper.title || 'Untitled'}
-            </div>
-            {/* Arrow pointing down */}
-            <div className="absolute top-full left-1/2 transform -translate-x-1/2">
-              <div className="w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-[#67FFAA]/40"></div>
+    <>
+      <span 
+        className={`relative inline-flex items-center justify-center w-5 h-5 text-xs font-medium text-[#67FFAA] bg-transparent border border-[#67FFAA] rounded-sm mx-0.5 cursor-pointer hover:bg-[#67FFAA]/10 transition-colors ${className}`}
+        style={{ 
+          minWidth: '20px',
+          minHeight: '20px',
+          fontSize: '11px',
+          lineHeight: '1',
+          verticalAlign: 'super'
+        }}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onClick={handleClick}
+        title={paper ? `Click to view source: ${paper.title || 'Untitled'}` : 'Citation marker'}
+      >
+        {number}
+        
+        {/* Hover popup */}
+        {isHovered && paper && (
+          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 z-50 pointer-events-none">
+            <div className="bg-[#1B1B1B] border border-[#67FFAA]/40 rounded-lg px-3 py-2 shadow-lg max-w-xs">
+              <div className="text-[#67FFAA] text-xs font-semibold mb-1">
+                Paper #{number}
+              </div>
+              <div className="text-white text-xs leading-tight">
+                {paper.title || 'Untitled'}
+              </div>
+              <div className="text-[#67FFAA]/70 text-[10px] mt-1">
+                Click to view source
+              </div>
+              {/* Arrow pointing down */}
+              <div className="absolute top-full left-1/2 transform -translate-x-1/2">
+                <div className="w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-[#67FFAA]/40"></div>
+              </div>
             </div>
           </div>
-        </div>
+        )}
+      </span>
+      
+      {/* Citation Source Modal */}
+      {paper && (
+        <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
+            <DialogHeader>
+              <DialogTitle className="text-[#67FFAA] text-xl font-semibold flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-7 h-7 text-xs font-medium text-[#67FFAA] bg-transparent border border-[#67FFAA] rounded-sm">
+                  {number}
+                </span>
+                Source Citation
+              </DialogTitle>
+            </DialogHeader>
+            
+            <div className="space-y-4 mt-4">
+              {/* Title */}
+              <div>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  {paper.title || 'Untitled Paper'}
+                </h3>
+              </div>
+              
+              {/* Authors */}
+              {paper.author || paper.authors ? (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">Authors: </span>
+                  <span className="text-gray-300 text-sm">
+                    {Array.isArray(paper.authors) ? paper.authors.join(', ') : (paper.author || 'Unknown')}
+                  </span>
+                </div>
+              ) : null}
+              
+              {/* Year */}
+              {paper.year && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">Year: </span>
+                  <span className="text-gray-300 text-sm">{paper.year}</span>
+                </div>
+              )}
+              
+              {/* Actual Excerpt from Paper - Show this prominently */}
+              {paper.excerpt && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium block mb-2">Relevant Excerpt from Paper:</span>
+                  <div className="bg-[#0A0A0A] p-4 rounded border border-[#67FFAA]/30">
+                    <p className="text-gray-200 text-sm leading-relaxed italic">
+                      "{paper.excerpt}"
+                    </p>
+                    <p className="text-[#67FFAA]/70 text-xs mt-2">
+                      This excerpt shows the actual content from the paper that supports the claim made in the response.
+                    </p>
+                  </div>
+                </div>
+              )}
+              
+              {/* Abstract */}
+              {paper.abstract && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium block mb-2">Abstract:</span>
+                  <p className="text-gray-300 text-sm leading-relaxed bg-[#0A0A0A] p-3 rounded border border-white/10">
+                    {cleanAbstract(paper.abstract)}
+                  </p>
+                </div>
+              )}
+              
+              {/* Citations Count */}
+              {(paper.citations || paper.citationCount) && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">Citations: </span>
+                  <span className="text-gray-300 text-sm">{paper.citations || paper.citationCount}</span>
+                </div>
+              )}
+              
+              {/* Source */}
+              {paper.source && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">Source: </span>
+                  <span className="text-gray-300 text-sm">{paper.source}</span>
+                </div>
+              )}
+              
+              {/* Relevance Score */}
+              {paper.relevanceScore && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">Relevance Score: </span>
+                  <span className="text-gray-300 text-sm">{Math.round(paper.relevanceScore * 100)}%</span>
+                  {paper.relevanceReason && (
+                    <p className="text-gray-400 text-xs mt-1 italic">{paper.relevanceReason}</p>
+                  )}
+                </div>
+              )}
+              
+              {/* Link */}
+              {(paper.url || paper.link) && (
+                <div className="pt-2">
+                  <a
+                    href={paper.url || paper.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 text-[#67FFAA] hover:text-[#9BE62A] transition-colors text-sm font-medium"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    View Full Paper
+                  </a>
+                </div>
+              )}
+              
+              {/* DOI */}
+              {paper.doi && (
+                <div>
+                  <span className="text-[#67FFAA] text-sm font-medium">DOI: </span>
+                  <span className="text-gray-300 text-sm font-mono">{paper.doi}</span>
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
-    </span>
+    </>
   );
 };
 
@@ -176,11 +314,20 @@ const processCitationMarkers = (text) => {
   
   return text.replace(superscriptPattern, (match) => {
     // Convert superscript numbers to regular numbers
+    // Include multi-character sequences first (e.g., '¹⁰' for 10)
     const superscriptToNumber = {
+      '¹⁰': '10', // Handle two-character sequence first
       '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5',
-      '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '¹⁰': '10'
+      '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+      '⁰': '0' // Add superscript zero for completeness
     };
     
+    // First check if the entire match is a known multi-character sequence
+    if (superscriptToNumber[match]) {
+      return `<CitationMarker number="${superscriptToNumber[match]}" />`;
+    }
+    
+    // Otherwise, process character by character
     const numbers = match.split('').map(char => superscriptToNumber[char] || char).join('');
     return `<CitationMarker number="${numbers}" />`;
   });
@@ -211,10 +358,24 @@ const processText = (text, papers = []) => {
   processed = processMathFormulas(processed);
   
   // Process bold text with **text** syntax
+  // Special handling for "What We Found" header - make it block-level with proper spacing
+  processed = processed.replace(/\*\*What We Found\*\*/gi, (match) => {
+    return `<strong class="font-semibold text-white block mb-4 mt-4">What We Found</strong>`;
+  });
+  
+  // Special handling for numbered sub-topic headers (e.g., "1. **[Main Category]**:")
+  // These should be block-level with line breaks after them
+  processed = processed.replace(/(\d+\.\s*\*\*[^*]+\*\*:?)/g, (match) => {
+    // Remove the ** markers and wrap in block-level strong tag with line break after
+    const cleanText = match.replace(/\*\*/g, '');
+    return `<strong class="font-semibold text-white block mb-3 mt-2">${cleanText}</strong>`;
+  });
+  
+  // Process remaining bold text (not already processed as headers)
   processed = processed.replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-white">$1</strong>');
   
-  // Split by CitationMarker, InlineMath/BlockMath components, and bold tags
-  const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>)/g);
+  // Split by CitationMarker, InlineMath/BlockMath components, bold tags, and line breaks
+  const parts = processed.split(/(<CitationMarker[^>]*\/>|<InlineMath[^>]*\/>|<BlockMath[^>]*\/>|<strong[^>]*>.*?<\/strong>|<br\s*\/?>)/g);
   
   return parts.map((part, index) => {
     if (part.startsWith('<CitationMarker')) {
@@ -231,10 +392,26 @@ const processText = (text, papers = []) => {
       const math = mathMatch ? mathMatch[1].replace(/&quot;/g, '"') : '';
       return <BlockMath key={index} math={math} />;
     } else if (part.startsWith('<strong')) {
-      // Extract the text content from the strong tag
+      // Extract the text content and classes from the strong tag
       const textMatch = part.match(/<strong[^>]*>(.*?)<\/strong>/);
       const text = textMatch ? textMatch[1] : part;
-      return <strong key={index} className="font-semibold text-white">{text}</strong>;
+      // Check if this is a block-level bold (header or sub-topic)
+      const isWhatWeFound = part.includes('block mb-4 mt-4');
+      const isSubTopic = part.includes('block mb-3 mt-2');
+      let className = 'font-semibold text-white';
+      if (isWhatWeFound) {
+        className = 'font-semibold text-white block mb-4 mt-4';
+      } else if (isSubTopic) {
+        className = 'font-semibold text-white block mb-3 mt-2';
+      }
+      return (
+        <strong key={index} className={className}>
+          {text}
+        </strong>
+      );
+    } else if (part.match(/<br\s*\/?>/i)) {
+      // Render line breaks
+      return <br key={index} />;
     } else {
       return part;
     }
@@ -259,6 +436,65 @@ const createMarkdownComponents = (papers = []) => ({
     );
   },
   
+  // List components
+  ul: ({ children }) => (
+    <ul className="list-disc list-outside text-white space-y-2 mb-4 ml-6 pl-2">
+      {children}
+    </ul>
+  ),
+  
+  ol: ({ children }) => (
+    <ol className="list-decimal list-outside text-white space-y-2 mb-4 ml-6 pl-2">
+      {children}
+    </ol>
+  ),
+  
+  li: ({ children }) => {
+    // Process children to handle citation markers
+    // ReactMarkdown already handles markdown formatting (bold, italic, etc.)
+    // We only need to process plain text strings for citation markers
+    const processChildren = (child, index) => {
+      if (typeof child === 'string') {
+        // Process strings for citation markers
+        return <span key={index}>{processText(child, papers)}</span>;
+      }
+      // If it's already a React element (like <strong>, <em>), return it as-is
+      // ReactMarkdown has already parsed the markdown
+      return child;
+    };
+    
+    // Handle both single child and array of children
+    const processedChildren = Array.isArray(children) 
+      ? children.map((child, index) => processChildren(child, index))
+      : processChildren(children, 0);
+    
+    return (
+      <li className="text-white text-base leading-relaxed pl-1">
+        {processedChildren}
+      </li>
+    );
+  },
+  
+  // Heading components
+  h1: ({ children }) => (
+    <h1 className="text-white text-2xl font-bold mb-4 mt-6">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="text-white text-xl font-semibold mb-3 mt-5">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="text-white text-lg font-semibold mb-2 mt-4">{children}</h3>
+  ),
+  h4: ({ children }) => (
+    <h4 className="text-white text-base font-semibold mb-2 mt-3">{children}</h4>
+  ),
+  h5: ({ children }) => (
+    <h5 className="text-white text-sm font-semibold mb-1 mt-2">{children}</h5>
+  ),
+  h6: ({ children }) => (
+    <h6 className="text-white text-sm font-medium mb-1 mt-2">{children}</h6>
+  ),
+  
   // Add other basic markdown components
   strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
   em: ({ children }) => <em className="text-[#B7FF77] not-italic">{children}</em>,
@@ -272,6 +508,90 @@ const createMarkdownComponents = (papers = []) => ({
       <code>{children}</code>
     </pre>
   ),
+  a: ({ children, href }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-[#B7FF77] hover:text-[#9BE62A] transition duration-150 underline underline-offset-2"
+    >
+      {children}
+    </a>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-4 border-[#B7FF77]/50 pl-4 my-4 italic text-white/80">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="border-t border-white/20 my-6" />,
+});
+
+// Markdown components for lists without markers (no bullets, no numbers)
+const createListWithoutMarkersComponents = (papers = []) => ({
+  p: ({ children }) => {
+    const processChildren = (child) => {
+      if (typeof child === 'string') {
+        return processText(child, papers);
+      }
+      return child;
+    };
+
+    return (
+      <p className="text-white text-base leading-relaxed mb-4">
+        {Array.isArray(children) ? children.map(processChildren) : processChildren(children)}
+      </p>
+    );
+  },
+  
+  // Unordered list without markers
+  ul: ({ children }) => (
+    <ul className="list-none text-white space-y-3 mb-4 ml-0 pl-0">
+      {children}
+    </ul>
+  ),
+  
+  // Ordered list without markers (convert to unordered)
+  ol: ({ children }) => (
+    <ul className="list-none text-white space-y-3 mb-4 ml-0 pl-0">
+      {children}
+    </ul>
+  ),
+  
+  li: ({ children }) => {
+    const processChildren = (child, index) => {
+      if (typeof child === 'string') {
+        return <span key={index}>{processText(child, papers)}</span>;
+      }
+      return child;
+    };
+    
+    const processedChildren = Array.isArray(children) 
+      ? children.map((child, index) => processChildren(child, index))
+      : processChildren(children, 0);
+    
+    return (
+      <li className="text-gray-300 text-base leading-relaxed pl-0">
+        {processedChildren}
+      </li>
+    );
+  },
+  
+  // Heading components
+  h1: ({ children }) => (
+    <h1 className="text-white text-2xl font-bold mb-4 mt-6">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="text-white text-xl font-semibold mb-3 mt-5">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="text-white text-lg font-semibold mb-2 mt-4">{children}</h3>
+  ),
+  
+  // Text formatting
+  strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+  em: ({ children }) => <em className="text-[#B7FF77] not-italic">{children}</em>,
+  
+  // Links
   a: ({ children, href }) => (
     <a
       href={href}
@@ -318,7 +638,8 @@ const PapersListWithPagination = ({ papers, userQuery }) => {
                 source: paper.source,
                 searchStrategy: paper.searchStrategy,
                 relevanceScore: paper.relevanceScore,
-                relevanceReason: paper.relevanceReason
+                relevanceReason: paper.relevanceReason,
+                qualityMetrics: paper.qualityMetrics
               }}
               userQuery={userQuery}
               paperNumber={index + 1}
@@ -361,6 +682,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
+  const [savedPapers, setSavedPapers] = useState(new Set());
+  const [savingPaper, setSavingPaper] = useState(false);
 
   // Ensure paper data is properly formatted with type checking
   const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
@@ -632,6 +955,145 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
     };
   }, []);
 
+  // Load saved papers only when accordion is opened (lazy loading)
+  const [hasLoadedSavedPapers, setHasLoadedSavedPapers] = useState(false);
+  
+  useEffect(() => {
+    // Only load saved papers when accordion is opened and we haven't loaded them yet
+    if (isOpen && !hasLoadedSavedPapers) {
+      const loadSavedPapers = async () => {
+        try {
+          // Add timeout to prevent hanging requests
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+          
+          const response = await fetch('/api/saved-papers', {
+            signal: controller.signal
+          });
+          
+          clearTimeout(timeoutId);
+          
+          if (response.ok) {
+            const result = await response.json();
+            // Extract root_paper_id or paper ID from saved papers
+            const savedPaperIds = new Set(
+              result.papers?.map(p => {
+                // Try to get ID from citation_tree or root_paper_id
+                if (p.root_paper_id) return p.root_paper_id;
+                if (p.citation_tree?.id) return p.citation_tree.id;
+                if (p.citation_tree?.arxivId) return p.citation_tree.arxivId;
+                return null;
+              }).filter(Boolean) || []
+            );
+            setSavedPapers(savedPaperIds);
+            setHasLoadedSavedPapers(true);
+          }
+        } catch (error) {
+          if (error.name === 'AbortError') {
+            console.warn('⚠️ Saved papers request timed out');
+          } else {
+            console.error('❌ Error loading saved papers:', error);
+          }
+        }
+      };
+
+      loadSavedPapers();
+    }
+  }, [isOpen, hasLoadedSavedPapers]);
+
+  // Check if this paper is saved
+  const getPaperId = () => {
+    // Try to extract paper ID from various sources
+    if (paper.doi) return paper.doi;
+    if (paper.paperId) return paper.paperId;
+    if (paper.link && paper.link.includes('arxiv.org')) {
+      const match = paper.link.match(/arxiv\.org\/(?:abs|pdf)\/(\d+\.\d+)/);
+      if (match) return match[1];
+    }
+    if (paper.url && paper.url.includes('arxiv.org')) {
+      const match = paper.url.match(/arxiv\.org\/(?:abs|pdf)\/(\d+\.\d+)/);
+      if (match) return match[1];
+    }
+    // Fallback to title as identifier
+    return safeTitle;
+  };
+
+  const paperId = getPaperId();
+  const isPaperSaved = savedPapers.has(paperId);
+
+  // Handle saving paper
+  const handleSavePaper = async () => {
+    if (savingPaper || isPaperSaved) return;
+
+    try {
+      setSavingPaper(true);
+
+      // Create citation tree structure from paper data
+      const citationTree = {
+        id: paperId,
+        title: safeTitle,
+        authors: safeAuthors,
+        year: safeYear,
+        abstract: safeAbstract,
+        url: safeLink,
+        arxivId: paperId.match(/^\d+\.\d+$/) ? paperId : null,
+        pdfUrl: safeLink && safeLink.includes('arxiv.org') 
+          ? safeLink.replace('/abs/', '/pdf/') + '.pdf' 
+          : null
+      };
+
+      const paperData = {
+        name: safeTitle,
+        description: safeAbstract || 'No description available',
+        citation_tree: citationTree,
+        root_paper_id: paperId
+      };
+
+      console.log('💾 Saving paper from PaperAccordion:', {
+        name: paperData.name,
+        paperId: paperId
+      });
+
+      const response = await fetch('/api/saved-papers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(paperData)
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        setSavedPapers(prev => new Set([...prev, paperId]));
+        console.log('✅ Paper saved successfully:', result.message);
+        toast({
+          title: "Paper Saved",
+          description: `"${safeTitle}" has been saved to your collection.`,
+          duration: 3000,
+        });
+      } else {
+        const errorData = await response.json();
+        console.error('❌ Failed to save paper:', errorData.error);
+        toast({
+          title: "Save Failed",
+          description: errorData.error || "Failed to save paper. Please try again.",
+          variant: "destructive",
+          duration: 5000,
+        });
+      }
+    } catch (error) {
+      console.error('❌ Error saving paper:', error);
+      toast({
+        title: "Save Failed",
+        description: "An error occurred while saving the paper. Please try again.",
+        variant: "destructive",
+        duration: 5000,
+      });
+    } finally {
+      setSavingPaper(false);
+    }
+  };
+
   // Listen for global citation tree events for this paper title
   // This handles the case where a research paper gets a citation tree completed
   useEffect(() => {
@@ -678,9 +1140,28 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
                   {safeTitle}
                 </div>
                 <div className="text-gray-400 text-xs mt-1">
-                  <span className="font-medium">{safeAuthors}</span>
-                  <span className="mx-2">•</span>
+                  {/* Show authors only when accordion is open to reduce clutter */}
+                  {isOpen && (
+                    <>
+                      <span className="font-medium">{safeAuthors}</span>
+                      <span className="mx-2">•</span>
+                    </>
+                  )}
                   <span>{safeYear}</span>
+                  {paper.extractionStatus && (
+                    <>
+                      <span className="mx-2">•</span>
+                      <span className={`text-xs ${
+                        paper.extractionStatus === 'full-text' ? 'text-green-400' :
+                        paper.extractionStatus === 'partial' ? 'text-yellow-400' :
+                        'text-gray-500'
+                      }`}>
+                        {paper.extractionStatus === 'full-text' ? 'Full text' :
+                         paper.extractionStatus === 'partial' ? 'Partial' :
+                         'Abstract-only'}
+                      </span>
+                    </>
+                  )}
                   {paper.source && (
                     <>
                       <span className="mx-2">•</span>
@@ -692,6 +1173,51 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
             </div>
           </button>
           <div className="flex items-center gap-3">
+            {/* Quality and Relevance indicators */}
+            {paper.qualityMetrics && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <div className={`px-2 py-1 rounded text-xs font-medium cursor-help ${
+                    paper.qualityMetrics.qualityScore >= 0.7 
+                      ? 'bg-green-500/20 text-green-400'
+                      : paper.qualityMetrics.qualityScore >= 0.5
+                      ? 'bg-yellow-500/20 text-yellow-400'
+                      : 'bg-gray-500/20 text-gray-400'
+                  }`}>
+                    {paper.qualityMetrics.tier === 'excellent' ? '⭐' : 
+                     paper.qualityMetrics.tier === 'high' ? '✓' : 
+                     paper.qualityMetrics.tier === 'good' ? '○' : '•'}
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-xs">
+                  <div className="text-sm">
+                    <div className="font-semibold text-[#B7FF77] mb-1">Quality Signal: {Math.round(paper.qualityMetrics.qualityScore * 100)}%</div>
+                    <p className="text-gray-400 text-[10px] mb-2 italic">Heuristic score based on citations, recency, venue, and source reliability</p>
+                    {paper.qualityMetrics.confidenceLabel && (
+                      <div className="mb-2">
+                        <span className={`text-xs px-2 py-0.5 rounded ${
+                          paper.qualityMetrics.confidence === 'low' ? 'bg-red-500/20 text-red-400' :
+                          paper.qualityMetrics.confidence === 'medium' ? 'bg-yellow-500/20 text-yellow-400' :
+                          'bg-green-500/20 text-green-400'
+                        }`}>
+                          {paper.qualityMetrics.confidenceLabel}
+                        </span>
+                      </div>
+                    )}
+                    <div className="text-gray-300 text-xs space-y-1">
+                      <div>Tier: <span className="text-[#B7FF77]">{paper.qualityMetrics.tier}</span></div>
+                      {paper.qualityMetrics.indicators?.venueTier && (
+                        <div>Venue: <span className="text-[#B7FF77]">{paper.qualityMetrics.indicators.venueTier}</span></div>
+                      )}
+                      {paper.qualityMetrics.indicators?.peerReviewStatus && (
+                        <div>Status: <span className="text-[#B7FF77]">{paper.qualityMetrics.indicators.peerReviewStatus}</span></div>
+                      )}
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            )}
+            
             {/* Relevance score with tooltip */}
             {paper.relevanceScore && (
               <div className="flex items-center gap-1">
@@ -715,27 +1241,54 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
             )}
             
             {isOpen && (
-              <button
-                onClick={citationTreeData ? handleShowTree : handleBuildTree}
-                disabled={isLoadingTree}
-                className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-colors flex items-center gap-2 ${
-                  isLoadingTree ? 'opacity-75 cursor-not-allowed' : ''
-                }`}
-              >
-                {isLoadingTree ? (
-                  <>
-                    <div className="animate-spin h-4 w-4 border-2 border-black border-t-transparent rounded-full" />
-                    Building...
-                  </>
-                ) : citationTreeData ? (
-                  <>
-                    <SearchIcon className="h-4 w-4" />
-                    <span>Show Tree</span>
-                  </>
-                ) : (
-                  'Build Tree'
-                )}
-              </button>
+              <>
+                {/* Save Paper Button */}
+                <button
+                  onClick={handleSavePaper}
+                  disabled={savingPaper || isPaperSaved}
+                  className={`px-3 py-1 text-sm font-poppins rounded transition-colors flex items-center gap-2 ${
+                    isPaperSaved
+                      ? 'bg-[#7AB627]/20 text-[#7AB627] border border-[#7AB627]/30 cursor-default'
+                      : 'bg-[#1B1B1B] border border-[#DDD]/20 text-white/80 hover:bg-[#DDD]/10 hover:border-lime-500/30'
+                  } ${savingPaper ? 'opacity-75 cursor-not-allowed' : ''}`}
+                  title={isPaperSaved ? 'Paper Saved' : 'Save Paper'}
+                >
+                  {savingPaper ? (
+                    <>
+                      <div className="animate-spin h-4 w-4 border-2 border-white/50 border-t-transparent rounded-full" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className={`h-4 w-4 ${isPaperSaved ? 'text-[#7AB627]' : ''}`} />
+                      <span>{isPaperSaved ? 'Saved' : 'Save'}</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Build Tree Button - Hidden for now */}
+                {/* <button
+                  onClick={citationTreeData ? handleShowTree : handleBuildTree}
+                  disabled={isLoadingTree}
+                  className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-colors flex items-center gap-2 ${
+                    isLoadingTree ? 'opacity-75 cursor-not-allowed' : ''
+                  }`}
+                >
+                  {isLoadingTree ? (
+                    <>
+                      <div className="animate-spin h-4 w-4 border-2 border-black border-t-transparent rounded-full" />
+                      Building...
+                    </>
+                  ) : citationTreeData ? (
+                    <>
+                      <SearchIcon className="h-4 w-4" />
+                      <span>Show Tree</span>
+                    </>
+                  ) : (
+                    'Build Tree'
+                  )}
+                </button> */}
+              </>
             )}
             {(paper.citations || paper.citationCount) && (
               <span className="text-gray-400 text-sm">
@@ -812,20 +1365,19 @@ const PaperAccordion = ({ paper, userQuery, paperNumber }) => {
         </div>
       </div>
 
-      {/* Citation Tree Popup */}
-      <CitationTreePopup
+      {/* Citation Tree Popup - Hidden for now */}
+      {/* <CitationTreePopup
         open={treePopupOpen}
         onOpenChange={(isOpen) => {
           setTreePopupOpen(isOpen);
           if (!isOpen) {
-            // Clear citation data when closing popup
             setSelectedCitationId(null);
             setSelectedCitationData(null);
           }
         }}
         citationId={selectedCitationId}
         citationData={selectedCitationData}
-      />
+      /> */}
     </>
   );
 };
@@ -840,7 +1392,10 @@ const MessageItem = memo(({
     copiedMessageId,
     isGenerating,
     queryType,
-    isNewResponse = false
+    isNewResponse = false,
+    isZenMode = false,
+    onRetry,
+    onCancel
 }) => {
     // Safety check for message prop
     if (!message) {
@@ -901,16 +1456,6 @@ const MessageItem = memo(({
       const progress = message.progress !== undefined && message.progress !== null ? Math.max(0, Math.min(100, message.progress)) : 0;
       
       const phase = message.progressMessage || RESEARCH_PROGRESS_PHASES.JOB_CREATED;
-      
-      // Debug logging for progress tracking
-      console.log(`🎯 MessageItem thinking: queryType=${queryType}, dbProgress=${message.progress}% (type: ${typeof message.progress}), finalProgress=${progress}%, phase=${phase}`);
-      console.log(`🔍 Message object:`, {
-        id: message.id,
-        progress: message.progress,
-        jobStatus: message.jobStatus,
-        progressMessage: message.progressMessage,
-        isThinking: message.isThinking
-      });
 
       const loadingMessage = phase;
         
@@ -970,62 +1515,65 @@ const MessageItem = memo(({
             >
               <div className="absolute inset-0 bg-gradient-to-br from-[#1a1a1a]/20 to-[#0a0a0a]/40 rounded-2xl pointer-events-none" />
               
-              {/* Sleek generating UI content */}
-              <div className="text-left space-y-2.5 relative z-10">
-                {/* Sleek title */}
+              {/* Standardized job state UI */}
+              <div className="text-left space-y-3 relative z-10">
+                {/* Phase label and percentage */}
                 <div className="flex items-center justify-between">
-                  <h3 className="text-base font-medium text-white/95 transition-all duration-500 ease-out">
-                    Researching
-                  </h3>
-                  <div className="text-xs text-[#E3FFA3]/70 font-mono">
+                  <div className="flex flex-col gap-1">
+                    <h3 className="text-base font-medium text-white/95 transition-all duration-500 ease-out">
+                      {phase || (queryType === 'research' ? 'Researching' : queryType === 'citation_tree' ? 'Building Citation Tree' : 'Processing')}
+                    </h3>
+                  </div>
+                  <div className="text-sm text-[#E3FFA3]/90 font-mono font-medium">
                     {progress}%
                   </div>
                 </div>
                 
-                {/* Sleek progress bar */}
-                <div className="w-full bg-[#1a1a1a]/60 rounded-full h-1.5 transition-all duration-500 ease-out overflow-hidden">
+                {/* Progress bar */}
+                <div className="w-full bg-[#1a1a1a]/60 rounded-full h-2 transition-all duration-500 ease-out overflow-hidden">
                   <div
-                    className="bg-gradient-to-r from-[#C3FF38] via-[#67FFAA] to-[#4ade80] h-1.5 rounded-full transition-all duration-300 ease-out relative"
+                    className="bg-gradient-to-r from-[#C3FF38] via-[#67FFAA] to-[#4ade80] h-2 rounded-full transition-all duration-300 ease-out relative"
                     style={{
                       width: `${Math.max(0, Math.min(100, progress))}%`,
-                      minWidth: '0px',
+                      minWidth: progress > 0 ? '2px' : '0px',
                       maxWidth: '100%'
                     }}
                   >
-                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-pulse" />
+                    {progress > 0 && (
+                      <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-pulse" />
+                    )}
                   </div>
                 </div>
                 
-                {/* Sleek description */}
-                <p className="text-xs text-white/50 transition-all duration-500 ease-out font-light">
-                  {getEstimatedTimeRemaining() || 'This may take a few minutes'}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // Handle error states
-    if (message.error) {
-      return (
-        <div className="flex justify-start mb-6">
-          <div className="flex items-start space-x-3 max-w-4xl">
-            <div className="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4 shadow-sm">
-              <div className="text-red-800">
-                <p className="text-sm font-medium mb-1">Something went wrong</p>
-                <p className="text-sm">{message.content}</p>
-                {message.fallbackAvailable && (
-                  <p className="text-xs mt-2 text-red-600">
-                    Try rephrasing your question or asking for general information about the topic.
+                {/* Time estimate */}
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-white/50 transition-all duration-500 ease-out font-light">
+                    {getEstimatedTimeRemaining() || (queryType === 'research' ? 'This may take 3-5 minutes' : queryType === 'citation_tree' ? 'This may take 2-4 minutes' : 'This may take a few minutes')}
                   </p>
-                )}
+                </div>
+
+                {/* Cancel button - hidden in loadingMessage section */}
+                {/* {onCancel && message.isThinking && (
+                  <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (onCancel) {
+                          onCancel(message.id);
+                        }
+                      }}
+                      className="text-xs text-white/60 hover:text-white hover:bg-white/10 border-white/20"
+                      disabled={!message.isThinking}
+                    >
+                      <XCircle className="h-3 w-3 mr-1" />
+                      Cancel
+                    </Button>
+                    <p className="text-xs text-white/30 ml-auto">
+                      {message.isThinking ? 'Job can be cancelled' : 'Job cannot be cancelled once started'}
+                    </p>
+                  </div>
+                )} */}
               </div>
             </div>
           </div>
@@ -1033,23 +1581,176 @@ const MessageItem = memo(({
       );
     }
 
-    // Handle timeout states
-    if (message.timeout) {
+    // Handle error states with user-friendly messages
+    if (message.error) {
+      const [errorDetailsVisible, setErrorDetailsVisible] = useState(false);
+      const [errorCopied, setErrorCopied] = useState(false);
+      
+      const friendlyError = formatErrorForDisplay(
+        message.error || { message: message.content },
+        { type: queryType }
+      );
+
+      const handleCopyError = async () => {
+        const errorText = `Error: ${friendlyError.title}\nMessage: ${friendlyError.message}\nTechnical Details: ${friendlyError.technicalDetails || 'N/A'}`;
+        try {
+          await navigator.clipboard.writeText(errorText);
+          setErrorCopied(true);
+          toast({
+            title: "Copied",
+            description: "Error details copied to clipboard",
+          });
+          setTimeout(() => setErrorCopied(false), 2000);
+        } catch (err) {
+          console.error('Failed to copy error:', err);
+        }
+      };
+
       return (
-        <div className="flex justify-start mb-6">
-          <div className="flex items-start space-x-3 max-w-4xl">
-            <div className="w-8 h-8 bg-yellow-100 rounded-full flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
+        <div className="flex justify-start w-full py-1 animate-fadeIn">
+          <div className="w-full max-w-2xl mx-auto">
+            <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 shadow-lg">
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 bg-red-500/20 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <XCircle className="w-4 h-4 text-red-400" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-sm font-medium text-red-300 mb-1">
+                    {friendlyError.title}
+                  </h3>
+                  <p className="text-sm text-white/80 mb-3">
+                    {friendlyError.message}
+                  </p>
+                  
+                  {/* Next steps */}
+                  {friendlyError.nextSteps && friendlyError.nextSteps.length > 0 && (
+                    <div className="mb-3">
+                      <p className="text-xs text-white/60 mb-1.5 font-medium">Next steps:</p>
+                      <ul className="list-disc list-inside space-y-0.5">
+                        {friendlyError.nextSteps.map((step, idx) => (
+                          <li key={idx} className="text-xs text-white/50">
+                            {step}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Action buttons */}
+                  <div className="flex items-center gap-2 mt-4">
+                    {friendlyError.canRetry && onRetry && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (onRetry) {
+                            onRetry(message.id);
+                          }
+                        }}
+                        className="text-xs bg-red-500/20 border-red-500/30 text-red-300 hover:bg-red-500/30"
+                      >
+                        <RefreshCw className="h-3 w-3 mr-1" />
+                        Retry
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setErrorDetailsVisible(!errorDetailsVisible)}
+                      className="text-xs text-white/50 hover:text-white/80"
+                    >
+                      {errorDetailsVisible ? 'Hide' : 'Show'} Details
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleCopyError}
+                      className="text-xs text-white/50 hover:text-white/80"
+                    >
+                      {errorCopied ? (
+                        <>
+                          <Check className="h-3 w-3 mr-1" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Clipboard className="h-3 w-3 mr-1" />
+                          Copy Details
+                        </>
+                      )}
+                    </Button>
+                  </div>
+
+                  {/* Technical details (hidden by default) */}
+                  {errorDetailsVisible && friendlyError.technicalDetails && (
+                    <div className="mt-3 pt-3 border-t border-white/10">
+                      <p className="text-xs text-white/40 font-mono break-all">
+                        {friendlyError.technicalDetails}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 shadow-sm">
-              <div className="text-yellow-800">
-                <p className="text-sm font-medium mb-1">Request Timed Out</p>
-                <p className="text-sm">{message.content}</p>
-                <p className="text-xs mt-2 text-yellow-600">
-                  The server is busy. Please try again in a moment or try a simpler query.
-                </p>
+          </div>
+        </div>
+      );
+    }
+
+    // Handle timeout states with user-friendly messages
+    if (message.timeout) {
+      const friendlyError = formatErrorForDisplay(
+        { message: message.content || 'Request timed out' },
+        { type: queryType }
+      );
+
+      return (
+        <div className="flex justify-start w-full py-1 animate-fadeIn">
+          <div className="w-full max-w-2xl mx-auto">
+            <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4 shadow-lg">
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 bg-yellow-500/20 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <Clock className="w-4 h-4 text-yellow-400" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-sm font-medium text-yellow-300 mb-1">
+                    {friendlyError.title}
+                  </h3>
+                  <p className="text-sm text-white/80 mb-3">
+                    {friendlyError.message}
+                  </p>
+                  
+                  {/* Next steps */}
+                  {friendlyError.nextSteps && friendlyError.nextSteps.length > 0 && (
+                    <div className="mb-3">
+                      <p className="text-xs text-white/60 mb-1.5 font-medium">Next steps:</p>
+                      <ul className="list-disc list-inside space-y-0.5">
+                        {friendlyError.nextSteps.map((step, idx) => (
+                          <li key={idx} className="text-xs text-white/50">
+                            {step}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Retry button */}
+                  {friendlyError.canRetry && onRetry && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (onRetry) {
+                          onRetry(message.id);
+                        }
+                      }}
+                      className="text-xs bg-yellow-500/20 border-yellow-500/30 text-yellow-300 hover:bg-yellow-500/30 mt-2"
+                    >
+                      <RefreshCw className="h-3 w-3 mr-1" />
+                      Retry
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1104,7 +1805,25 @@ const MessageItem = memo(({
       if (contentType === "research") {
         try {
           const data = JSON.parse(message.content);
-          const papers = Array.isArray(data.papers) ? data.papers : [];
+          let papers = Array.isArray(data.papers) ? data.papers : [];
+          
+          // Sort papers by relevance score (primary) and recent year (secondary) for display
+          papers = [...papers].sort((a, b) => {
+            // Primary: Relevance score (most relevant first)
+            const relevanceA = a.relevanceScore || 0;
+            const relevanceB = b.relevanceScore || 0;
+            if (Math.abs(relevanceB - relevanceA) > 0.05) { // 5% threshold for relevance
+              return relevanceB - relevanceA;
+            }
+            
+            // Secondary: Year (most recent first)
+            const yearA = a.year || 0;
+            const yearB = b.year || 0;
+            return yearB - yearA; // Most recent first
+          });
+          
+          // Get jobId from message metadata or from content JSON
+          const jobId = message.jobId || data.jobId || null;
           
           return (
             <PaperContext.Provider value={{ papers }}>
@@ -1118,6 +1837,7 @@ const MessageItem = memo(({
                         
                 </div>
               )}
+
 
                     {/* Enhanced summary with proper formatting */}
                     {data.enhancedSummary && (
@@ -1136,25 +1856,458 @@ const MessageItem = memo(({
                           </div>
                         )}
                         
-                        {/* Key findings with enhanced formatting */}
-                        {data.enhancedSummary.keyFindings && (
-                          <div className="mb-6">
-                            <h3 className="text-xl font-semibold text-[#B7FF77] mb-4">Key Findings:</h3>
-                            <div 
-                              className="text-gray-300 text-md leading-relaxed prose prose-invert max-w-none"
-                              style={{
-                                '--tw-prose-headings': '#B7FF77',
-                                '--tw-prose-links': '#B7FF77',
-                                '--tw-prose-bold': '#ffffff',
-                                '--tw-prose-counters': '#B7FF77'
-                              }}
-                            >
-                              <div className="text-gray-300 text-md leading-relaxed">
-                                {processText(data.enhancedSummary.keyFindings, papers)}
+                        {/* Universal section component - follows keyFindings formatting */}
+                        {(() => {
+                          const renderSection = (title, content) => {
+                            if (!content) return null;
+                            return (
+                              <div className="mb-6">
+                                <h3 className="text-xl font-semibold text-[#B7FF77] mb-4">{title}</h3>
+                                <div 
+                                  className="text-gray-300 text-md leading-relaxed prose prose-invert max-w-none"
+                                  style={{
+                                    '--tw-prose-headings': '#B7FF77',
+                                    '--tw-prose-links': '#B7FF77',
+                                    '--tw-prose-bold': '#ffffff',
+                                    '--tw-prose-counters': '#B7FF77'
+                                  }}
+                                >
+                                  <div className="text-gray-300 text-md leading-relaxed">
+                                    {processText(content, papers)}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          </div>
-                        )}
+                            );
+                          };
+
+                          return (
+                            <>
+                              {renderSection("What We Found", data.enhancedSummary.keyFindings)}
+                              {renderSection("Challenges & Limitations", data.enhancedSummary.challengesAndLimitations)}
+                              {renderSection("Future Directions", data.enhancedSummary.futureDirections)}
+                              {renderSection("Why This Matters", data.enhancedSummary.whyThisMatters)}
+                              
+                              {/* Research Gap Analysis - Fact-Based Information */}
+                              {data.enhancedSummary.gapAnalysis && (
+                                <div className="mb-6">
+                                  <h3 className="text-xl font-semibold text-[#B7FF77] mb-4">Research Landscape Analysis</h3>
+                                  <p className="text-gray-400 text-sm mb-4 italic">
+                                    Organized information extracted from papers. You decide what matters.
+                                  </p>
+                                  
+                                  <div className="text-gray-300 text-md leading-relaxed space-y-6">
+                                    {/* Explicit Future Research Statements */}
+                                    {data.enhancedSummary.gapAnalysis.explicitFutureResearch?.length > 0 && (
+                                      <div>
+                                        <h4 className="text-lg font-medium text-white mb-3">Future Research Statements from Papers</h4>
+                                        <p className="text-gray-400 text-sm mb-2">What authors explicitly say about future research needs:</p>
+                                        <div className="space-y-3">
+                                          {data.enhancedSummary.gapAnalysis.explicitFutureResearch.map((statement, idx) => (
+                                            <div key={idx} className="bg-[#1B1B1B] border border-[#333] rounded-lg p-3">
+                                              <p className="text-gray-300 mb-1">"{statement.statement}"</p>
+                                              <p className="text-gray-400 text-xs">
+                                                — {statement.paperTitle} ({statement.paperYear})
+                                                {statement.context && ` • ${statement.context}`}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    
+                                    {/* Comparison Tables */}
+                                    {data.enhancedSummary.gapAnalysis.comparisonTables && (
+                                      <div>
+                                        <h4 className="text-lg font-medium text-white mb-3">What Has Been Studied</h4>
+                                        
+                                        {/* Methodologies */}
+                                        {data.enhancedSummary.gapAnalysis.comparisonTables.methodologies?.length > 0 && (
+                                          <div className="mb-4">
+                                            <h5 className="text-md font-medium text-[#B7FF77] mb-2">Methodologies Used</h5>
+                                            <div className="bg-[#1B1B1B] border border-[#333] rounded-lg p-4 overflow-x-auto">
+                                              <table className="w-full text-sm">
+                                                <thead>
+                                                  <tr className="border-b border-[#333]">
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Method</th>
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Papers</th>
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Description</th>
+                                                  </tr>
+                                                </thead>
+                                                <tbody>
+                                                  {data.enhancedSummary.gapAnalysis.comparisonTables.methodologies.map((item, idx) => (
+                                                    <tr key={idx} className="border-b border-[#333]/50">
+                                                      <td className="py-3 px-4 text-gray-300 font-medium align-top w-1/5">{item.method}</td>
+                                                      <td className="py-3 px-4 text-gray-400 text-xs align-top w-2/5 leading-relaxed">
+                                                        {Array.isArray(item.papers) ? (
+                                                          <div className="space-y-1.5">
+                                                            {item.papers.map((paper, pIdx) => (
+                                                              <div key={pIdx} className="text-gray-400">
+                                                                {paper}
+                                                                {pIdx < item.papers.length - 1 && (
+                                                                  <div className="mt-1.5 mb-1.5 border-t border-[#333]/90"></div>
+                                                                )}
+                                                              </div>
+                                                            ))}
+                                                          </div>
+                                                        ) : (
+                                                          <span>{item.papers || 'N/A'}</span>
+                                                        )}
+                                                      </td>
+                                                      <td className="py-3 px-4 text-gray-400 text-sm align-top w-2/5 leading-relaxed">{item.description || '—'}</td>
+                                                    </tr>
+                                                  ))}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                          </div>
+                                        )}
+                                        
+                                        {/* Demographics/Populations */}
+                                        {data.enhancedSummary.gapAnalysis.comparisonTables.demographics?.length > 0 && (
+                                          <div className="mb-4">
+                                            <h5 className="text-md font-medium text-[#B7FF77] mb-2">Populations Studied</h5>
+                                            <p className="text-gray-400 text-xs mb-2 italic">Only human populations with at least 2 qualifiers (e.g., age + condition, location + cohort type)</p>
+                                            <div className="bg-[#1B1B1B] border border-[#333] rounded-lg p-4 overflow-x-auto">
+                                              <table className="w-full text-sm">
+                                                <thead>
+                                                  <tr className="border-b border-[#333]">
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Population</th>
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Papers</th>
+                                                    <th className="text-left py-3 px-4 text-gray-400 font-medium">Sample Size</th>
+                                                  </tr>
+                                                </thead>
+                                                <tbody>
+                                                  {data.enhancedSummary.gapAnalysis.comparisonTables.demographics.map((item, idx) => (
+                                                    <tr key={idx} className="border-b border-[#333]/50">
+                                                      <td className="py-3 px-4 text-gray-300 align-top leading-relaxed">
+                                                        {item.population}
+                                                        {item.confidence === 'low' && (
+                                                          <span className="ml-2 text-xs text-yellow-400 italic">(low confidence)</span>
+                                                        )}
+                                                      </td>
+                                                      <td className="py-3 px-4 text-gray-400 text-xs align-top leading-relaxed">
+                                                        {Array.isArray(item.papers) ? (
+                                                          <div className="space-y-1.5">
+                                                            {item.papers.map((paper, pIdx) => (
+                                                              <div key={pIdx} className="text-gray-400">
+                                                                {paper}
+                                                                {pIdx < item.papers.length - 1 && (
+                                                                  <div className="mt-1.5 mb-1.5 border-t border-[#333]/90"></div>
+                                                                )}
+                                                              </div>
+                                                            ))}
+                                                          </div>
+                                                        ) : (
+                                                          <span>{item.papers || 'N/A'}</span>
+                                                        )}
+                                                      </td>
+                                                      <td className="py-3 px-4 text-gray-400 align-top">{item.sampleSize || '—'}</td>
+                                                    </tr>
+                                                  ))}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                          </div>
+                                        )}
+                                        
+                                        {/* Findings */}
+                                        {data.enhancedSummary.gapAnalysis.comparisonTables.findings?.length > 0 && (
+                                          <div className="mb-4">
+                                            <h5 className="text-md font-medium text-[#B7FF77] mb-2">Key Findings</h5>
+                                            <div className="space-y-3">
+                                              {data.enhancedSummary.gapAnalysis.comparisonTables.findings.map((item, idx) => (
+                                                <div key={idx} className="bg-[#1B1B1B] border border-[#333] rounded-lg p-4">
+                                                  <p className="text-gray-300 mb-2 leading-relaxed">{item.finding}</p>
+                                                  <div className="text-gray-400 text-xs space-y-1">
+                                                    <div>
+                                                      <span className="font-medium">Papers:</span>
+                                                      {Array.isArray(item.papers) ? (
+                                                        <div className="mt-1 space-y-1 ml-4">
+                                                          {item.papers.map((paper, pIdx) => (
+                                                            <div key={pIdx} className="text-gray-400">
+                                                              {paper}
+                                                              {pIdx < item.papers.length - 1 && (
+                                                                <div className="mt-1.5 mb-1.5 border-t border-[#333]/90"></div>
+                                                              )}
+                                                            </div>
+                                                          ))}
+                                                        </div>
+                                                      ) : (
+                                                        <span className="ml-1">{item.papers || 'N/A'}</span>
+                                                      )}
+                                                    </div>
+                                                    {/* Agreement field commented out for now
+                                                    {item.agreement && (
+                                                      <div className="mt-1">
+                                                        <span className="font-medium">Agreement:</span> <span className="ml-1">{item.agreement}</span>
+                                                      </div>
+                                                    )}
+                                                    */}
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        )}
+                                        
+                                        {/* Contexts */}
+                                        {data.enhancedSummary.gapAnalysis.comparisonTables.contexts?.length > 0 && (
+                                          <div>
+                                            <h5 className="text-md font-medium text-[#B7FF77] mb-2">Geographic/Context Coverage</h5>
+                                            <div className="space-y-3">
+                                              {data.enhancedSummary.gapAnalysis.comparisonTables.contexts.map((item, idx) => (
+                                                <div key={idx} className="bg-[#1B1B1B] border border-[#333] rounded-lg p-4">
+                                                  <p className="text-gray-300 mb-2 leading-relaxed">{item.context}</p>
+                                                  <div className="text-gray-400 text-xs space-y-1">
+                                                    <div>
+                                                      <span className="font-medium">Papers:</span>
+                                                      {Array.isArray(item.papers) ? (
+                                                        <div className="mt-1 space-y-1 ml-4">
+                                                          {item.papers.map((paper, pIdx) => (
+                                                            <div key={pIdx} className="text-gray-400">
+                                                              {paper}
+                                                              {pIdx < item.papers.length - 1 && (
+                                                                <div className="mt-1.5 mb-1.5 border-t border-[#333]/90"></div>
+                                                              )}
+                                                            </div>
+                                                          ))}
+                                                        </div>
+                                                      ) : (
+                                                        <span className="ml-1">{item.papers || 'N/A'}</span>
+                                                      )}
+                                                    </div>
+                                                    {item.notes && (
+                                                      <div className="mt-1">
+                                                        <span className="font-medium">Notes:</span> <span className="ml-1">{item.notes}</span>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                    
+                                    {/* Contradictions - Disagreements between different papers */}
+                                    {data.enhancedSummary.gapAnalysis.contradictions?.length > 0 && (
+                                      <div>
+                                        <h4 className="text-lg font-medium text-white mb-2">Areas of Disagreement</h4>
+                                        <p className="text-gray-400 text-sm mb-4">Where different papers present different findings or positions:</p>
+                                        <div className="space-y-4">
+                                          {data.enhancedSummary.gapAnalysis.contradictions.map((contradiction, idx) => (
+                                            <div key={idx} className="bg-[#1B1B1B] border border-[#333] rounded-lg p-4">
+                                              <p className="text-gray-300 font-medium mb-4 text-base leading-relaxed">{contradiction.topic}</p>
+                                              {contradiction.stanceType && (
+                                                <div className="mb-3">
+                                                  <span className="inline-block px-2 py-1 bg-[#333]/50 text-[#B7FF77] text-xs rounded border border-[#B7FF77]/30">
+                                                    {contradiction.stanceType === 'epistemic' ? 'Epistemic Stance' : 
+                                                     contradiction.stanceType === 'methodological' ? 'Methodological Stance' : 
+                                                     'Conclusion Stance'}
+                                                  </span>
+                                                </div>
+                                              )}
+                                              <div className="space-y-3 text-sm">
+                                                <div>
+                                                  <p className="text-[#B7FF77] font-medium mb-1.5">{contradiction.paperA?.title || 'Paper 1'}:</p>
+                                                  <p className="text-gray-400 leading-relaxed ml-0">{contradiction.paperA?.position}</p>
+                                                </div>
+                                                {contradiction.paperB && (
+                                                  <div>
+                                                    <p className="text-[#B7FF77] font-medium mb-1.5">{contradiction.paperB?.title || 'Paper 2'}:</p>
+                                                    <p className="text-gray-400 leading-relaxed ml-0">{contradiction.paperB?.position}</p>
+                                                  </div>
+                                                )}
+                                                {contradiction.disagreementReason && (
+                                                  <div className="mt-4 pt-3 border-t border-[#333]/50">
+                                                    <p className="text-gray-400 text-xs font-medium mb-1.5">Why this is a disagreement:</p>
+                                                    <p className="text-gray-500 text-xs leading-relaxed">{contradiction.disagreementReason}</p>
+                                                  </div>
+                                                )}
+                                                {contradiction.context && !contradiction.disagreementReason && (
+                                                  <div className="mt-4 pt-3 border-t border-[#333]/50">
+                                                    <p className="text-gray-500 text-xs italic leading-relaxed">Context: {contradiction.context}</p>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Internal Tensions - Conditional reasoning within papers */}
+                                    {data.enhancedSummary.gapAnalysis.internalTensions?.length > 0 && (
+                                      <div>
+                                        <h4 className="text-lg font-medium text-[#FFD700] mb-2">Internal Tension / Conditional Reasoning</h4>
+                                        <p className="text-gray-400 text-sm mb-4">Where papers acknowledge limitations or uncertainty while still making claims:</p>
+                                        <div className="space-y-4">
+                                          {data.enhancedSummary.gapAnalysis.internalTensions.map((tension, idx) => (
+                                            <div key={idx} className="bg-[#1B1B1B] border border-[#FFD700]/30 rounded-lg p-4">
+                                              <p className="text-gray-300 font-medium mb-4 text-base leading-relaxed">{tension.topic}</p>
+                                              {tension.stanceType && (
+                                                <div className="mb-3">
+                                                  <span className="inline-block px-2 py-1 bg-[#333]/50 text-[#FFD700] text-xs rounded border border-[#FFD700]/30">
+                                                    {tension.stanceType === 'epistemic' ? 'Epistemic Stance' : 
+                                                     tension.stanceType === 'methodological' ? 'Methodological Stance' : 
+                                                     'Conclusion Stance'}
+                                                  </span>
+                                                </div>
+                                              )}
+                                              <div className="space-y-3 text-sm">
+                                                <div>
+                                                  <p className="text-[#FFD700] font-medium mb-1.5">{tension.paperA?.title || 'Paper'}:</p>
+                                                    <div className="space-y-2 ml-0">
+                                                    <div>
+                                                      <p className="text-gray-300 text-xs font-medium mb-1">Claim:</p>
+                                                      <p className="text-gray-400 leading-relaxed">{tension.paperA?.position || 'No claim specified'}</p>
+                                                    </div>
+                                                    {tension.paperB?.position && (
+                                                      <div className="mt-2 pt-2 border-t border-[#333]/50">
+                                                        <p className="text-gray-300 text-xs font-medium mb-1">Acknowledged Limitation:</p>
+                                                        <p className="text-gray-400 leading-relaxed italic">{tension.paperB.position}</p>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                                {tension.disagreementReason && (
+                                                  <div className="mt-4 pt-3 border-t border-[#333]/50">
+                                                    <p className="text-gray-400 text-xs font-medium mb-1.5">Why this represents internal tension:</p>
+                                                    <p className="text-gray-500 text-xs leading-relaxed">{tension.disagreementReason}</p>
+                                                  </div>
+                                                )}
+                                                {tension.context && !tension.disagreementReason && (
+                                                  <div className="mt-4 pt-3 border-t border-[#333]/50">
+                                                    <p className="text-gray-500 text-xs italic leading-relaxed">Context: {tension.context}</p>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    
+                                    {/* Summary */}
+                                    {data.enhancedSummary.gapAnalysisSummary && (
+                                      <div className="text-gray-400 text-sm italic border-t border-[#333] pt-4">
+                                        {data.enhancedSummary.gapAnalysisSummary}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                              
+                              {/* Follow-up Questions - Exploratory, Not Recommendations */}
+                              {data.enhancedSummary.followUpQuestions?.length > 0 && (
+                                <div className="mb-6">
+                                  <h3 className="text-xl font-semibold text-[#B7FF77] mb-4">Exploratory Questions</h3>
+                                  <div className="text-gray-300 text-md leading-relaxed">
+                                    <p className="mb-3 text-gray-400 italic text-sm">
+                                      Questions to help you explore the research landscape. You decide which directions matter.
+                                    </p>
+                                    <ul className="list-disc list-inside space-y-2 ml-4">
+                                      {data.enhancedSummary.followUpQuestions.map((question, idx) => (
+                                        <li key={idx} className="text-gray-300">{question}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Export Buttons - After Exploratory Questions */}
+                              <div className="mb-6">
+                                <div className="flex flex-nowrap gap-2 p-3 bg-[#1B1B1B] border border-[#333] rounded-lg">
+                                  <button
+                                    onClick={() => {
+                                      if (jobId) {
+                                        window.open(`/api/research/export/zotero?jobId=${jobId}`, '_blank');
+                                      } else {
+                                        alert('Unable to find research job. Please refresh the page and try again.');
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 bg-[#B7FF77] text-black rounded-lg hover:bg-[#9BE62A] transition-colors flex items-center gap-1.5 text-xs font-medium flex-shrink-0 relative group"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    Zotero
+                                    <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 hidden group-hover:block z-50">
+                                      <div className="bg-[#2A2A2A] text-white text-xs rounded-lg p-2 shadow-lg border border-[#333] w-48">
+                                        <p className="font-medium mb-1">Zotero (RIS)</p>
+                                        <p className="text-gray-400">All papers with metadata: title, authors, year, DOI, abstract, PDF URL, quality score</p>
+                                      </div>
+                                    </div>
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (jobId) {
+                                        window.open(`/api/research/export/csv?jobId=${jobId}`, '_blank');
+                                      } else {
+                                        alert('Unable to find research job. Please refresh the page and try again.');
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 bg-[#1B1B1B] border border-[#B7FF77]/30 text-[#B7FF77] rounded-lg hover:bg-[#B7FF77]/10 transition-colors flex items-center gap-1.5 text-xs font-medium flex-shrink-0 relative group"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    CSV
+                                    <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 hidden group-hover:block z-50">
+                                      <div className="bg-[#2A2A2A] text-white text-xs rounded-lg p-2 shadow-lg border border-[#333] w-48">
+                                        <p className="font-medium mb-1">CSV</p>
+                                        <p className="text-gray-400">Papers list: Title, Authors, Year, Venue, Citations, Quality Score, Relevance, DOI, PDF URL</p>
+                                      </div>
+                                    </div>
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (jobId) {
+                                        window.open(`/api/research/export/excel?jobId=${jobId}`, '_blank');
+                                      } else {
+                                        alert('Unable to find research job. Please refresh the page and try again.');
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 bg-[#1B1B1B] border border-[#B7FF77]/30 text-[#B7FF77] rounded-lg hover:bg-[#B7FF77]/10 transition-colors flex items-center gap-1.5 text-xs font-medium flex-shrink-0 relative group"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    Excel
+                                    <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 hidden group-hover:block z-50">
+                                      <div className="bg-[#2A2A2A] text-white text-xs rounded-lg p-2 shadow-lg border border-[#333] w-56">
+                                        <p className="font-medium mb-1">Excel (.xlsx)</p>
+                                        <p className="text-gray-400 text-[10px] leading-relaxed">Multi-sheet workbook: Future Research Statements, Methodologies, Populations, Findings, Contradictions, Internal Tensions</p>
+                                      </div>
+                                    </div>
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (jobId) {
+                                        window.open(`/api/research/export/docx?jobId=${jobId}`, '_blank');
+                                      } else {
+                                        alert('Unable to find research job. Please refresh the page and try again.');
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 bg-[#1B1B1B] border border-[#B7FF77]/30 text-[#B7FF77] rounded-lg hover:bg-[#B7FF77]/10 transition-colors flex items-center gap-1.5 text-xs font-medium flex-shrink-0 relative group"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                    </svg>
+                                    DOCX
+                                    <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 hidden group-hover:block z-50">
+                                      <div className="bg-[#2A2A2A] text-white text-xs rounded-lg p-2 shadow-lg border border-[#333] w-48">
+                                        <p className="font-medium mb-1">DOCX</p>
+                                        <p className="text-gray-400">Comprehensive report: Summary, Research Landscape, Tables, Papers list</p>
+                                      </div>
+                                    </div>
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                     
@@ -1217,50 +2370,22 @@ const MessageItem = memo(({
           );
         }
       } else if (contentType === "citationTree") {
-        // Citation tree completion message
+        // Citation tree completion message - Hidden for now
+        return null;
+      } else {
+        // Regular chat message with markdown (including Zen mode)
+        // Check if message has papersUsed data (from Zen mode)
+        const papers = message.papersUsed || [];
+        
         return (
-          <div className="space-y-4">
+          <PaperContext.Provider value={{ papers }}>
             <AnimatedMarkdown 
               content={message.content}
-              markdownComponents={markdownComponents}
+              markdownComponents={createMarkdownComponents(papers)}
               isVisible={isVisible}
               isNewResponse={isNewResponse}
             />
-            
-            {/* Show tree button if tree data is available */}
-            {message.tree && (
-              <div className="mt-4 flex justify-center">
-                <button
-                  onClick={() => {
-                    // Dispatch event to show citation tree
-                    window.dispatchEvent(new CustomEvent('showCitationTree', {
-                      detail: {
-                        id: message.tree.id,
-                        tree: message.tree,
-                        type: 'tree'
-                      }
-                    }));
-                  }}
-                  className="px-6 py-3 bg-[#B7FF77] text-black rounded-lg hover:bg-[#9BE62A] transition-colors flex items-center gap-2 font-medium"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                  </svg>
-                  View Citation Tree ({message.tree.children?.length || 0} citations)
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      } else {
-        // Regular chat message with markdown
-        return (
-          <AnimatedMarkdown 
-            content={message.content}
-            markdownComponents={markdownComponents}
-            isVisible={isVisible}
-            isNewResponse={isNewResponse}
-          />
+          </PaperContext.Provider>
         );
       }
     };
@@ -1277,19 +2402,28 @@ const MessageItem = memo(({
 
     return (
         <div 
-            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} py-1.5 message relative`}
+            className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} ${isZenMode ? 'py-2' : 'py-1.5'} message relative transition-all duration-500`}
             data-role={message.role}
             data-message-id={message.id}
         >
             <div className={`${
                 message.role === "user" 
-                    ? "inline-block bg-[#282928] text-white rounded-3xl rounded-tr-sm px-4 py-4 max-w-[60%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh] mt-16"
-                    : `bg-[#1B1B1B] rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word
-                       ${message.role === "assistant" ? `transition-all duration-500 ease-in-out 
-                       ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''}`
+                    ? `inline-block text-white rounded-2xl rounded-tr-sm px-5 py-3.5 max-w-[60%] break-words whitespace-pre-wrap overflow-wrap break-word scroll-mt-[30vh] mt-16 transition-all duration-500 ${
+                        isZenMode 
+                          ? 'bg-white/[0.03] border border-white/10 backdrop-blur-sm' 
+                          : 'bg-[#282928]'
+                      }`
+                    : `rounded-xl p-1 pt-8 pb-8 mr-2 max-w-[85%] break-words whitespace-pre-wrap overflow-wrap break-word transition-all duration-500 ${
+                        isZenMode 
+                          ? 'bg-transparent relative pl-6 before:absolute before:left-0 before:top-0 before:bottom-0 before:w-px before:bg-gradient-to-b before:from-lime-500/40 before:via-lime-500/20 before:to-transparent' 
+                          : 'bg-transparent'
+                      } ${
+                        message.role === "assistant" ? `ease-in-out 
+                       ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}` : ''
+                      }`
             }`}>
                 {isCurrentTyping ? (
-                    <div className="prose prose-invert max-w-none">
+                    <div className={`prose prose-invert max-w-none ${isZenMode ? 'prose-headings:text-white/95 prose-p:text-white/85 prose-strong:text-white prose-code:text-lime-400/80 prose-code:bg-white/5 prose-code:px-1 prose-code:py-0.5 prose-code:rounded' : ''}`}>
                         <TypingAnimation
                             text={message.content}
                             isLatest={true}
@@ -1301,10 +2435,10 @@ const MessageItem = memo(({
                         />
                     </div>
                 ) : (
-                    <div className={message.role === "assistant" 
+                    <div className={`${message.role === "assistant" 
                         ? `transition-all duration-700 ease-in-out ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`
                         : ''
-                    }>
+                    } ${isZenMode && message.role === "assistant" ? 'prose prose-invert max-w-none prose-headings:text-white/95 prose-p:text-white/85 prose-strong:text-white prose-code:text-lime-400/80 prose-code:bg-white/5 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10' : ''}`}>
                         {renderMessageContent()}
                     </div>
                 )}

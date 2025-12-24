@@ -15,7 +15,10 @@ const MessageList = ({
   onFeedback, 
   copiedMessageId,
   isGenerating,
-  queryType
+  queryType,
+  isZenMode = false,
+  onRetry,
+  onCancel
 }) => {
   // Removed simulation mode state
   const messagesEndRef = useRef(null);
@@ -151,13 +154,15 @@ const MessageList = ({
   }
 
   return (
-    <div className="w-full pt-4 h-full" ref={containerRef}>
-      <div className="max-w-[800px] mx-auto space-y-2 px-4">
+    <div className={`w-full pt-6 h-full transition-all duration-500 ${isZenMode ? 'bg-gradient-to-b from-transparent via-transparent to-transparent' : ''}`} ref={containerRef}>
+      <div className={`max-w-[800px] mx-auto space-y-3 px-6 relative transition-all duration-500 ${isZenMode ? 'space-y-4' : ''}`}>
         {/* Removed simulation controls */}
 
         {messages.map((message) => {
           const isNew = newMessageIds.has(message.id);
-          console.log('Rendering message:', message.id, 'isNewResponse:', isNew, 'role:', message.role);
+          // Determine zen mode per message based on message.mode property
+          const messageIsZenMode = message.mode === 'zen';
+          console.log('Rendering message:', message.id, 'isNewResponse:', isNew, 'role:', message.role, 'mode:', message.mode, 'isZenMode:', messageIsZenMode);
           return (
             <MessageItem
               key={message.id}
@@ -171,6 +176,9 @@ const MessageList = ({
               isGenerating={isGenerating && currentTypingMessageId === message.id}
               queryType={queryType}
               isNewResponse={isNew}
+              isZenMode={messageIsZenMode}
+              onRetry={onRetry}
+              onCancel={onCancel}
             />
           );
         })}

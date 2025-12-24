@@ -31,7 +31,7 @@ export async function GET() {
     
     // Try multiple models to see which one works
     const modelsToTest = [
-      "gemini-1.5-flash",
+      "gemini-2.5-flash",
       "gemini-1.5-pro",
       "gemini-2.5-pro"
     ];

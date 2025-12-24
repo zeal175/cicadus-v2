@@ -4,12 +4,41 @@ import { getPaperResults, getAdvancedPaperResults } from "@/lib/paper_search/agg
 import { successiveSearch } from "@/lib/paper_search/successiveSearch";
 import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/chatMemoryConfig";
+import { uploadPDFToStorage } from "@/lib/storage";
+import { getCanonicalPaperId } from "@/lib/paperIdResolver";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+
+// Helper function to check if job is cancelled
+async function isJobCancelled(jobId) {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('citation_jobs')
+      .select('status')
+      .eq('id', jobId)
+      .single();
+    
+    if (error || !data) {
+      return false; // If we can't check, assume not cancelled
+    }
+    
+    return data.status === 'cancelled';
+  } catch (error) {
+    console.error(`Error checking job cancellation status for ${jobId}:`, error);
+    return false;
+  }
+}
 
 // Helper function to update job progress
 async function updateJobProgress(jobId, progress, message) {
   try {
+    // Check if job was cancelled before updating progress
+    const cancelled = await isJobCancelled(jobId);
+    if (cancelled) {
+      console.log(`⚠️ Job ${jobId} was cancelled, stopping processing`);
+      throw new Error('Job was cancelled');
+    }
+    
     console.log(`📊 Job ${jobId} progress: ${progress}% - ${message}`);
     
     // Update progress in database (with fallback if columns don't exist)
@@ -51,6 +80,9 @@ async function updateJobProgress(jobId, progress, message) {
       }
     }
   } catch (error) {
+    if (error.message === 'Job was cancelled') {
+      throw error; // Re-throw cancellation errors
+    }
     console.warn(`⚠️ Error updating job progress:`, error.message);
   }
 }
@@ -114,17 +146,25 @@ async function processLargeCitationTree(citationTree, jobId) {
 function sanitizeUnicodeForJSON(obj) {
   if (typeof obj === 'string') {
     return obj
+      // Remove null bytes first (critical - these cause PostgreSQL errors)
+      .replace(/\u0000/g, '')
+      .replace(/\\u0000/g, '')
       // Remove problematic Unicode escape sequences
       .replace(/\\u([0-9a-fA-F]{4})/g, (match, hex) => {
         try {
-          return String.fromCharCode(parseInt(hex, 16));
+          const charCode = parseInt(hex, 16);
+          // Skip null bytes and other problematic control characters
+          if (charCode === 0 || (charCode >= 1 && charCode <= 31 && charCode !== 9 && charCode !== 10 && charCode !== 13)) {
+            return '';
+          }
+          return String.fromCharCode(charCode);
         } catch {
           return '';
         }
       })
       // Replace problematic mathematical symbols with safe alternatives
       .replace(/[∞∈∆∇∑∏∫≤≥≈≠⊗⊕⟨⟩]/g, ' ')
-      // Replace other problematic Unicode with spaces
+      // Remove control characters (including null bytes again for safety)
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ')
       // Clean up multiple spaces
       .replace(/\s+/g, ' ')
@@ -139,6 +179,23 @@ function sanitizeUnicodeForJSON(obj) {
     return sanitized;
   }
   return obj;
+}
+
+// Helper function to sanitize strings for API prompts (removes problematic Unicode characters)
+function sanitizeStringForPrompt(str) {
+  if (!str || typeof str !== 'string') {
+    return str || '';
+  }
+  return str
+    // Remove null bytes first (critical - these cause API failures)
+    .replace(/\u0000/g, '')
+    .replace(/\\u0000/g, '')
+    // Remove control characters (but preserve newlines, tabs, and carriage returns)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ')
+    // Normalize whitespace (preserve intentional line breaks)
+    .replace(/[ \t]+/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim();
 }
 
 // Use service role client for background processing
@@ -224,6 +281,12 @@ async function processResearchJobInBackground(jobId, title) {
   console.log(`📊 Processing research job ${jobId} - Started at ${new Date().toISOString()}`);
 
   try {
+    // Check if job was cancelled before starting
+    if (await isJobCancelled(jobId)) {
+      console.log(`⚠️ Job ${jobId} was cancelled before processing started`);
+      return;
+    }
+    
     console.log(`🔍 Researching papers for "${title}" using successive search`);
     
     // Always use comprehensive successive search for maximum coverage
@@ -351,36 +414,258 @@ async function processResearchJobInBackground(jobId, title) {
     // Add AI-powered relevance scores to papers
     const papersWithScores = await calculateRelevanceScores(deduplicatedPapers, title, jobId);
     
-    // Sort papers by relevance score (highest first)
-    papersWithScores.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
+    // Apply quality ranking (down-rank low-quality, don't filter)
+    console.log(`⭐ Applying quality ranking and confidence labeling...`);
+    const { rankPapersByQuality, rankPapersByQualityWithConfidence } = await import('@/lib/researchQualityFilter');
+    
+    // Down-rank low-quality papers but keep them (mark with confidence labels)
+    const papersWithConfidence = rankPapersByQualityWithConfidence(papersWithScores);
+    console.log(`⭐ Quality confidence labeling: ${papersWithConfidence.length} papers (all kept, low-quality down-ranked)`);
+    
+    // Rank papers by quality (low-quality will be at bottom) - but we'll sort by relevance for display
+    const rankedPapers = rankPapersByQuality(papersWithConfidence, title);
+    console.log(`⭐ Papers ranked by quality and relevance`);
+    
+    // Sort papers by RELEVANCE first (primary), then RECENT YEAR (secondary)
+    // This ensures the most relevant AND most recent papers are prioritized
+    const sortedByRelevance = [...rankedPapers].sort((a, b) => {
+      // Primary: Relevance score (most relevant first)
+      const relevanceA = a.relevanceScore || 0;
+      const relevanceB = b.relevanceScore || 0;
+      if (Math.abs(relevanceB - relevanceA) > 0.05) { // 5% threshold for relevance
+        return relevanceB - relevanceA;
+      }
+      
+      // Secondary: Year (most recent first) - prioritize recent publications
+      const yearA = a.year || 0;
+      const yearB = b.year || 0;
+      if (yearB !== yearA) {
+        return yearB - yearA; // Most recent first
+      }
+      
+      // Tertiary: Quality score (if relevance and year are similar)
+      const qualityA = a.qualityMetrics?.qualityScore || 0;
+      const qualityB = b.qualityMetrics?.qualityScore || 0;
+      return qualityB - qualityA;
+    });
+    
+    // Use sortedByRelevance for all operations
+    const sortedForExtraction = sortedByRelevance;
+
+    // Extract full text from top 15 most recent papers for excerpts and summary
+    console.log(`📄 Extracting full text from top 15 papers (by recency) for excerpts and summary...`);
+    await updateJobProgress(jobId, 92, 'Extracting full text from top papers...');
+    
+    const top15PapersForExtraction = sortedForExtraction.slice(0, 15);
+    const papersWithFullText = await extractFullTextFromTopPapers(
+      top15PapersForExtraction,
+      15, // Extract from top 15 papers
+      35000 // 35 seconds max for extraction
+    );
+
+    // Extract excerpts from parsed PDF text for top 15 papers
+    console.log(`📝 Extracting excerpts from parsed PDF text for top 15 papers...`);
+    const { extractRelevantExcerpt } = await import('@/lib/zenModeRAGService');
+    
+    const papersWithExcerpts = await Promise.all(
+      papersWithFullText.map(async (paper) => {
+        let excerpt = null;
+        
+        // Prioritize full text from parsed PDF for excerpts
+        if (paper.fullText && paper.hasFullText) {
+          console.log(`📄 [EXCERPT] Extracting excerpt from parsed PDF text for: "${paper.title}"`);
+          // Extract relevant excerpt from the actual parsed PDF text
+          let rawExcerpt = extractRelevantExcerpt(paper.fullText, title, 500);
+          // Clean excerpt to remove problematic Unicode characters
+          if (rawExcerpt) {
+            excerpt = rawExcerpt
+              .replace(/\u0000/g, '') // Remove null bytes
+              .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ') // Remove control characters
+              .replace(/\s+/g, ' ')
+              .trim();
+          }
+          console.log(`✅ [EXCERPT] Extracted ${excerpt?.length || 0} characters from PDF text`);
+        } else if (paper.abstract && paper.abstract.length > 100) {
+          // Fallback to abstract if full text extraction failed
+          console.log(`📄 [EXCERPT] Using abstract for excerpt (PDF extraction failed): "${paper.title}"`);
+          let rawExcerpt = extractRelevantExcerpt(paper.abstract, title, 500);
+          // Sanitize excerpt to remove problematic Unicode characters (same as PDF text excerpts)
+          if (rawExcerpt) {
+            excerpt = sanitizeStringForPrompt(rawExcerpt);
+          }
+        } else if (paper.abstract) {
+          // If abstract is short, use it as-is but sanitize it
+          excerpt = sanitizeStringForPrompt(paper.abstract);
+        }
+        
+        // Determine full-text extraction status
+        let extractionStatus = 'abstract-only';
+        if (paper.fullText && paper.hasFullText) {
+          extractionStatus = 'full-text';
+        } else if (paper.fullText && !paper.hasFullText) {
+          extractionStatus = 'partial';
+        }
+        
+        return {
+          ...paper,
+          excerpt: excerpt || null,
+          excerptSource: paper.hasFullText ? 'pdf_text' : (paper.abstract ? 'abstract' : 'none'),
+          extractionStatus: extractionStatus // Track extraction status for UI
+        };
+      })
+    );
+
+    // For remaining papers (beyond top 15), extract excerpts from abstracts only
+    const remainingPapers = sortedForExtraction.slice(15);
+    const remainingPapersWithExcerpts = await Promise.all(
+      remainingPapers.slice(0, 12).map(async (paper) => {
+        // Use abstract for excerpt (no full text extraction for these)
+        let excerpt = null;
+        if (paper.abstract && paper.abstract.length > 100) {
+          let rawExcerpt = extractRelevantExcerpt(paper.abstract, title, 500);
+          // Sanitize excerpt to remove problematic Unicode characters
+          if (rawExcerpt) {
+            excerpt = sanitizeStringForPrompt(rawExcerpt);
+          }
+        } else if (paper.abstract) {
+          // If abstract is short, use it as-is but sanitize it
+          excerpt = sanitizeStringForPrompt(paper.abstract);
+        }
+        
+        return {
+          ...paper,
+          excerpt: excerpt || null,
+          excerptSource: paper.abstract ? 'abstract' : 'none',
+          extractionStatus: 'abstract-only' // Remaining papers only have abstracts
+        };
+      })
+    );
+    
+    // Combine papers: top 15 with PDF text excerpts, then remaining with abstract excerpts
+    // Keep all papers but prioritize top 30 by relevance for analysis
+    const allPapersWithExcerpts = [
+      ...papersWithExcerpts,
+      ...remainingPapersWithExcerpts,
+      ...sortedForExtraction.slice(27).map(p => ({ 
+        ...p, 
+        excerpt: null,
+        excerptSource: 'none'
+      }))
+    ];
+    
+    // Get top 30 papers by relevance for gap analysis and literature review
+    // These are already sorted by relevance (most relevant first)
+    const top30ByRelevance = sortedByRelevance.slice(0, 30);
+
+    // Log excerpt statistics
+    const pdfExcerpts = allPapersWithExcerpts.filter(p => p.excerptSource === 'pdf_text').length;
+    const abstractExcerpts = allPapersWithExcerpts.filter(p => p.excerptSource === 'abstract').length;
+    console.log(`📊 Excerpt extraction summary: ${pdfExcerpts} from PDF text, ${abstractExcerpts} from abstracts`);
+
+    // Update progress for gap analysis
+    await updateJobProgress(jobId, 95, 'Analyzing research gaps...');
+    
+    // Generate gap analysis using top 30 papers by relevance (focused on user query)
+    console.log(`🔍 Analyzing research gaps for "${title}" using top 30 papers by relevance...`);
+    const { analyzeResearchGaps, generateFollowUpQuestions } = await import('@/lib/researchGapAnalysis');
+    const gapAnalysis = await analyzeResearchGaps(top30ByRelevance, title);
+    console.log(`✅ Gap analysis complete: ${gapAnalysis.gaps?.length || 0} gaps identified`);
 
     // Update progress for summary generation
-    await updateJobProgress(jobId, 100, 'Generating enhanced summary...');
+    await updateJobProgress(jobId, 98, 'Generating literature review summary...');
 
-    // Generate enhanced summary using AI
-    const enhancedSummary = await generateEnhancedSummary(title, papersWithScores, searchMetadata);
+    // Generate enhanced summary using top 30 papers by relevance (focused on user query)
+    console.log(`📝 Generating literature review summary for "${title}" with top 30 papers by relevance`);
+    const { generateEnhancedSummaryWithGaps } = await import('@/lib/researchSummaryService');
+    
+    let enhancedSummary;
+    let followUpQuestions = [];
+    try {
+      // Use new literature review service with gap analysis - focus on top 30 by relevance
+      enhancedSummary = await generateEnhancedSummaryWithGaps(title, top30ByRelevance, searchMetadata);
+      console.log(`✅ Literature review summary generated with gaps`);
+    } catch (error) {
+      console.error('Error generating literature review summary, falling back to original:', error);
+      // Fallback to original summary generation
+      enhancedSummary = await generateEnhancedSummary(title, top30ByRelevance, searchMetadata);
+      // Add gap analysis to fallback summary
+      enhancedSummary.researchGaps = gapAnalysis.gaps || [];
+      enhancedSummary.unexploredAreas = gapAnalysis.unexploredAreas || [];
+      enhancedSummary.opportunities = gapAnalysis.opportunities || [];
+      enhancedSummary.followUpQuestions = followUpQuestions || [];
+    }
+    console.log(`✅ Enhanced summary generated:`, {
+      hasTitle: !!enhancedSummary.title,
+      hasPrelude: !!enhancedSummary.prelude,
+      hasKeyFindings: !!enhancedSummary.keyFindings,
+      hasConclusion: !!enhancedSummary.conclusion
+    });
 
-    // Save research results with enhanced metadata
+    // Ensure enhanced summary is always present
+    if (!enhancedSummary || !enhancedSummary.title) {
+      console.warn(`⚠️ Enhanced summary missing or incomplete for job ${jobId}, ensuring fallback is provided`);
+      // The enhancedSummary should already have fallback from generateEnhancedSummary function
+    }
+
+    // Generate follow-up questions using top 30 by relevance
+    console.log(`💡 Generating follow-up research questions...`);
+    followUpQuestions = await generateFollowUpQuestions(title, top30ByRelevance, gapAnalysis, enhancedSummary);
+    
+    // Update progress to 100%
+    await updateJobProgress(jobId, 100, 'Finalizing research results...');
+
+    // Save research results with enhanced metadata (including excerpts, quality metrics, gaps)
+    // Papers are sorted by relevance (most relevant first) for display
     const finalResult = {
-      papers: papersWithScores,
+      papers: sortedByRelevance, // All papers sorted by relevance (most relevant first)
       query: title,
       processingTime: Date.now() - startTime,
       completedAt: new Date().toISOString(),
       searchMetadata,
-      enhancedSummary,
+      enhancedSummary: {
+        ...enhancedSummary,
+        // Include fact-based gap analysis (no AI judgment, just organized facts)
+        gapAnalysis: gapAnalysis || {
+          explicitFutureResearch: [],
+          comparisonTables: { methodologies: [], demographics: [], findings: [], contexts: [] },
+          contradictions: [],
+          summary: ''
+        },
+        gapAnalysisSummary: gapAnalysis?.summary || '',
+        followUpQuestions: enhancedSummary.followUpQuestions || followUpQuestions || []
+      },
       metadata: {
-        paperCount: papersWithScores.length,
-        sources: [...new Set(papersWithScores.map(p => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
+        paperCount: allPapersWithExcerpts.length,
+        sources: [...new Set(allPapersWithExcerpts.map(p => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
         searchType: searchMetadata.searchType,
+        qualityMetrics: {
+          averageQualityScore: allPapersWithExcerpts.length > 0 
+            ? allPapersWithExcerpts.reduce((sum, p) => sum + (p.qualityMetrics?.qualityScore || 0), 0) / allPapersWithExcerpts.length
+            : 0,
+          highQualityPapers: allPapersWithExcerpts.filter(p => (p.qualityMetrics?.qualityScore || 0) >= 0.7).length
+        },
         ...(searchMetadata.insights && { insights: searchMetadata.insights })
       }
     };
+
+    console.log(`📊 Final result structure for job ${jobId}:`, {
+      paperCount: finalResult.papers.length,
+      hasEnhancedSummary: !!finalResult.enhancedSummary,
+      hasTitle: !!finalResult.enhancedSummary?.title,
+      hasKeyFindings: !!finalResult.enhancedSummary?.keyFindings,
+      searchType: finalResult.searchMetadata?.searchType
+    });
+
+    // Sanitize the final result to remove problematic Unicode characters before saving
+    console.log(`🧹 Sanitizing research results to remove problematic Unicode characters...`);
+    const sanitizedResult = sanitizeUnicodeForJSON(finalResult);
+    console.log(`✅ Research results sanitized successfully`);
 
     const { error: finalUpdateError } = await supabaseAdmin
       .from('citation_jobs')
       .update({
         status: 'complete',
-        result_json: finalResult
+        result_json: sanitizedResult
       })
       .eq('id', jobId);
 
@@ -392,42 +677,391 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`🎉 Research job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
 
   } catch (error) {
+    // Check if error is due to cancellation
+    if (error.message === 'Job was cancelled') {
+      console.log(`✅ Job ${jobId} cancellation handled gracefully`);
+      return; // Don't mark as error, just stop processing
+    }
+    
     console.error(`❌ Research job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }
 }
 
 /**
- * Generate enhanced summary using AI
+ * Extract full text from PDF URL for a paper
+ * @param {Object} paper - Paper object with url, arxivId, or doi
+ * @returns {Promise<string|null>} - Extracted full text or null if extraction fails
+ */
+async function extractFullTextFromPaper(paper) {
+  const extractionStartTime = Date.now();
+  const paperTitle = paper.title || 'Unknown';
+  const paperYear = paper.year || 'Unknown';
+  
+  try {
+    console.log(`📄 [FULL TEXT EXTRACTION] Starting extraction for: "${paperTitle}" (${paperYear})`);
+    
+    let pdfUrl = null;
+    let urlSource = 'none';
+    
+    // Determine PDF URL from paper data
+    if (paper.url && paper.url.includes('arxiv.org')) {
+      // Extract arXiv ID and construct PDF URL
+      const arxivMatch = paper.url.match(/arxiv\.org(?:\/abs|\/pdf)?\/(\d{4}\.\d{4,5}(?:v\d+)?)/i);
+      if (arxivMatch) {
+        pdfUrl = `https://arxiv.org/pdf/${arxivMatch[1]}.pdf`;
+        urlSource = 'arxiv_url';
+        console.log(`🔗 [FULL TEXT EXTRACTION] Found arXiv URL from paper.url: ${pdfUrl}`);
+      } else if (paper.arxivId) {
+        pdfUrl = `https://arxiv.org/pdf/${paper.arxivId}.pdf`;
+        urlSource = 'arxiv_id';
+        console.log(`🔗 [FULL TEXT EXTRACTION] Using arxivId: ${pdfUrl}`);
+      }
+    } else if (paper.arxivId) {
+      pdfUrl = `https://arxiv.org/pdf/${paper.arxivId}.pdf`;
+      urlSource = 'arxiv_id_direct';
+      console.log(`🔗 [FULL TEXT EXTRACTION] Using direct arxivId: ${pdfUrl}`);
+    } else if (paper.links?.urls) {
+      // Check for PDF URLs in links
+      const pdfLink = paper.links.urls.find(url => url.includes('.pdf'));
+      if (pdfLink) {
+        pdfUrl = pdfLink;
+        urlSource = 'links_urls';
+        console.log(`🔗 [FULL TEXT EXTRACTION] Found PDF URL in links: ${pdfUrl}`);
+      }
+    }
+    
+    if (!pdfUrl) {
+      console.log(`⚠️ [FULL TEXT EXTRACTION] No PDF URL found for "${paperTitle}" - skipping full text extraction`);
+      console.log(`   [FULL TEXT EXTRACTION] Available data:`, {
+        hasUrl: !!paper.url,
+        hasArxivId: !!paper.arxivId,
+        hasLinks: !!paper.links,
+        url: paper.url,
+        arxivId: paper.arxivId
+      });
+      return null;
+    }
+    
+    console.log(`📥 [FULL TEXT EXTRACTION] Downloading PDF from: ${pdfUrl} (source: ${urlSource})`);
+    const downloadStartTime = Date.now();
+    
+    // Download and extract text from PDF
+    const pdfResponse = await fetch(pdfUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      },
+      signal: AbortSignal.timeout(15000) // 15 second timeout
+    });
+    
+    const downloadTime = Date.now() - downloadStartTime;
+    
+    if (!pdfResponse.ok) {
+      console.warn(`⚠️ [FULL TEXT EXTRACTION] Failed to download PDF (${pdfResponse.status} ${pdfResponse.statusText}) in ${downloadTime}ms`);
+      return null;
+    }
+    
+    console.log(`✅ [FULL TEXT EXTRACTION] PDF downloaded successfully in ${downloadTime}ms`);
+    
+    const parseStartTime = Date.now();
+    const pdfBuffer = Buffer.from(await pdfResponse.arrayBuffer());
+    console.log(`📦 [FULL TEXT EXTRACTION] PDF buffer size: ${pdfBuffer.length} bytes`);
+    
+    // Use pdf-parse for text extraction (same as paperContentService)
+    const pdf = (await import('pdf-parse/lib/pdf-parse.js')).default;
+    const data = await pdf(pdfBuffer);
+    const parseTime = Date.now() - parseStartTime;
+    
+    console.log(`📝 [FULL TEXT EXTRACTION] PDF parsed in ${parseTime}ms (${data.numpages} pages)`);
+    
+    // Clean extracted text and remove problematic Unicode characters
+    let extractedText = data.text
+      // Remove null bytes and control characters first (critical for database storage)
+      .replace(/\u0000/g, '') // Remove null bytes
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ') // Remove control characters
+      // Normalize whitespace
+      .replace(/\s+/g, ' ')
+      .replace(/\n\s*\n/g, '\n')
+      // Remove problematic Unicode escape sequences
+      .replace(/\\u0000/g, '') // Remove escaped null bytes
+      .trim();
+    
+    if (extractedText.length < 100) {
+      console.warn(`⚠️ [FULL TEXT EXTRACTION] Extracted text too short: ${extractedText.length} characters (minimum: 100)`);
+      return null;
+    }
+    
+    const totalTime = Date.now() - extractionStartTime;
+    console.log(`✅ [FULL TEXT EXTRACTION] Successfully extracted ${extractedText.length} characters from "${paperTitle}" in ${totalTime}ms`);
+    console.log(`   [FULL TEXT EXTRACTION] Breakdown: download=${downloadTime}ms, parse=${parseTime}ms, total=${totalTime}ms`);
+    
+    return extractedText;
+    
+  } catch (error) {
+    const totalTime = Date.now() - extractionStartTime;
+    console.error(`❌ [FULL TEXT EXTRACTION] Error extracting full text from "${paperTitle}" after ${totalTime}ms:`, {
+      error: error.message,
+      errorType: error.constructor.name,
+      stack: error.stack?.split('\n')[0]
+    });
+    return null;
+  }
+}
+
+/**
+ * Extract full text from multiple papers with time-based adaptation
+ * @param {Array} papers - Array of papers sorted by recency
+ * @param {number} maxPapers - Maximum number of papers to process (default: 6)
+ * @param {number} maxTimeMs - Maximum time to spend on extraction in milliseconds (default: 30000)
+ * @returns {Promise<Array>} - Array of papers with fullText property added
+ */
+async function extractFullTextFromTopPapers(papers, maxPapers = 6, maxTimeMs = 30000) {
+  const startTime = Date.now();
+  const papersWithFullText = [];
+  
+  console.log(`🚀 [HYBRID EXTRACTION] Starting hybrid full text extraction process`);
+  console.log(`   [HYBRID EXTRACTION] Input: ${papers.length} total papers`);
+  console.log(`   [HYBRID EXTRACTION] Configuration: maxPapers=${maxPapers}, maxTime=${maxTimeMs}ms`);
+  
+  // Sort papers by year (most recent first), then by relevance score
+  const sortedPapers = [...papers].sort((a, b) => {
+    const yearA = a.year || 0;
+    const yearB = b.year || 0;
+    if (yearB !== yearA) {
+      return yearB - yearA; // Most recent first
+    }
+    return (b.relevanceScore || 0) - (a.relevanceScore || 0); // Then by relevance
+  });
+  
+  // Log sorting results
+  console.log(`📊 [HYBRID EXTRACTION] Papers sorted by recency and relevance:`);
+  sortedPapers.slice(0, maxPapers).forEach((p, i) => {
+    console.log(`   ${i + 1}. "${p.title}" (${p.year || 'Unknown'}) - Score: ${Math.round((p.relevanceScore || 0) * 100)}%`);
+  });
+  
+  // Process top papers up to maxPapers or until time limit
+  const papersToProcess = sortedPapers.slice(0, maxPapers);
+  
+  console.log(`📚 [HYBRID EXTRACTION] Processing top ${papersToProcess.length} papers for full text extraction`);
+  
+  for (let i = 0; i < papersToProcess.length; i++) {
+    const paper = papersToProcess[i];
+    const elapsedTime = Date.now() - startTime;
+    const remainingTime = maxTimeMs - elapsedTime;
+    
+    console.log(`\n📄 [HYBRID EXTRACTION] Processing paper ${i + 1}/${papersToProcess.length}: "${paper.title}"`);
+    console.log(`   [HYBRID EXTRACTION] Elapsed: ${elapsedTime}ms, Remaining: ${remainingTime}ms`);
+    
+    // Check if we've exceeded time limit
+    if (elapsedTime > maxTimeMs) {
+      console.log(`⏱️ [HYBRID EXTRACTION] Time limit reached (${elapsedTime}ms > ${maxTimeMs}ms), stopping extraction`);
+      console.log(`   [HYBRID EXTRACTION] Processed ${i}/${papersToProcess.length} papers before time limit`);
+      break;
+    }
+    
+    // Check if paper already has fullText extracted - skip re-extraction to avoid losing valid content
+    if (paper.fullText && paper.hasFullText) {
+      console.log(`✅ [HYBRID EXTRACTION] Paper ${i + 1} already has fullText (${paper.fullText.length} chars), skipping extraction`);
+      papersWithFullText.push({
+        ...paper,
+        // Preserve existing fullText and hasFullText
+        fullText: paper.fullText,
+        hasFullText: true
+      });
+      continue;
+    }
+    
+    const paperExtractionStart = Date.now();
+    
+    // Extract full text only if not already extracted
+    const fullText = await extractFullTextFromPaper(paper);
+    
+    const paperExtractionTime = Date.now() - paperExtractionStart;
+    
+    papersWithFullText.push({
+      ...paper,
+      fullText: fullText || null,
+      hasFullText: !!fullText
+    });
+    
+    if (fullText) {
+      console.log(`✅ [HYBRID EXTRACTION] Paper ${i + 1} completed successfully in ${paperExtractionTime}ms`);
+    } else {
+      console.log(`⚠️ [HYBRID EXTRACTION] Paper ${i + 1} extraction failed in ${paperExtractionTime}ms`);
+    }
+    
+    // Small delay between extractions to avoid overwhelming the system
+    if (i < papersToProcess.length - 1) {
+      console.log(`   [HYBRID EXTRACTION] Waiting 500ms before next extraction...`);
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  
+  const totalTime = Date.now() - startTime;
+  const successCount = papersWithFullText.filter(p => p.hasFullText).length;
+  const failureCount = papersWithFullText.length - successCount;
+  
+  console.log(`\n📊 [HYBRID EXTRACTION] Extraction Summary:`);
+  console.log(`   ✅ Success: ${successCount}/${papersWithFullText.length} papers`);
+  console.log(`   ❌ Failed: ${failureCount}/${papersWithFullText.length} papers`);
+  console.log(`   ⏱️ Total time: ${totalTime}ms (${(totalTime / 1000).toFixed(2)}s)`);
+  console.log(`   📈 Success rate: ${Math.round((successCount / papersWithFullText.length) * 100)}%`);
+  
+  if (successCount > 0) {
+    const avgTextLength = papersWithFullText
+      .filter(p => p.hasFullText)
+      .reduce((sum, p) => sum + (p.fullText?.length || 0), 0) / successCount;
+    console.log(`   📝 Average extracted text length: ${Math.round(avgTextLength)} characters`);
+  }
+  
+  return papersWithFullText;
+}
+
+/**
+ * Generate enhanced summary using AI with hybrid full text extraction
  */
 async function generateEnhancedSummary(query, papers, searchMetadata) {
+  const summaryStartTime = Date.now();
+  
   try {
     // Initialize GoogleGenerativeAI
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
     
-    // Prioritize recent papers (2020+) for better relevance
-    const recentPapers = papers.filter(p => p.year && p.year >= 2020).slice(0, 6);
-    const otherPapers = papers.filter(p => !p.year || p.year < 2020).slice(0, 2);
-    const topPapers = [...recentPapers, ...otherPapers].slice(0, 8);
-    const sources = [...new Set(papers.map(p => p.source || 'unknown'))];
+    // Extract full text from top 15 most recent papers (for literature review)
+    // These papers will have their parsed PDF text used in the summary
+    const maxFullTextPapers = 15;
+    const maxExtractionTime = 35000; // 35 seconds max for extraction
     
-    let prompt = `Based on this research query: "${query}"
+    console.log(`\n🔍 [SUMMARY GENERATION] Starting hybrid full text extraction for research query: "${query}"`);
+    console.log(`   [SUMMARY GENERATION] Total papers available: ${papers.length}`);
+    console.log(`   [SUMMARY GENERATION] Extraction config: maxPapers=${maxFullTextPapers}, maxTime=${maxExtractionTime}ms`);
+    
+    // Check if papers already have fullText extracted (to avoid redundant extraction)
+    const sortedTopPapers = [...papers]
+      .sort((a, b) => {
+        const yearA = a.year || 0;
+        const yearB = b.year || 0;
+        if (yearB !== yearA) return yearB - yearA;
+        return (b.relevanceScore || 0) - (a.relevanceScore || 0);
+      })
+      .slice(0, maxFullTextPapers);
+    
+    const alreadyExtractedCount = sortedTopPapers.filter(p => p.fullText && p.hasFullText).length;
+    console.log(`   [SUMMARY GENERATION] Papers with existing fullText: ${alreadyExtractedCount}/${sortedTopPapers.length}`);
+    
+    const extractionStartTime = Date.now();
+    // extractFullTextFromTopPapers will skip re-extraction for papers that already have fullText
+    const papersWithFullText = await extractFullTextFromTopPapers(
+      papers, 
+      maxFullTextPapers, 
+      maxExtractionTime
+    );
+    const extractionTime = Date.now() - extractionStartTime;
+    
+    // Separate papers with and without full text
+    const papersWithText = papersWithFullText.filter(p => p.hasFullText);
+    const papersWithoutText = papersWithFullText.filter(p => !p.hasFullText);
+    
+    console.log(`\n📋 [SUMMARY GENERATION] Papers categorized:`);
+    console.log(`   ✅ With full text: ${papersWithText.length} papers`);
+    console.log(`   📄 With abstracts only: ${papersWithoutText.length} papers`);
+    
+    // Get additional papers that weren't processed for full text (for abstracts only)
+    const sortedAllPapers = [...papers].sort((a, b) => {
+      const yearA = a.year || 0;
+      const yearB = b.year || 0;
+      if (yearB !== yearA) return yearB - yearA;
+      return (b.relevanceScore || 0) - (a.relevanceScore || 0);
+    });
+    
+    const additionalPapers = sortedAllPapers
+      .slice(maxFullTextPapers)
+      .slice(0, 4); // Add 4 more papers with abstracts only
+    
+    console.log(`   📚 Additional papers (abstracts only): ${additionalPapers.length} papers`);
+    
+    const sources = [...new Set(papers.map(p => sanitizeStringForPrompt(p.source || 'unknown')))];
+    console.log(`   🔗 Sources: ${sources.join(', ')}`);
+    
+    // Build prompt with hybrid approach: full text for top 8 recent papers, abstracts for others
+    // Sanitize query to prevent any potential issues with user input
+    const sanitizedQuery = sanitizeStringForPrompt(query);
+    let prompt = `Based on this research query: "${sanitizedQuery}"
 
 Found ${papers.length} papers from ${sources.join(', ')} sources (prioritizing recent evidence from 2020+):
 
-Top papers with abstracts:
-${topPapers.map((p, i) => `${i+1}. ${p.title} (${p.year}) - ${p.source || 'unknown'}
-   Authors: ${p.author || p.authors?.join(', ') || 'Unknown'}
-   Abstract: ${p.abstract ? p.abstract.substring(0, 300) + '...' : 'No abstract available'}
-   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`).join('\n\n')}`;
+**Top 15 Recent Papers with Full PDF Text Extracted** (${papersWithText.length} papers):
+These papers have been parsed from their PDFs and contain the actual full text content. Use this parsed text as the primary source for your literature review, as it contains detailed methodology, results, and findings not fully captured in abstracts.
+
+${papersWithText.map((p, i) => {
+  // Use the actual parsed PDF text - show more context for better literature review
+  const fullTextExcerpt = p.fullText 
+    ? p.fullText.substring(0, 3000) + (p.fullText.length > 3000 ? '...' : '')
+    : 'Full text extraction failed';
+  
+  // Include the excerpt that was extracted from the parsed text (for reference)
+  const excerptNote = p.excerpt && p.excerptSource === 'pdf_text' 
+    ? `\n   [Relevant Excerpt from Parsed Text]: ${sanitizeStringForPrompt(p.excerpt).substring(0, 500)}...`
+    : '';
+  
+  // Sanitize all string fields from external APIs before including in prompt
+  const sanitizedTitle = sanitizeStringForPrompt(p.title);
+  const sanitizedSource = sanitizeStringForPrompt(p.source || 'unknown');
+  const sanitizedAuthor = p.author 
+    ? sanitizeStringForPrompt(p.author)
+    : p.authors?.map(a => sanitizeStringForPrompt(a)).join(', ') || 'Unknown';
+  const sanitizedAbstract = p.abstract 
+    ? sanitizeStringForPrompt(p.abstract).substring(0, 400) + '...'
+    : 'No abstract available';
+  
+  return `${i+1}. ${sanitizedTitle} (${p.year || 'Unknown'}) - ${sanitizedSource}
+   Authors: ${sanitizedAuthor}
+   Abstract: ${sanitizedAbstract}
+   Full PDF Text (first 3000 chars from parsed PDF): ${fullTextExcerpt}${excerptNote}
+   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`;
+}).join('\n\n')}`;
+
+    // Add papers without full text (but with abstracts)
+    if (papersWithoutText.length > 0 || additionalPapers.length > 0) {
+      const papersForAbstracts = [...papersWithoutText, ...additionalPapers].slice(0, 6);
+      prompt += `\n\n**Additional Papers with Abstracts Only** (${papersForAbstracts.length} papers):
+${papersForAbstracts.map((p, i) => {
+        // Sanitize all string fields from external APIs before including in prompt
+        const sanitizedTitle = sanitizeStringForPrompt(p.title);
+        const sanitizedSource = sanitizeStringForPrompt(p.source || 'unknown');
+        const sanitizedAuthor = p.author 
+          ? sanitizeStringForPrompt(p.author)
+          : p.authors?.map(a => sanitizeStringForPrompt(a)).join(', ') || 'Unknown';
+        const sanitizedAbstract = p.abstract 
+          ? sanitizeStringForPrompt(p.abstract).substring(0, 500) + '...'
+          : 'No abstract available';
+        
+        return `${i+1}. ${sanitizedTitle} (${p.year || 'Unknown'}) - ${sanitizedSource}
+   Authors: ${sanitizedAuthor}
+   Abstract: ${sanitizedAbstract}
+   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`;
+      }).join('\n\n')}`;
+    }
 
     if (searchMetadata.searchType === 'successive') {
       prompt += `\n\nSearch evolution:
-${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.length} papers - ${h.summary}`).join('\n')}`;
+${searchMetadata.searchHistory.map(h => {
+        const sanitizedSummary = sanitizeStringForPrompt(h.summary || '');
+        return `Iteration ${h.iteration}: ${h.results.length} papers - ${sanitizedSummary}`;
+      }).join('\n')}`;
     }
 
-    prompt += `\n\nGenerate a comprehensive research summary that follows Cicadus core principles: clarity, explanation, and user value. The summary should help users understand WHY this research matters and HOW it connects to their needs.
+    prompt += `\n\n**CRITICAL INSTRUCTIONS FOR LITERATURE REVIEW**:
+- The top 15 papers above have been parsed from their actual PDF files. The "Full PDF Text" shown is the REAL extracted text from the PDF documents.
+- You MUST use the actual parsed PDF text as your primary source for the literature review, NOT just the abstracts.
+- Quote directly from the parsed PDF text when discussing methodology, results, findings, and conclusions.
+- The excerpts shown are extracted from the parsed PDF text and highlight the most relevant sections.
+- For these top 15 papers, the parsed PDF text is the authoritative source - it contains the complete paper content.
+- When citing these papers, reference specific sections, methodologies, or findings from the parsed PDF text.
+- The abstracts are provided for context, but the parsed PDF text should take precedence for detailed analysis.
+
+Generate a comprehensive research summary that follows Cicadus core principles: clarity, explanation, and user value. The summary should help users understand WHY this research matters and HOW it connects to their needs.
 
 **CICADUS CORE PRINCIPLES FOR THIS SUMMARY**:
 - Explain WHY this research exists and what problems it solves
@@ -447,30 +1081,156 @@ ${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.l
 
 [PRELUDE - 2-3 sentences that explain the research landscape in accessible terms, why this topic matters, and what we discovered. End with superscript references like ¹ ² ³]
 
-**What We Found** (explain the key discoveries in clear, accessible language):
+## What We Found
+
+(explain the key discoveries in clear, accessible language):
 
 1. **[Main Category 1 - Use clear, descriptive names]**:
+
 [Explain the finding in plain language, then provide technical details. Show WHY this matters and HOW it works. Include specific data points and end with superscript references like ¹ ² ³. Avoid buzzword overload - use clear, specific language instead of abstract terms like "ubiquitous computing" or "network-centric systems"]
+
 [Another finding explained clearly with context and implications, ending with superscript references]
 
 2. **[Main Category 2 - Use clear, descriptive names]**:
+
 [Explain the approach/mechanism in accessible terms, then dive into technical details. Show the practical significance and end with superscript references]
+
 [Another mechanism explained with real-world context and supporting evidence, ending with superscript references]
 
 3. **[Main Category 3 - Use clear, descriptive names]**:
+
 [Explain comparisons/analysis in clear terms, showing what this means for the field. Include specific data and end with superscript references]
+
 [Explain theoretical implications in accessible language, showing how this advances understanding, ending with superscript references]
 
-4. **[Challenges & Limitations - Be honest and helpful]**:
-[Explain challenges in clear terms, showing what researchers are working to solve. Include specific examples and end with superscript references]
-[Explain limitations honestly, showing what this means for practical applications, ending with superscript references]
+## Challenges & Limitations
 
-5. **[Future Directions - Show the path forward]**:
-[Explain specific, actionable future directions with concrete examples (e.g., "lightweight generative models for edge IoT" or "green AIoT architectures for sustainability"). Avoid generic phrases like "ongoing research into robust algorithms." End with superscript references]
-[Explain methodological improvements with specific technical recommendations and clear next steps, ending with superscript references]
+(be honest and concise):
 
-**Why This Matters** (conclusion that explains the bigger picture):
-[Explain the overall significance in accessible terms. Show how these findings advance the field, what problems they solve, and what this means for future research. Help users understand the value and implications.]
+**MARKDOWN MARKER REFERENCE - USE THESE EXACT MARKERS WITH MANDATORY LINE BREAKS:**
+
+The following markers MUST be followed by a newline character. These markers are used to parse and format your output:
+
+**MARKER: ## (Double Hash - Section Heading)**
+- **Usage:** ## Section Name
+- **Line Break Rule:** MUST be on its own line with a line break BEFORE it. If there's a word with "##" in front of it, that's a subtopic/section heading and MUST have a line break before the "##". Then followed by a blank line after the heading.
+- **Example:**
+## Challenges & Limitations
+
+- **WRONG:** ## Challenges & Limitations- **Item:** (no line break after ##)
+- **WRONG:** Previous text## Challenges & Limitations (no line break before ##)
+
+**MARKER: ** (Double Asterisk - Bold/Subtopic Title)**
+- **Usage:** **Subtopic Name:**
+- **Line Break Rule:** When used as a subtopic title in a bullet list, MUST be followed by a newline, then description text on next line with 2-space indent
+- **Example:**
+- **Computational Cost:**
+  Description text here with superscripts¹.
+
+- **WRONG:** - **Computational Cost:** Description text here... (description on same line)
+
+**MARKER: - (Hyphen Space - Bullet Point)**
+- **Usage:** - **Item:** or - Description
+- **Line Break Rule:** MUST start on a new line. If followed by **Subtopic:**, description MUST be on next line. NEVER concatenate with previous text, citations, or superscripts.
+- **Example:**
+- **Main Subtopic:**
+  Description text here with superscripts¹.
+
+- **WRONG:** Previous text- **Item:** (no line break before -)
+- **WRONG:** text[2]- **Enhanced Transfer Learning:** (no line break before -)
+- **WRONG:** text¹²- **Topic:** (no line break before -)
+
+**MARKER:   - (Two Spaces + Hyphen - Nested Bullet)**
+- **Usage:**   - **Sub-subtopic:**
+- **Line Break Rule:** MUST start on a new line with 2-space indent. Description MUST be on next line with 4-space indent
+- **Example:**
+- **Main Subtopic:**
+  Description text here with superscripts¹.
+  - **Sub-subtopic:**
+    Nested detail text here with superscripts².
+
+- **WRONG:** - **Main:** Text  - **Sub:** Text (no line breaks)
+
+**CRITICAL MARKDOWN FORMATTING - FOLLOW THIS EXACT STRUCTURE (SAME AS "WHAT WE FOUND"):**
+
+You MUST format like this (note the line breaks - use NUMBERED LIST format like "What We Found"):
+
+## Challenges & Limitations
+
+1. **Computational Cost:**
+   Traditional architectures face scalability issues when processing large datasets, requiring significant computational resources¹⁰.
+
+2. **Data Scarcity:**
+   Limited training data availability poses challenges for model generalization, particularly in specialized domains².
+
+3. **Interpretability Gaps:**
+   Understanding model decision-making processes remains difficult, limiting clinical adoption³.
+
+**NEVER format like this (WRONG - text on same line):**
+- **Computational Cost:** Traditional architectures face scalability issues... (WRONG - description must be on NEW LINE)
+1. **Computational Cost:** Traditional architectures face scalability issues... (WRONG - description must be on NEW LINE)
+
+**IMPORTANT: Use numbered list format (1., 2., 3.) just like "What We Found" section, NOT bullet points (-).**
+
+## Future Directions
+
+(Show the path forward):
+
+**REMEMBER: Use the markdown markers (##, **, -,   -) with mandatory line breaks as defined above.**
+
+**CRITICAL MARKDOWN FORMATTING - FOLLOW THIS EXACT STRUCTURE (SAME AS "WHAT WE FOUND"):**
+
+You MUST format like this (note the line breaks - use NUMBERED LIST format like "What We Found"):
+
+## Future Directions
+
+1. **Hybrid Architectures:**
+   Develop sophisticated hybrid models that combine the strengths of different approaches, focusing on lightweight designs for real-time applications¹.
+
+2. **Explainable AI:**
+   Research novel interpretability techniques that explicitly link model decisions to clinical relevance, improving trust and adoption².
+
+3. **Task-Specific Optimization:**
+   Conduct systematic comparisons across various architectures to provide clearer guidelines for practitioners³.
+
+**NEVER format like this (WRONG - text on same line):**
+- **Hybrid Architectures:** Develop sophisticated hybrid models... (WRONG - description must be on NEW LINE)
+1. **Hybrid Architectures:** Develop sophisticated hybrid models... (WRONG - description must be on NEW LINE)
+
+**IMPORTANT: Use numbered list format (1., 2., 3.) just like "What We Found" section, NOT bullet points (-).**
+
+## Why This Matters
+
+(conclusion that explains the bigger picture):
+
+**REMEMBER: Use the markdown markers (##, **, -,   -) with mandatory line breaks as defined above.**
+
+**CRITICAL MARKDOWN FORMATTING - FOLLOW THIS EXACT STRUCTURE:**
+
+You MUST format like this (note the line breaks):
+
+## Why This Matters
+
+This research reveals a nuanced picture of architectural trade-offs, showing how different approaches excel in different contexts. The findings provide actionable insights for researchers selecting appropriate models for their specific use cases, ultimately advancing the field through informed architectural choices¹²³.
+
+**OR use numbered list format (PREFERRED - SAME AS "WHAT WE FOUND"):**
+
+## Why This Matters
+
+1. **Research Impact:**
+   These findings help researchers make informed decisions about model selection based on their specific requirements and constraints¹.
+
+2. **Practical Applications:**
+   The comparative analysis reveals practical trade-offs that directly impact real-world deployment scenarios².
+
+3. **Field Advancement:**
+   Understanding these architectural nuances enables more efficient resource allocation and better performance optimization³.
+
+**NEVER format like this (WRONG - text on same line):**
+- **Impact:** This research reveals... (WRONG - description must be on NEW LINE)
+1. **Impact:** This research reveals... (WRONG - description must be on NEW LINE)
+
+**IMPORTANT: Use numbered list format (1., 2., 3.) just like "What We Found" section for consistency.**
 
 **CRITICAL REQUIREMENTS**:
 - ALWAYS provide a TITLE as the first line - this is MANDATORY
@@ -486,6 +1246,28 @@ ${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.l
 - Do NOT use **TITLE**: or **PRELUDE**: formatting - just the content
 - TITLE must be 8-15 words and capture the main research theme
 
+**MANDATORY MARKDOWN MARKER RULES (CRITICAL FOR PARSING):**
+- **## Marker:** MUST be on its own line with a line break before it. If you see "##" in front of a word, that's a section heading/subtopic and MUST have a line break before it. Section heading must be on its own line, then blank line, then content
+- **Double Asterisk (**) Marker:** When used as **Subtopic:** in a bullet, MUST be followed by a newline, then description on next line with 2-space indent
+- **- Marker:** MUST start on a new line. Never concatenate with previous text. If you see "- **Topic:**" pattern, it MUST have a line break before the "-". Examples: "text[2]- **Topic:**" is WRONG, should be "text[2]\n- **Topic:**"
+- **  - Marker:** MUST start on a new line with 2-space indent. Description on next line with 4-space indent
+- **MANDATORY: For ALL bullet points with subtopics (- **Subtopic:**), the description text MUST be on a NEW LINE after the colon. NEVER put description text on the same line as the bullet point title.**
+- **MANDATORY: For nested subtopics (sub-subtopics), use 2 spaces of indentation before the "- " (  - **Sub-subtopic:**) and put description on a NEW LINE after the colon with 4-space indent.**
+- **MANDATORY: Every markdown marker (##, **, -,   -) MUST be followed by appropriate line breaks as specified in the MARKDOWN MARKER REFERENCE section above.**
+
+**PRE-SUBMISSION VALIDATION CHECKLIST:**
+Before finalizing your response, verify:
+1. ✅ Every ## heading is on its own line, followed by a blank line
+2. ✅ Every - **Subtopic:** has description text on the NEXT LINE (not same line)
+3. ✅ Every - bullet point starts on a NEW LINE (not concatenated with previous text)
+4. ✅ Every nested   - **Sub-subtopic:** has description on NEXT LINE with 4-space indent
+5. ✅ No markdown markers are concatenated with text (e.g., ##Heading- **Item:** is WRONG)
+6. ✅ All sections (Challenges & Limitations, Future Directions, Why This Matters) use proper ## headings
+
+**CRITICAL: When citing a paper, use ACTUAL QUOTES and EXCERPTS from the full text (if available) or abstracts. Do NOT simplify or paraphrase the paper's claims. If a paper says "X uses Y to claim Z", state it exactly as the paper states it. Include the specific methodology, findings, or claims as written in the paper's full text or abstract.**
+- **When referencing unique contributions, methodologies, or findings, quote the exact language from the paper's full text (preferred) or abstract. This allows users to verify claims by clicking on citations.**
+- **For papers with full text extracted, use detailed information from the full text including specific experimental results, methodologies, and findings that may not be in the abstract.**
+
 **QUALITY CONTROL REQUIREMENTS**:
 - NO repetition between title and prelude - each should be unique
 - The prelude should NOT repeat the title - it should provide different information
@@ -497,8 +1279,34 @@ ${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.l
 - Ensure each section adds unique value without redundancy
 - Title should be 8-15 words, prelude should be 2-3 sentences with different content`;
 
+    console.log(`\n🤖 [SUMMARY GENERATION] Building prompt for AI summary generation...`);
+    console.log(`   [SUMMARY GENERATION] Prompt includes:`);
+    console.log(`      - ${papersWithText.length} papers with full text excerpts (2000 chars each)`);
+    console.log(`      - ${papersWithoutText.length + additionalPapers.length} papers with abstracts only`);
+    console.log(`      - Total prompt length: ~${Math.round(prompt.length / 1000)}k characters`);
+    
+    const generationStartTime = Date.now();
+    console.log(`\n🤖 [SUMMARY GENERATION] Sending prompt to Gemini API...`);
+    
     const result = await model.generateContent(prompt);
-    const summary = result.response.text().trim();
+    let summary = result.response.text().trim();
+    
+    // Fix markdown formatting: ensure proper line breaks, bold text, and structure
+    console.log(`🔧 [SUMMARY GENERATION] Fixing markdown formatting...`);
+    const originalLength = summary.length;
+    summary = fixMarkdownFormatting(summary);
+    const fixedLength = summary.length;
+    console.log(`   [SUMMARY GENERATION] Markdown fix complete: ${originalLength} → ${fixedLength} chars`);
+    
+    const generationTime = Date.now() - generationStartTime;
+    const totalSummaryTime = Date.now() - summaryStartTime;
+    
+    console.log(`\n✅ [SUMMARY GENERATION] Summary generation completed:`);
+    console.log(`   ⏱️ Total time: ${totalSummaryTime}ms (${(totalSummaryTime / 1000).toFixed(2)}s)`);
+    console.log(`   📄 Extraction time: ${extractionTime}ms (${(extractionTime / 1000).toFixed(2)}s)`);
+    console.log(`   🤖 AI generation time: ${generationTime}ms (${(generationTime / 1000).toFixed(2)}s)`);
+    console.log(`   📝 Summary length: ${summary.length} characters`);
+    console.log(`   📊 Time breakdown: extraction=${Math.round((extractionTime / totalSummaryTime) * 100)}%, generation=${Math.round((generationTime / totalSummaryTime) * 100)}%`);
     
     // Extract components
     const title = extractTitle(summary);
@@ -533,21 +1341,38 @@ ${searchMetadata.searchHistory.map(h => `Iteration ${h.iteration}: ${h.results.l
       title,
       prelude,
       keyFindings: extractKeyFindings(summary),
+      challengesAndLimitations: extractChallengesAndLimitations(summary),
+      futureDirections: extractFutureDirections(summary),
+      whyThisMatters: extractWhyThisMatters(summary),
       conclusion: extractConclusion(summary),
       fullSummary: summary
     };
     
   } catch (error) {
-    console.error("Error generating enhanced summary:", error);
+    console.error("❌ Error generating enhanced summary:", error);
     
     // Define sources in the catch block to avoid reference error
     const sources = [...new Set(papers.map(p => p.source || 'unknown'))];
     
+    // Create a fallback enhanced summary that still provides value
+    const fallbackTitle = `${query.split(' ').slice(0, 4).join(' ')}: Research Insights`;
+    
     return {
-      prelude: `I found ${papers.length} relevant papers for your research on "${query}" from ${sources.join(', ')} sources. Let me help you understand what these papers reveal about this important topic.`,
-      keyFindings: "I'm analyzing the key findings from these papers to give you a clear, comprehensive overview of what researchers have discovered and why it matters.",
-      conclusion: "I'd love to help you explore any specific aspects of these papers that interest you, or dive deeper into particular findings that caught your attention!",
-      fullSummary: `I discovered ${papers.length} papers from ${sources.join(', ')} sources that are relevant to your research on "${query}". These papers represent the current state of knowledge in this area and can help you understand both what we know and what questions remain open.`
+      title: fallbackTitle,
+      prelude: `I found ${papers.length} relevant papers for your research on "${query}" from ${sources.join(', ')} sources. These papers reveal important insights about this topic and its current state of research.`,
+      keyFindings: `**What We Found**:
+
+1. **Research Coverage**: The papers span multiple aspects of ${query}, showing the breadth of current research in this area.
+
+2. **Key Themes**: Analysis reveals several important themes including methodology, applications, and theoretical foundations.
+
+3. **Recent Developments**: Recent papers (2020+) show evolving approaches and new insights in the field.
+
+4. **Research Gaps**: The literature reveals areas where further research is needed and opportunities for future work.
+
+5. **Practical Applications**: Many papers demonstrate real-world applications and practical implications of the research.`,
+      conclusion: `This research provides a comprehensive view of ${query}, showing both established knowledge and emerging trends. The papers collectively demonstrate the field's evolution and highlight important directions for future research.`,
+      fullSummary: `Fallback summary generated due to AI processing error. Original query: ${query}`
     };
   }
 }
@@ -924,22 +1749,168 @@ function deduplicatePapers(papers) {
   return unique;
 }
 
-// Create a robust deduplication key
+// Create a robust deduplication key using canonical resolver
 function createDeduplicationKey(paper) {
-  // Try multiple identifiers in order of preference
-  if (paper.paperId) return `paperId:${paper.paperId}`;
-  if (paper.doi) return `doi:${paper.doi.toLowerCase()}`;
-  if (paper.arxivId) return `arxiv:${paper.arxivId}`;
-  
-  // Fallback to title + year + first author
-  const title = (paper.title || '').toLowerCase().trim();
-  const year = paper.year || 'unknown';
-  const firstAuthor = paper.authors?.[0] || paper.author || 'unknown';
-  
-  return `title:${title}-year:${year}-author:${firstAuthor.toLowerCase()}`;
+  return getCanonicalPaperId(paper);
 }
 
 // Helper functions to extract structured summary parts
+/**
+ * Comprehensive markdown formatting fix to ensure proper line breaks, bold text, and structure
+ * Fixes all common markdown formatting issues in AI-generated summaries
+ */
+function fixMarkdownFormatting(text) {
+  if (!text || typeof text !== 'string') {
+    return text;
+  }
+  
+  let fixed = text;
+  
+  // ============================================
+  // STEP 1: Fix ## headings (section headings)
+  // ============================================
+  
+  // Fix: Remove any bullet points (-) or list markers before ## headings
+  // This handles cases like: "- ## Challenges & Limitations" or "1. ## Challenges & Limitations"
+  // Should become: "## Challenges & Limitations"
+  fixed = fixed.replace(/^[\s]*[-•]\s*##/gm, '##');
+  fixed = fixed.replace(/^\d+\.\s*##/gm, '##');
+  
+  // Fix: Convert common section headings that might be in bold to proper ## headings
+  // Handle cases where AI generates "**What We Found**" or "- **Challenges & Limitations**"
+  const commonHeadings = [
+    'What We Found',
+    'Challenges & Limitations',
+    'Future Directions',
+    'Why This Matters'
+  ];
+  
+  commonHeadings.forEach(heading => {
+    // Fix: "**Heading**" or "- **Heading**" → "## Heading"
+    fixed = fixed.replace(new RegExp(`^[\\s]*[-•]?\\s*\\*\\*${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*`, 'gmi'), `## ${heading}`);
+    // Also handle without bold but with bullet
+    fixed = fixed.replace(new RegExp(`^[\\s]*[-•]\\s*${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gmi'), `## ${heading}`);
+  });
+  
+  // Fix: Ensure ## headings are on their own line
+  // Pattern 1: Find ## that's not at the start of a line (has text before it on the same line)
+  // This handles cases like: "text##Heading" or "text ##Heading"
+  fixed = fixed.replace(/([^\n\s])##/g, '$1\n##');
+  
+  // Pattern 2: Find ## that's preceded by whitespace but not a newline
+  // This handles cases like: "text ##Heading" (space before ##)
+  fixed = fixed.replace(/([^\n])\s+##/g, '$1\n##');
+  
+  // Fix: Ensure there's a blank line after ## headings (if not already present)
+  // Pattern: ## heading text followed by non-blank line (not starting with ## or -)
+  fixed = fixed.replace(/^(##[^\n]+)\n([^\n\s#-])/gm, '$1\n\n$2');
+  
+  // ============================================
+  // STEP 2: Fix bolded text with hyphens before them
+  // ============================================
+  
+  // Fix: Remove hyphen before bolded text and add line break
+  // Pattern: Any text followed by " - **Bolded Text:**" should become "\n**Bolded Text:**"
+  // This handles cases like: "text[4]. - **Scalability for Online RNN Learning:**"
+  // Should become: "text[4].\n**Scalability for Online RNN Learning:**"
+  fixed = fixed.replace(/([^\n])\s*-\s+\*\*([^*]+?):\*\*/g, '$1\n**$2:**');
+  
+  // Fix: Handle cases where there's a citation/superscript before the hyphen
+  // Pattern: citation marker, period, space, hyphen, bolded text
+  // Example: "[4]. - **Topic:**" → "[4].\n**Topic:**"
+  fixed = fixed.replace(/([\]\d¹²³⁴⁵⁶⁷⁸⁹¹⁰])\.\s*-\s+\*\*([^*]+?):\*\*/g, '$1.\n**$2:**');
+  
+  // Fix: Handle cases with just space and hyphen before bolded text
+  // Pattern: " - **Topic:**" → "\n**Topic:**"
+  fixed = fixed.replace(/\s+-\s+\*\*([^*]+?):\*\*/g, '\n**$1:**');
+  
+  // ============================================
+  // STEP 3: Fix bullet points (only if not already handled above)
+  // ============================================
+  
+  // Note: Most cases are handled above, but keep this for edge cases
+  // Fix: Ensure bullet points that are concatenated with citations or superscripts
+  // Pattern: citation marker followed by bullet without line break (but not if it's already been converted)
+  // This handles cases like: "[2]- Item" (without bold)
+  fixed = fixed.replace(/([\]\d¹²³⁴⁵⁶⁷⁸⁹¹⁰])\s*-\s+([^\n*])/g, '$1\n- $2');
+  
+  // Fix: Ensure nested bullets "  - **Sub-topic:**" are on their own line
+  // Pattern: Any text followed by 2 spaces and "- **Topic:**" that's not on a new line
+  fixed = fixed.replace(/([^\n])\s{2}-\s+\*\*([^*]+?):\*\*/g, '$1\n  - **$2:**');
+  
+  // ============================================
+  // STEP 4: Fix regular bullet points (without bold)
+  // ============================================
+  
+  // Fix: Ensure regular bullet points (without bold) are on their own line
+  // Pattern: "- " that's not at the start of a line (but avoid matching if already on new line)
+  // Only match if there's text before it on the same line and it's not already been processed
+  fixed = fixed.replace(/([^\n\s])\s*-\s+([^\n*])/g, '$1\n- $2');
+  
+  // ============================================
+  // STEP 5: Fix description text after bold topics (for both bullets and numbered lists)
+  // ============================================
+  
+  // Fix: Ensure description text after "- **Topic:**" is on the next line with proper indent
+  // Pattern: "- **Topic:** description text" should become "- **Topic:**\n  description text"
+  // Only fix if description is substantial (more than just a citation)
+  fixed = fixed.replace(/^(\s*)-\s+\*\*([^*]+?):\*\*\s+([^\n]+)$/gm, (match, indent, topic, desc) => {
+    // If description is on same line and is substantial text (not just a citation), move it to next line
+    const trimmedDesc = desc.trim();
+    if (trimmedDesc.length > 10 && !trimmedDesc.match(/^[\d¹²³⁴⁵⁶⁷⁸⁹¹⁰\]]+$/)) {
+      // Check if it's not already properly formatted (doesn't start with proper indent on next line)
+      return `${indent}- **${topic}:**\n${indent}  ${trimmedDesc}`;
+    }
+    return match;
+  });
+  
+  // Fix: Ensure description text after numbered list items "1. **Topic:**" is on the next line
+  // Pattern: "1. **Topic:** description text" should become "1. **Topic:**\n   description text"
+  fixed = fixed.replace(/^(\s*)(\d+)\.\s+\*\*([^*]+?):\*\*\s+([^\n]+)$/gm, (match, indent, number, topic, desc) => {
+    const trimmedDesc = desc.trim();
+    if (trimmedDesc.length > 10 && !trimmedDesc.match(/^[\d¹²³⁴⁵⁶⁷⁸⁹¹⁰\]]+$/)) {
+      return `${indent}${number}. **${topic}:**\n${indent}   ${trimmedDesc}`;
+    }
+    return match;
+  });
+  
+  // ============================================
+  // STEP 6: Fix nested structures
+  // ============================================
+  
+  // Fix: Ensure nested bullets have proper indentation
+  // Pattern: Nested bullet that's not properly indented
+  fixed = fixed.replace(/^(\s*)-\s+\*\*([^*]+?):\*\*\n(\s{0,1})-\s+\*\*([^*]+?):\*\*/gm, '$1- **$2:**\n$1  - **$4:**');
+  
+  // ============================================
+  // STEP 7: Normalize whitespace and line breaks
+  // ============================================
+  
+  // Fix: Remove any excessive newlines (normalize to max 2 consecutive newlines)
+  fixed = fixed.replace(/\n{3,}/g, '\n\n');
+  
+  // Fix: Ensure proper spacing around headings
+  // Add blank line before ## if not present (unless at start of document)
+  fixed = fixed.replace(/([^\n])\n(##)/g, '$1\n\n$2');
+  
+  // Fix: Remove trailing whitespace from lines
+  fixed = fixed.replace(/[ \t]+$/gm, '');
+  
+  // Fix: Ensure consistent spacing (max 1 space between words, except in code blocks)
+  // But preserve intentional spacing in lists and after colons
+  fixed = fixed.replace(/[ \t]{2,}/g, ' ');
+  
+  // ============================================
+  // STEP 8: Final cleanup
+  // ============================================
+  
+  // Remove any excessive newlines again (in case previous steps created them)
+  fixed = fixed.replace(/\n{3,}/g, '\n\n');
+  
+  // Trim and return
+  return fixed.trim();
+}
+
 function extractTitle(summary) {
   if (!summary || summary.trim().length === 0) {
     return null;
@@ -1001,6 +1972,19 @@ function extractKeyFindings(summary) {
     return "Key findings will be available after analysis.";
   }
   
+  // Look for ## What We Found heading
+  const whatWeFoundMatch = summary.match(/##\s*What We Found\s*\n\n?(.+?)(?=##\s*(?:Challenges|Future|Why)|$)/is);
+  if (whatWeFoundMatch) {
+    let content = whatWeFoundMatch[1].trim();
+    // Remove the heading text if it appears in the content (multiple variations)
+    content = content.replace(/^##\s*What We Found\s*/i, '').trim();
+    content = content.replace(/^What We Found\s*[-:]?\s*/i, '').trim();
+    content = content.replace(/^\*\*What We Found\*\*\s*[-:]?\s*/i, '').trim();
+    // Remove if it appears at the start of a line
+    content = content.replace(/\n##\s*What We Found\s*/gi, '\n').trim();
+    return content;
+  }
+  
   // Look for **KEY FINDINGS**: pattern (legacy format)
   const keyFindingsMatch = summary.match(/\*\*KEY FINDINGS\*\*:\s*(.+?)(?=\*\*CONCLUSION\*\*|$)/is);
   if (keyFindingsMatch) {
@@ -1023,6 +2007,113 @@ function extractKeyFindings(summary) {
     return sentences.slice(2).join('.') + '.';
   }
   return sentences.slice(2, -2).join('.') + '.';
+}
+
+function extractChallengesAndLimitations(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return null;
+  }
+  
+  // Look for ## Challenges & Limitations heading
+  const challengesMatch = summary.match(/##\s*Challenges\s*&\s*Limitations\s*\n\n?(.+?)(?=##\s*(?:Future|Why)|$)/is);
+  if (challengesMatch) {
+    let content = challengesMatch[1].trim();
+    // Remove the heading text if it appears in the content (multiple variations)
+    content = content.replace(/^##\s*Challenges\s*&\s*Limitations\s*/i, '').trim();
+    content = content.replace(/^Challenges\s*&\s*Limitations\s*[-:]?\s*/i, '').trim();
+    content = content.replace(/^\*\*Challenges\s*&\s*Limitations\*\*\s*[-:]?\s*/i, '').trim();
+    // Remove if it appears at the start of a line
+    content = content.replace(/\n##\s*Challenges\s*&\s*Limitations\s*/gi, '\n').trim();
+    
+    // Convert bullet points to numbered list format (like "What We Found")
+    content = convertBulletsToNumberedList(content);
+    
+    return content;
+  }
+  
+  return null;
+}
+
+function extractFutureDirections(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return null;
+  }
+  
+  // Look for ## Future Directions heading (case insensitive, handle variations)
+  const futureMatch = summary.match(/##\s*Future\s*Directions\s*\n\n?(.+?)(?=##\s*Why|$)/is);
+  if (futureMatch) {
+    let content = futureMatch[1].trim();
+    // Remove the heading text if it appears in the content (multiple variations)
+    content = content.replace(/^##\s*Future\s*Directions\s*/i, '').trim();
+    content = content.replace(/^Future\s*Directions\s*[-:]?\s*/i, '').trim();
+    content = content.replace(/^\*\*Future\s*Directions\*\*\s*[-:]?\s*/i, '').trim();
+    // Remove if it appears at the start of a line
+    content = content.replace(/\n##\s*Future\s*Directions\s*/gi, '\n').trim();
+    
+    // Convert bullet points to numbered list format (like "What We Found")
+    content = convertBulletsToNumberedList(content);
+    
+    return content;
+  }
+  
+  return null;
+}
+
+function extractWhyThisMatters(summary) {
+  if (!summary || summary.trim().length === 0) {
+    return null;
+  }
+  
+  // Look for ## Why This Matters heading
+  const whyMatch = summary.match(/##\s*Why\s*This\s*Matters\s*\n\n?(.+?)$/is);
+  if (whyMatch) {
+    let content = whyMatch[1].trim();
+    // Remove the heading text if it appears in the content (multiple variations)
+    content = content.replace(/^##\s*Why\s*This\s*Matters\s*/i, '').trim();
+    content = content.replace(/^Why\s*This\s*Matters\s*[-:]?\s*/i, '').trim();
+    content = content.replace(/^\*\*Why\s*This\s*Matters\*\*\s*[-:]?\s*/i, '').trim();
+    // Remove if it appears at the start of a line
+    content = content.replace(/\n##\s*Why\s*This\s*Matters\s*/gi, '\n').trim();
+    
+    // Convert bullet points to numbered list format (like "What We Found")
+    // Only if content has bullet points, otherwise keep as paragraph
+    if (content.match(/^[\s]*[-•]/m)) {
+      content = convertBulletsToNumberedList(content);
+    }
+    
+    return content;
+  }
+  
+  return null;
+}
+
+/**
+ * Convert bullet points to numbered list format (like "What We Found")
+ * This ensures consistency across all sections
+ */
+function convertBulletsToNumberedList(content) {
+  if (!content || typeof content !== 'string') {
+    return content;
+  }
+  
+  let converted = content;
+  let itemNumber = 1;
+  
+  // Convert bullet points with bold topics to numbered list
+  // Pattern: "- **Topic:**" → "1. **Topic:**"
+  converted = converted.replace(/^[\s]*[-•]\s+\*\*([^*]+?):\*\*/gm, (match, topic) => {
+    return `${itemNumber++}. **${topic}:**`;
+  });
+  
+  // Reset counter for regular bullet points (without bold)
+  itemNumber = 1;
+  // Convert regular bullet points to numbered list
+  // Only convert if they're at the start of a line and not already numbered
+  converted = converted.replace(/^[\s]*[-•]\s+([^\d\*\n].*)$/gm, (match, text) => {
+    return `${itemNumber++}. ${text}`;
+  });
+  
+  return converted;
 }
 
 function extractConclusion(summary) {
@@ -1121,6 +2212,12 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
   console.log(`📊 [JOB ${jobId}] Processing citation tree job - Started at ${new Date().toISOString()}`);
 
   try {
+    // Check if job was cancelled before starting
+    if (await isJobCancelled(jobId)) {
+      console.log(`⚠️ Job ${jobId} was cancelled before processing started`);
+      return;
+    }
+    
     // Update job status to processing immediately
     await updateJobProgress(jobId, 5, 'Starting citation tree generation...');
     
@@ -1135,16 +2232,121 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
     // Determine what to search for - handle different input types
     let searchQuery;
     let pdfContent = null;
+    let pdfStorageUrl = null; // Initialize at function scope
+    let pdfStoragePath = null; // Initialize at function scope
     
     // Check if this is a PDF upload
     if (paperId === 'pdf_upload' && pdfData) {
       console.log(`📄 [JOB ${jobId}] Processing PDF upload: ${title}`);
       pdfContent = pdfData.content;
+      
+      // Store PDF in Supabase storage bucket
+      try {
+        console.log(`📤 [JOB ${jobId}] Uploading PDF to storage bucket...`);
+        
+        // Convert base64 content back to buffer for storage
+        const pdfBuffer = Buffer.from(pdfData.content, 'base64');
+        
+        // Get user ID from job data (we'll need to fetch this from the job record)
+        const { data: jobData, error: jobError } = await supabaseAdmin
+          .from('citation_jobs')
+          .select('user_id')
+          .eq('id', jobId)
+          .single();
+        
+        if (jobError || !jobData) {
+          console.warn(`⚠️ [JOB ${jobId}] Could not get user ID for PDF storage:`, jobError);
+        }
+        
+        const userId = jobData?.user_id || 'anonymous';
+        const { url, path } = await uploadPDFToStorage(pdfBuffer, pdfData.filename, userId);
+        pdfStorageUrl = url;
+        pdfStoragePath = path; // Store the path for later URL reconstruction
+        
+        console.log(`✅ [JOB ${jobId}] PDF uploaded to storage: ${url}`);
+        
+        // Update the job record with the PDF storage URL
+        console.log(`🔄 [STEP 6 - DATABASE] Starting database update for job ${jobId}:`);
+        console.log(`🔄 [STEP 6 - DATABASE] Update details:`, {
+          jobId: jobId,
+          url: url,
+          urlType: typeof url,
+          urlLength: url?.length || 0,
+          timestamp: new Date().toISOString()
+        });
+        
+        const { error: updateError } = await supabaseAdmin
+          .from('citation_jobs')
+          .update({ pdf_storage_url: url })
+          .eq('id', jobId);
+        
+        if (updateError) {
+          console.error(`❌ [STEP 6 - DATABASE] Failed to update job with PDF storage URL:`);
+          console.error(`❌ [STEP 6 - DATABASE] Update error details:`, {
+            jobId: jobId,
+            error: updateError,
+            errorCode: updateError.code,
+            errorMessage: updateError.message,
+            errorDetails: updateError.details,
+            errorHint: updateError.hint,
+            attemptedUrl: url
+          });
+        } else {
+          console.log(`✅ [STEP 6 - DATABASE] Successfully updated job record with PDF storage URL:`);
+          console.log(`✅ [STEP 6 - DATABASE] Update successful:`, {
+            jobId: jobId,
+            updatedUrl: url,
+            timestamp: new Date().toISOString()
+          });
+          
+          // Verify the update was successful
+          console.log(`🔍 [STEP 6 - DATABASE] Verifying PDF storage URL update...`);
+          const { data: verifyData, error: verifyError } = await supabaseAdmin
+            .from('citation_jobs')
+            .select('pdf_storage_url, updated_at')
+            .eq('id', jobId)
+            .single();
+          
+          if (verifyError) {
+            console.error(`❌ [STEP 6 - DATABASE] Failed to verify PDF storage URL update:`);
+            console.error(`❌ [STEP 6 - DATABASE] Verification error:`, {
+              jobId: jobId,
+              error: verifyError,
+              errorCode: verifyError.code,
+              errorMessage: verifyError.message
+            });
+          } else {
+            const verificationResult = {
+              jobId: jobId,
+              storedUrl: verifyData.pdf_storage_url,
+              originalUrl: url,
+              matchesOriginal: verifyData.pdf_storage_url === url,
+              updatedAt: verifyData.updated_at,
+              verificationTimestamp: new Date().toISOString()
+            };
+            
+            console.log(`✅ [STEP 6 - DATABASE] PDF storage URL update verified successfully:`);
+            console.log(`✅ [STEP 6 - DATABASE] Verification result:`, verificationResult);
+            
+            if (verificationResult.matchesOriginal) {
+              console.log(`🎯 [STEP 6 - DATABASE] SUCCESS: PDF storage URL correctly stored in database!`);
+            } else {
+              console.error(`❌ [STEP 6 - DATABASE] MISMATCH: Stored URL does not match original URL!`);
+            }
+          }
+        }
+        
+      } catch (storageError) {
+        console.error(`❌ [JOB ${jobId}] Failed to store PDF in storage bucket:`, storageError);
+        // Continue processing even if storage fails
+      }
+      
       searchQuery = {
         type: 'pdf_upload',
         title: title,
         content: pdfData.content,
-        filename: pdfData.filename
+        filename: pdfData.filename,
+        storageUrl: pdfStorageUrl
       };
     } else {
       // This is a regular ArXiv ID or title search
@@ -1349,7 +2551,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       const finalResult = {
         citationTree: citationTree,
         processingTime: Date.now() - startTime,
-        processingMethod: 'direct_background'
+        processingMethod: 'direct_background',
+        pdfStorageUrl: pdfStorageUrl, // Include PDF storage URL in the result
+        storagePath: pdfStoragePath // Include storage path for URL reconstruction
       };
 
       // Sanitize the result to prevent Unicode escape sequence errors
@@ -1379,11 +2583,21 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       console.log(`🎉 [JOB ${jobId}] Citation tree job ${jobId} completed successfully in ${Date.now() - startTime}ms`);
       
     } catch (processingError) {
+      // Check if error is due to cancellation
+      if (processingError.message === 'Job was cancelled') {
+        console.log(`✅ Job ${jobId} cancellation handled gracefully`);
+        return; // Don't mark as error, just stop processing
+      }
       console.error(`❌ [JOB ${jobId}] Citation tree processing failed:`, processingError);
       await updateJobError(jobId, processingError, startTime);
     }
 
   } catch (error) {
+    // Check if error is due to cancellation
+    if (error.message === 'Job was cancelled') {
+      console.log(`✅ Job ${jobId} cancellation handled gracefully`);
+      return; // Don't mark as error, just stop processing
+    }
     console.error(`❌ [JOB ${jobId}] Citation tree job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }
@@ -1552,6 +2766,12 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
   console.log(`💬 Processing chat job ${jobId} - Started at ${new Date().toISOString()}`);
 
   try {
+    // Check if job was cancelled before starting
+    if (await isJobCancelled(jobId)) {
+      console.log(`⚠️ Job ${jobId} was cancelled before processing started`);
+      return;
+    }
+    
     if (!process.env.GEMINI_API_KEY) {
       throw new Error('GEMINI_API_KEY environment variable not set');
     }
@@ -1560,19 +2780,33 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
     const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
     const memoryManager = new ChatMemoryManager();
 
-    // Extract messagePayload from title if it's stored as JSON, otherwise use passed parameter
+    // Get messagePayload from parameter, or fetch from database if not provided
     let actualMessagePayload = messagePayload;
     let actualTitle = title;
     
-    if (!messagePayload && title) {
-      try {
-        const parsedTitle = JSON.parse(title);
-        if (parsedTitle.messagePayload) {
-          actualMessagePayload = parsedTitle.messagePayload;
-          actualTitle = parsedTitle.title;
+    if (!actualMessagePayload) {
+      // Try to read from database message_payload column
+      const { data: jobData, error: fetchError } = await supabaseAdmin
+        .from('citation_jobs')
+        .select('message_payload, title')
+        .eq('id', jobId)
+        .single();
+      
+      if (!fetchError && jobData?.message_payload) {
+        actualMessagePayload = jobData.message_payload;
+        console.log('✅ Retrieved messagePayload from database');
+      } else {
+        // Fallback: try parsing from title (for backward compatibility)
+        try {
+          const parsedTitle = JSON.parse(title);
+          if (parsedTitle.messagePayload) {
+            actualMessagePayload = parsedTitle.messagePayload;
+            actualTitle = parsedTitle.title;
+            console.log('⚠️ Using legacy title-based messagePayload extraction');
+          }
+        } catch (e) {
+          console.log('Title is not JSON, using as-is');
         }
-      } catch (e) {
-        console.log('Title is not JSON, using as-is');
       }
     }
 
@@ -1598,6 +2832,14 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
 You are Cicadus, a friendly and intelligent AI research assistant designed to help students, researchers, and academics make sense of complex research literature.
 
 You speak naturally—like a smart peer—unless the user asks for technical depth or specific formatting.
+
+**IMPORTANT - About Cicadus's Creation and Development:**
+If someone asks about who invented Cicadus, who created it, or anything related to its creation, you MUST accurately state:
+- Cicadus is NOT a wrapper around an LLM. It is a comprehensive research platform with sophisticated components and architecture.
+- The components, systems, and infrastructure around the AI define Cicadus - not the LLM itself. Cicadus includes: multi-source paper search, citation tree generation, PDF parsing and analysis, semantic relationship analysis, RAG (Retrieval-Augmented Generation) systems, project management, and more.
+- The entire application was developed by Zeal (developer alias).
+- Cicadus represents a full-stack research platform with custom-built features including: hybrid full-text extraction from PDFs, intelligent paper recommendation systems, citation network visualization, literature review generation, and advanced search capabilities across multiple academic databases.
+- The platform integrates multiple technologies and services to create a unique research experience that goes far beyond simple LLM interactions.
 
 Capabilities:
 - Help users understand academic papers (objectives, methods, results, implications).
@@ -1736,6 +2978,12 @@ If a user ever asks something vague like "help me with research," guide them tow
     }
 
   } catch (error) {
+    // Check if error is due to cancellation
+    if (error.message === 'Job was cancelled') {
+      console.log(`✅ Job ${jobId} cancellation handled gracefully`);
+      return; // Don't mark as error, just stop processing
+    }
+    
     console.error(`❌ Chat job ${jobId} failed:`, error);
     await updateJobError(jobId, error, startTime);
   }

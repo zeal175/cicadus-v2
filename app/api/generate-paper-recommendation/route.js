@@ -7,7 +7,7 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
 // Helper function to extract topics and focus areas from PDF text
 async function extractTopicsAndFocusAreas(text, title, abstract) {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
     
     const prompt = `
 Analyze this research paper and extract key topics and focus areas.
@@ -141,7 +141,7 @@ export async function POST(request) {
       return Response.json({ error: 'No paper content provided' }, { status: 400 })
     }
 
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
 
     // Check if this is a paper review request
     if (analysisType === 'paper_review' && requestType === 'comprehensive_analysis') {

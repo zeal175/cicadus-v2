@@ -52,38 +52,39 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // For chat jobs, store messagePayload in title as JSON string
-    let cleanTitle = title.trim();
-    if (jobType === 'chat') {
-      cleanTitle = JSON.stringify({
-        title: title.trim(),
-        messagePayload: messagePayload
-      });
-    }
+    // Keep title as readable string (don't embed messagePayload in it)
+    const cleanTitle = title.trim();
     const cleanPaperId = paperId ? paperId.trim() : null;
 
     // Check for existing pending/processing job with same parameters
-    let existingJobQuery = supabase
-      .from('citation_jobs')
-      .select('id, status, created_at, job_type')
-      .eq('user_id', user.id)
-      .eq('job_type', jobType)
-      .eq('title', cleanTitle)
-      .in('status', ['pending', 'processing']);
+    // For chat jobs, skip duplicate checking since each conversation is unique
+    // (checking would require comparing entire messagePayload which is too large)
+    let existingJob = null;
+    if (jobType !== 'chat') {
+      let existingJobQuery = supabase
+        .from('citation_jobs')
+        .select('id, status, created_at, job_type')
+        .eq('user_id', user.id)
+        .eq('job_type', jobType)
+        .eq('title', cleanTitle)
+        .in('status', ['pending', 'processing']);
 
-    // For citation_tree jobs, also check paperId
-    if (jobType === 'citation_tree') {
-      existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
-    }
+      // For citation_tree jobs, also check paperId
+      if (jobType === 'citation_tree') {
+        existingJobQuery = existingJobQuery.eq('paper_id', cleanPaperId);
+      }
 
-    const { data: existingJob, error: existingError } = await existingJobQuery
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
+      const { data: job, error: existingError } = await existingJobQuery
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
 
-    if (existingError && existingError.code !== 'PGRST116') { // PGRST116 = no rows returned
-      console.error("Error checking for existing job:", existingError);
-      return NextResponse.json({ error: "Database error" }, { status: 500 });
+      if (existingError && existingError.code !== 'PGRST116') { // PGRST116 = no rows returned
+        console.error("Error checking for existing job:", existingError);
+        return NextResponse.json({ error: "Database error" }, { status: 500 });
+      }
+
+      existingJob = job;
     }
 
     if (existingJob) {
@@ -113,14 +114,72 @@ export async function POST(request) {
       }
       // PDF content is passed in memory, not stored in database
     }
-    // For chat jobs, we'll pass messagePayload through the processing trigger
-    // No need to store in database since it's passed directly to processor
+    
+    // For chat jobs, try to store messagePayload in the message_payload column
+    // Fall back to title embedding if column doesn't exist (for backward compatibility)
+    let useTitleFallback = false;
+    if (jobType === 'chat') {
+      try {
+        jobData.message_payload = messagePayload;
+      } catch (e) {
+        useTitleFallback = true;
+      }
+    }
 
     const { data: job, error: insertError } = await supabase
       .from('citation_jobs')
       .insert(jobData)
       .select()
       .single();
+
+    // If insert failed due to missing message_payload column, fall back to title embedding
+    if (insertError && jobType === 'chat' && 
+        (insertError.code === 'PGRST204' || insertError.message?.includes('message_payload'))) {
+      console.log('⚠️ message_payload column not found, falling back to title embedding');
+      // Remove message_payload and embed in title instead
+      delete jobData.message_payload;
+      jobData.title = JSON.stringify({
+        title: cleanTitle,
+        messagePayload: messagePayload
+      });
+      
+      const { data: fallbackJob, error: fallbackError } = await supabase
+        .from('citation_jobs')
+        .insert(jobData)
+        .select()
+        .single();
+      
+      if (fallbackError) {
+        console.error("Error creating citation job (fallback):", fallbackError);
+        return NextResponse.json({ error: "Failed to create job" }, { status: 500 });
+      }
+      
+      console.log(`✅ Created ${jobType} job ${fallbackJob.id} (using title fallback)`);
+      // Continue with fallbackJob instead of job
+      const job = fallbackJob;
+      
+      // Trigger background processing with fallback title
+      triggerBackgroundProcessing(job.id, jobType, jobData.title, cleanPaperId, messagePayload, pdfContent, filename).catch(error => {
+        console.error(`Failed to trigger background processing for job ${job.id}:`, error);
+        supabase
+          .from('citation_jobs')
+          .update({ 
+            status: 'error', 
+            error_message: 'Failed to start background processing' 
+          })
+          .eq('id', job.id)
+          .then(({ error }) => {
+            if (error) console.error("Failed to update job status to error:", error);
+          });
+      });
+
+      return NextResponse.json({
+        jobId: job.id,
+        status: 'pending',
+        message: 'Citation job created successfully',
+        isExisting: false
+      });
+    }
 
     if (insertError) {
       console.error("Error creating citation job:", insertError);

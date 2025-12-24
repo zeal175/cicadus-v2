@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
+import { getOrFixPDFStorageUrl } from "@/lib/storage";
 
 export async function GET(request, { params }) {
   try {
@@ -22,7 +23,7 @@ export async function GET(request, { params }) {
     // Get job status and relevant data
     const { data: job, error } = await supabase
       .from('citation_jobs')
-      .select('id, job_type, title, paper_id, research_job_id, status, error_message, created_at, updated_at, result_json, progress, progress_message')
+      .select('id, job_type, title, paper_id, research_job_id, status, error_message, created_at, updated_at, result_json, progress, progress_message, pdf_storage_url')
       .eq('id', jobId)
       .eq('user_id', user.id)
       .single();
@@ -33,6 +34,23 @@ export async function GET(request, { params }) {
       }
       console.error("Error fetching job status:", error);
       return NextResponse.json({ error: "Database error" }, { status: 500 });
+    }
+
+    // Try to fix incomplete PDF storage URL if needed (only for citation_tree jobs)
+    let pdfStorageUrl = job.pdf_storage_url;
+    if (job.job_type === 'citation_tree' && job.pdf_storage_url && !job.pdf_storage_url.includes('/storage/v1/object/public/')) {
+      console.log(`🔧 [STATUS API] Detected incomplete PDF storage URL for citation_tree job, attempting to fix...`);
+      const fixedUrlData = await getOrFixPDFStorageUrl(jobId);
+      if (fixedUrlData) {
+        pdfStorageUrl = fixedUrlData.url;
+        console.log(`✅ [STATUS API] Successfully fixed PDF storage URL: ${pdfStorageUrl}`);
+      } else {
+        console.warn(`⚠️ [STATUS API] Could not fix incomplete PDF storage URL`);
+      }
+    } else if (job.job_type === 'research') {
+      // Research jobs don't have PDF storage URLs
+      pdfStorageUrl = null;
+      console.log(`📊 [STATUS API] Research job - no PDF storage URL needed`);
     }
 
     // Structure response based on job status
@@ -46,15 +64,46 @@ export async function GET(request, { params }) {
       createdAt: job.created_at,
       updatedAt: job.updated_at,
       progress: job.progress !== null && job.progress !== undefined ? job.progress : 0,
-      progressMessage: job.progress_message || 'Starting...'
+      progressMessage: job.progress_message || 'Starting...',
+      pdfStorageUrl: pdfStorageUrl
     };
 
-    console.log(`🔍 Status API returning job:`, {
+    console.log(`🔍 [STEP 8 - URL RETRIEVAL] Status API returning job:`, {
       jobId: job.id,
       jobType: job.job_type,
       status: job.status,
-      progress: job.progress
+      progress: job.progress,
+      pdfStorageUrl: job.pdf_storage_url,
+      pdfStorageUrlType: typeof job.pdf_storage_url,
+      pdfStorageUrlLength: job.pdf_storage_url?.length || 0
     });
+    
+    // Detailed PDF storage URL debugging for Step 8
+    console.log(`📄 [STEP 8 - URL RETRIEVAL] PDF Storage URL Analysis:`, {
+      jobId: job.id,
+      rawPdfStorageUrl: job.pdf_storage_url,
+      isNull: job.pdf_storage_url === null,
+      isUndefined: job.pdf_storage_url === undefined,
+      isEmpty: job.pdf_storage_url === '',
+      hasValue: !!job.pdf_storage_url,
+      responsePdfStorageUrl: response.pdfStorageUrl,
+      timestamp: new Date().toISOString()
+    });
+    
+    if (job.pdf_storage_url) {
+      console.log(`✅ [STEP 8 - URL RETRIEVAL] PDF storage URL found in database:`, {
+        jobId: job.id,
+        pdfStorageUrl: job.pdf_storage_url,
+        urlLength: job.pdf_storage_url.length,
+        urlPreview: job.pdf_storage_url.substring(0, 100) + '...'
+      });
+    } else {
+      console.log(`❌ [STEP 8 - URL RETRIEVAL] No PDF storage URL found in database:`, {
+        jobId: job.id,
+        pdfStorageUrl: job.pdf_storage_url,
+        reason: job.pdf_storage_url === null ? 'NULL' : job.pdf_storage_url === undefined ? 'UNDEFINED' : 'EMPTY_STRING'
+      });
+    }
     
     // Debug logging for progress tracking
     console.log(`📊 Status API: jobId=${job.id}, status=${job.status}, dbProgress=${job.progress} (type: ${typeof job.progress}), finalProgress=${response.progress}`);

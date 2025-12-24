@@ -5,6 +5,7 @@ import pdf from 'pdf-parse/lib/pdf-parse.js'
 import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelationshipAnalyzer.js'
 import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
 import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
+import { uploadPDFToStorage } from '@/lib/storage'
 
 // Cloud Run Integration - Check if we should use Cloud Run service
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
@@ -4590,20 +4591,41 @@ export async function POST(request) {
       const arrayBuffer = await file.arrayBuffer();
       const pdfBuffer = Buffer.from(arrayBuffer);
       
+      // Store PDF in Supabase storage bucket
+      let pdfStorageUrl = null;
+      try {
+        console.log('📤 Uploading PDF to storage bucket...');
+        const { url } = await uploadPDFToStorage(pdfBuffer, file.name, 'anonymous');
+        pdfStorageUrl = url;
+        console.log('✅ PDF uploaded to storage:', url);
+      } catch (storageError) {
+        console.error('❌ Failed to store PDF in storage bucket:', storageError);
+        // Continue processing even if storage fails
+      }
+      
       // Create paper input object for processing
       const paperInput = {
         type: 'pdf_upload',
         title: title,
         filename: file.name,
         content: pdfBuffer.toString('base64'),
-        size: file.size
+        size: file.size,
+        storageUrl: pdfStorageUrl
       };
       
       // Process the PDF using existing workflow
       console.log('🌳 Building citation tree from uploaded PDF...');
       const tree = await buildCitationTreeFromContent(paperInput);
       
-      return NextResponse.json({ tree }, {
+      // Include PDF storage URL in the tree data
+      if (pdfStorageUrl) {
+        tree.pdfStorageUrl = pdfStorageUrl;
+      }
+      
+      return NextResponse.json({ 
+        tree,
+        pdfStorageUrl 
+      }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
@@ -4622,18 +4644,42 @@ export async function POST(request) {
       
       console.log(`📄 Processing PDF from JSON: ${body.title}`);
       
+      // Store PDF in Supabase storage bucket if we have the content
+      let pdfStorageUrl = null;
+      if (body.pdfContent) {
+        try {
+          console.log('📤 Uploading PDF to storage bucket from JSON...');
+          const pdfBuffer = Buffer.from(body.pdfContent, 'base64');
+          const { url } = await uploadPDFToStorage(pdfBuffer, body.filename || 'uploaded.pdf', 'anonymous');
+          pdfStorageUrl = url;
+          console.log('✅ PDF uploaded to storage:', url);
+        } catch (storageError) {
+          console.error('❌ Failed to store PDF in storage bucket:', storageError);
+          // Continue processing even if storage fails
+        }
+      }
+      
       // Create paper input object
       const paperInput = {
         type: 'pdf_upload',
         title: body.title,
         content: body.pdfContent, // Should be base64 encoded
-        filename: body.filename || 'uploaded.pdf'
+        filename: body.filename || 'uploaded.pdf',
+        storageUrl: pdfStorageUrl
       };
       
       // Process the PDF
       const tree = await buildCitationTreeFromContent(paperInput);
       
-      return NextResponse.json({ tree }, {
+      // Include PDF storage URL in the tree data
+      if (pdfStorageUrl) {
+        tree.pdfStorageUrl = pdfStorageUrl;
+      }
+      
+      return NextResponse.json({ 
+        tree,
+        pdfStorageUrl 
+      }, {
         headers: {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
