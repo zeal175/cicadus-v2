@@ -921,15 +921,24 @@ async function processResearchJobInBackground(jobId, title) {
         // Double-check: ensure it's always 0-1
         relevanceScore = Math.max(0, Math.min(1, relevanceScore));
         
-        // Generate one-line exclusion reason (why this paper wasn't selected) using Gemini 2.5 Pro
+        // Stage 7: Exclusion reason = exactly one dimension + short "useful for instead"
+        const EXCLUSION_DIMENSIONS = ['domain mismatch', 'population mismatch', 'method mismatch', 'outcome mismatch', 'too broad / too narrow', 'outdated compared to essential set'];
         let exclusionReason = null;
+        let exclusionDimension = null;
+        let exclusionUsefulFor = null;
         try {
           const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
           const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
-          
           const essentialTitles = essentialPapers.slice(0, 6).map(p => `"${p.title}"`).join(', ');
-          
-          const exclusionPrompt = `Explain in exactly one short sentence why this paper was not selected as an essential paper.
+          const exclusionPrompt = `You must explain why this paper was NOT selected as essential using exactly ONE dimension from this list, plus one short "useful for instead" phrase.
+
+ALLOWED DIMENSIONS (use exactly one):
+- domain mismatch
+- population mismatch
+- method mismatch
+- outcome mismatch
+- too broad / too narrow
+- outdated compared to essential set
 
 USER'S RESEARCH QUERY:
 "${title}"
@@ -941,36 +950,36 @@ ADDITIONAL PAPER (not selected):
 Title: "${paper.title || 'Unknown'}"
 ${paper.year ? `Year: ${paper.year}` : ''}
 Abstract: "${(paper.abstract || '').substring(0, 800)}"
-Relevance Score: ${Math.round(relevanceScore * 100)}%
 
 TASK:
-Generate exactly ONE line (one sentence, under 25 words) explaining why this paper wasn't chosen as essential. Be specific (e.g., focus area mismatch, superseded by other papers, less direct relevance, or narrower scope).
+1. Pick exactly ONE dimension from the list above that best explains why this paper was not chosen as essential.
+2. Write one short phrase (under 10 words) for "what it's useful for instead" (e.g. "background on related field", "different population context", "methodological comparison").
 
-REQUIREMENTS:
-- One sentence only. No bullet, no prefix, no quotation marks.
-- Be specific and honest about the trade-off.
-
-Return ONLY that one sentence, nothing else.`;
-          
+Respond with valid JSON only, no markdown or extra text:
+{ "dimension": "<exactly one dimension from the list>", "usefulFor": "<short phrase under 10 words>" }`;
           const exclusionResult = await model.generateContent(exclusionPrompt);
-          exclusionReason = exclusionResult.response.text().trim();
-          // Enforce one line: take first sentence only
-          const firstSentence = exclusionReason.split(/[.!?]+/)[0]?.trim();
-          if (firstSentence && firstSentence.length > 0) {
-            exclusionReason = firstSentence.endsWith('.') ? firstSentence : firstSentence + '.';
-          }
+          const exclusionText = exclusionResult.response.text().trim().replace(/^```json?\s*|\s*```$/g, '').trim();
+          const parsed = JSON.parse(exclusionText);
+          const dim = (parsed.dimension || '').toLowerCase().trim();
+          const normalizedDim = dim.replace(/\s*\/\s*/g, ' / ');
+          exclusionDimension = EXCLUSION_DIMENSIONS.find(d => normalizedDim === d || normalizedDim.includes(d.split(' / ')[0]) || normalizedDim.includes(d.split(' / ')[1])) || EXCLUSION_DIMENSIONS[0];
+          exclusionUsefulFor = (parsed.usefulFor || '').trim().replace(/\s+/g, ' ').substring(0, 80) || 'additional context';
+          exclusionReason = `${exclusionDimension.charAt(0).toUpperCase() + exclusionDimension.slice(1)}. Useful for: ${exclusionUsefulFor}.`;
         } catch (error) {
           console.warn(`⚠️ Failed to generate exclusion reason for "${paper.title}":`, error.message);
-          exclusionReason = `Lower priority compared to essential papers due to less direct connection or more specialized focus.`;
+          exclusionDimension = 'domain mismatch';
+          exclusionUsefulFor = 'additional context';
+          exclusionReason = `Domain mismatch. Useful for: additional context.`;
         }
-        
         return {
           ...paper,
           excerpt: null,
           excerptSource: 'none',
           extractionStatus: 'not-extracted',
-          relevanceScore: relevanceScore, // Store as 0-1 range
-          exclusionReason: exclusionReason // Why this paper wasn't chosen as essential
+          relevanceScore: relevanceScore,
+          exclusionReason,
+          exclusionDimension,
+          exclusionUsefulFor
         };
       })
     );
@@ -1043,11 +1052,84 @@ Return ONLY that one sentence, nothing else.`;
     );
     
     console.log(`✅ Action items generated for essential papers`);
-    
+
+    // Stage 6: Classify essential papers (evidence role, reading priority) and set-level limits
+    await updateJobProgress(jobId, 95, 'Classifying evidence roles and reading priorities...');
+    let essentialPapersWithRoles = essentialPapersWithActions;
+    let evidenceLimits = { canSupport: [], cannotSupport: [] };
+    try {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-pro' });
+      const paperListForRole = essentialPapersWithActions.map((p, i) =>
+        `${i + 1}. "${p.title}" (${p.year || 'Unknown'}): ${(p.abstract || '').substring(0, 300)}`
+      ).join('\n');
+      const rolePrompt = `You are classifying a set of essential papers for a research query.
+
+USER'S RESEARCH QUERY:
+"${title}"
+
+ESSENTIAL PAPERS (in order):
+${paperListForRole}
+
+TASK 1 - For EACH paper, assign exactly one value for:
+- evidenceRole: "primary_evidence" | "context" | "counterexample"
+  - primary_evidence: direct empirical or theoretical support for the query's core claims
+  - context: background, definitions, or framing that supports understanding (not the main evidence)
+  - counterexample: presents contrasting evidence, limitations, or alternative views the user should know
+- readingPriority: "must_read" | "safe_to_skim"
+  - must_read: core arguments, methods, or findings that are necessary to answer the query
+  - safe_to_skim: useful but secondary; can skim for key points if time is limited
+
+TASK 2 - For the SET as a whole, list:
+- canSupport: 3-5 short phrases describing what claims or conclusions this set CAN support (e.g. "causal effect of X on Y in population Z", "prevalence of phenomenon P").
+- cannotSupport: 2-4 short phrases describing what this set CANNOT support or its limits (e.g. "generalization beyond domain D", "temporal trends after 2020", "mechanism-level explanation").
+
+Respond with valid JSON only, no markdown or extra text:
+{
+  "papers": [
+    { "position": 1, "evidenceRole": "primary_evidence", "readingPriority": "must_read" },
+    ...
+  ],
+  "evidenceLimits": {
+    "canSupport": ["claim 1", "claim 2", ...],
+    "cannotSupport": ["limit 1", "limit 2", ...]
+  }
+}`;
+      const roleResult = await model.generateContent(rolePrompt);
+      const roleText = roleResult.response.text().trim().replace(/^```json?\s*|\s*```$/g, '').trim();
+      const parsed = JSON.parse(roleText);
+      if (parsed.papers && Array.isArray(parsed.papers)) {
+        const byPosition = Object.fromEntries((parsed.papers || []).map(p => [p.position, p]));
+        essentialPapersWithRoles = essentialPapersWithActions.map((p, i) => {
+          const pos = i + 1;
+          const r = byPosition[pos] || {};
+          return {
+            ...p,
+            evidenceRole: r.evidenceRole === 'primary_evidence' || r.evidenceRole === 'context' || r.evidenceRole === 'counterexample' ? r.evidenceRole : 'primary_evidence',
+            readingPriority: r.readingPriority === 'must_read' || r.readingPriority === 'safe_to_skim' ? r.readingPriority : 'must_read'
+          };
+        });
+      }
+      if (parsed.evidenceLimits && typeof parsed.evidenceLimits === 'object') {
+        evidenceLimits = {
+          canSupport: Array.isArray(parsed.evidenceLimits.canSupport) ? parsed.evidenceLimits.canSupport : [],
+          cannotSupport: Array.isArray(parsed.evidenceLimits.cannotSupport) ? parsed.evidenceLimits.cannotSupport : []
+        };
+      }
+      console.log(`✅ Evidence roles and limits classified`);
+    } catch (error) {
+      console.warn(`⚠️ Evidence role/limits classification failed, using defaults:`, error.message);
+      essentialPapersWithRoles = essentialPapersWithActions.map(p => ({
+        ...p,
+        evidenceRole: 'primary_evidence',
+        readingPriority: 'must_read'
+      }));
+    }
+
     // REVAMPED: Generate simplified, authoritative summary
     await updateJobProgress(jobId, 96, 'Creating research recommendations...');
     
-    const finalEssentialCount = essentialPapersWithActions.length;
+    const finalEssentialCount = essentialPapersWithRoles.length;
     const finalAdditionalCount = additionalPapersProcessed.length;
     // Total papers available overall = essential + additional (so declaration sums correctly, e.g. "analyzed 70, selected these 5")
     const totalPapers = finalEssentialCount + finalAdditionalCount;
@@ -1095,7 +1177,7 @@ Return ONLY the title, nothing else. Make it specific and clear.`;
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
       
-      const paperSummaries = essentialPapersWithActions.slice(0, 6).map((paper, idx) => 
+      const paperSummaries = essentialPapersWithRoles.slice(0, 6).map((paper, idx) => 
         `${idx + 1}. "${paper.title}" (${paper.year || 'Unknown'}): ${paper.abstract?.substring(0, 200) || 'No abstract'}`
       ).join('\n');
       
@@ -1152,7 +1234,7 @@ Return ONLY the bullet point list in markdown format, nothing else. Make it easy
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
       
-      const essentialTitles = essentialPapersWithActions.slice(0, 6).map((paper, idx) => 
+      const essentialTitles = essentialPapersWithRoles.slice(0, 6).map((paper, idx) => 
         `${idx + 1}. "${paper.title}" (${paper.year || 'Unknown'})`
       ).join('\n');
       
@@ -1231,7 +1313,7 @@ Return ONLY the exclusion sentence(s), nothing else.`;
     const enhancedSummary = {
       title: summaryTitle,
       declaration: declaration,
-      selectionCriteria: selectionCriteria, // Add selection criteria
+      selectionCriteria: selectionCriteria,
       authority: authority,
       confidence: confidenceLevel,
       essentialCount: finalEssentialCount,
@@ -1239,7 +1321,8 @@ Return ONLY the exclusion sentence(s), nothing else.`;
       totalPapers: totalPapers,
       keyTerms: keyTerms,
       howToProceed: howToProceed,
-      exclusionNote: exclusionNote // Add exclusion note
+      exclusionNote: exclusionNote,
+      evidenceLimits: evidenceLimits // What claims this set can/cannot support (limits)
     };
     
     console.log(`✅ Simplified summary generated:`, enhancedSummary);
@@ -1249,7 +1332,7 @@ Return ONLY the exclusion sentence(s), nothing else.`;
 
     // REVAMPED: Assemble final result with essential and additional papers
     const finalResult = {
-      essentialPapers: essentialPapersWithActions,
+      essentialPapers: essentialPapersWithRoles,
       additionalPapers: additionalPapersProcessed,
       query: title,
       processingTime: Date.now() - startTime,

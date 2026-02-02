@@ -401,12 +401,20 @@ export function AuthProvider({ children }) {
         
         console.log('🔗 OAuth result:', result);
         
-        // Check if there's an error in the result
         if (result.error) {
           console.error('❌ OAuth initiation error:', result.error);
           throw result.error;
         }
         
+        // Supabase returns data.url; the client must redirect to it for OAuth to proceed
+        if (result.data?.url && typeof window !== 'undefined') {
+          window.location.href = result.data.url;
+          return result;
+        }
+        if (typeof window !== 'undefined' && !result.data?.url) {
+          console.error('❌ OAuth succeeded but no redirect URL returned');
+          throw new Error('Google sign-in could not start. Check redirect URL in Supabase (e.g. Site URL and Redirect URLs).');
+        }
         return result;
       } catch (error) {
         console.error('❌ OAuth error in signInWithGoogle:', error);
