@@ -9,3 +9,5 @@ ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT false;
 -- Create index for better query performance when filtering pinned conversations
 CREATE INDEX IF NOT EXISTS idx_conversations_pinned ON public.conversations(pinned) WHERE pinned = true;
 
+
+

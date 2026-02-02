@@ -197,3 +197,5 @@ SELECT
   COUNT(*) FILTER (WHERE onboarding_completed = true) as users_completed_onboarding
 FROM public.profiles;
 
+
+

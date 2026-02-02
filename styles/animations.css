@@ -25,6 +25,21 @@
   animation: fadeIn 1s ease-in-out forwards;
 }
 
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up-fade {
+  animation: slideUpFade 0.35s ease-out forwards;
+}
+
 /* Fix spacing in assistant messages */
 .prose p {
   margin-bottom: 0.75em;

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { X, Sparkles, Search, FileText, GitBranch, BookOpen, ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 
-const ONBOARDING_STEPS = [
+const ONBOARDING_STEPS_ALL = [
   {
     id: 1,
     title: "Welcome to Cicadus!",
@@ -55,7 +56,10 @@ const ONBOARDING_STEPS = [
 export default function OnboardingFlow({ onComplete, onSkip }) {
   const [currentStep, setCurrentStep] = useState(0);
   const [isAnimating, setIsAnimating] = useState(false);
-
+  const ONBOARDING_STEPS = useMemo(
+    () => (CITATION_TREE_HIDDEN ? ONBOARDING_STEPS_ALL.filter((s) => s.id !== 3 && s.id !== 4) : ONBOARDING_STEPS_ALL),
+    []
+  );
   const currentStepData = ONBOARDING_STEPS[currentStep];
   const Icon = currentStepData?.icon || Sparkles;
   const isLastStep = currentStep === ONBOARDING_STEPS.length - 1;
@@ -218,4 +222,6 @@ export default function OnboardingFlow({ onComplete, onSkip }) {
     </div>
   );
 }
+
+
 

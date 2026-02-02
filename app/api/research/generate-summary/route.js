@@ -15,7 +15,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Papers array is required" }, { status: 400 });
     }
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
 
     // Generate prelude
     const preludePrompt = `Based on the user's research query: "${userQuery}"

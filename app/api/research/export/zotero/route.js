@@ -71,7 +71,11 @@ export async function GET(request) {
     }
 
     const result = job.result_json || {};
-    const papers = result.papers || [];
+    // Support both old structure (papers) and new structure (essentialPapers + additionalPapers)
+    const papers = result.papers || 
+                   (result.essentialPapers && result.additionalPapers 
+                     ? [...(result.essentialPapers || []), ...(result.additionalPapers || [])]
+                     : result.essentialPapers || result.additionalPapers || []);
 
     // Generate RIS format
     let risContent = "";

@@ -158,11 +158,12 @@ const MessageList = ({
       <div className={`max-w-[800px] mx-auto space-y-3 px-6 relative transition-all duration-500 ${isZenMode ? 'space-y-4' : ''}`}>
         {/* Removed simulation controls */}
 
-        {messages.map((message) => {
+        {messages.map((message, index) => {
           const isNew = newMessageIds.has(message.id);
-          // Determine zen mode per message based on message.mode property
           const messageIsZenMode = message.mode === 'zen';
-          console.log('Rendering message:', message.id, 'isNewResponse:', isNew, 'role:', message.role, 'mode:', message.mode, 'isZenMode:', messageIsZenMode);
+          const researchQuery = message.isThinking && index > 0 && messages[index - 1]?.role === 'user'
+            ? (messages[index - 1].content || '').trim().slice(0, 500)
+            : undefined;
           return (
             <MessageItem
               key={message.id}
@@ -179,6 +180,7 @@ const MessageList = ({
               isZenMode={messageIsZenMode}
               onRetry={onRetry}
               onCancel={onCancel}
+              researchQuery={researchQuery}
             />
           );
         })}

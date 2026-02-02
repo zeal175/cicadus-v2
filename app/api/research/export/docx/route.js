@@ -75,7 +75,11 @@ export async function GET(request) {
     const query = result.query || "Research Query";
     const enhancedSummary = result.enhancedSummary || {};
     const gapAnalysis = enhancedSummary.gapAnalysis || {};
-    const papers = result.papers || [];
+    // Support both old structure (papers) and new structure (essentialPapers + additionalPapers)
+    const papers = result.papers || 
+                   (result.essentialPapers && result.additionalPapers 
+                     ? [...(result.essentialPapers || []), ...(result.additionalPapers || [])]
+                     : result.essentialPapers || result.additionalPapers || []);
 
     // Helper to strip HTML/markdown
     const stripMarkdown = (text) => {

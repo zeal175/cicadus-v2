@@ -228,3 +228,5 @@ COMMENT ON COLUMN public.profiles.total_jobs_count IS 'Total number of citation 
 COMMENT ON COLUMN public.profiles.first_job_created_at IS 'Timestamp of user''s first citation job';
 COMMENT ON COLUMN public.profiles.last_active_at IS 'Last activity timestamp from jobs or profile updates';
 
+
+

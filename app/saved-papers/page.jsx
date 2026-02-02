@@ -12,6 +12,7 @@ import { toast } from "@/hooks/use-toast"
 import { ArrowLeft, Calendar, FileText, Eye, Trash2, Plus, RefreshCw, FolderPlus } from "lucide-react"
 
 import CitationGraphView from "@/components/citationGraph/citationGraphView"
+import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags"
 
 // Cache for saved papers - persists across tab switches
 let papersCache = null
@@ -267,11 +268,10 @@ export default function SavedPapersPage() {
     return null
   }
 
-  // Render citation graph view
-  if (viewMode === 'graph' && selectedPaper) {
+  // Render citation graph view (hidden when citation tree disabled)
+  if (!CITATION_TREE_HIDDEN && viewMode === 'graph' && selectedPaper) {
     return (
       <div className="h-screen bg-[#1E1E1E] text-white">
-        {/* Citation Graph */}
         <CitationGraphView
           citationId={selectedPaper.root_paper_id}
           citationData={selectedPaper.citation_tree}
@@ -353,7 +353,7 @@ export default function SavedPapersPage() {
             </div>
             <h2 className="text-lg font-light text-white mb-2">No saved papers yet</h2>
             <p className="text-white/40 text-center max-w-md mb-6 leading-relaxed text-sm">
-              Start exploring citation trees and save your discoveries for easy access later.
+              {CITATION_TREE_HIDDEN ? 'Save papers from research for easy access later.' : 'Start exploring citation trees and save your discoveries for easy access later.'}
             </p>
             <Button
               onClick={() => router.push('/')}
@@ -417,6 +417,7 @@ export default function SavedPapersPage() {
                     >
                       <FolderPlus className="w-4 h-4" />
                     </Button>
+                    {!CITATION_TREE_HIDDEN && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -426,6 +427,7 @@ export default function SavedPapersPage() {
                     >
                       <Eye className="w-4 h-4" />
                     </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"

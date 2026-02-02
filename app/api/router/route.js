@@ -51,7 +51,17 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
 
 export async function POST(request) {
   try {
-    const payload = await request.json();
+    let payload;
+    try {
+      const text = await request.text();
+      payload = text ? JSON.parse(text) : {};
+    } catch (parseError) {
+      console.warn("🔥 /api/router: Invalid or empty JSON body", parseError?.message);
+      return NextResponse.json(
+        { error: "Invalid or empty request body. Expected JSON with message or messages." },
+        { status: 400 }
+      );
+    }
     const message = payload?.message || payload?.messages?.at(-1)?.content;
 
     if (!message) {

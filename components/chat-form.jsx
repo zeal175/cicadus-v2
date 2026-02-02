@@ -68,12 +68,11 @@ import ReactMarkdown from "react-markdown";
 import { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
-import TreeNodeHorizontal from "@/components/citationTree/treeNodeHorizontal";
 import PDFUpload from "@/components/PDFUpload";
 import ProjectFileUpload from "@/components/ProjectFileUpload";
 import InlineOnboarding from "@/components/InlineOnboarding";
 import ShareDialog from "@/components/ShareDialog";
-
+import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 
 export function ChatForm({ projectId: propProjectId = null, conversationId: propConversationId = null }) {
   const [messages, setMessages] = useState([]);
@@ -102,6 +101,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [activeDropdownId, setActiveDropdownId] = useState(null);
   const [isResearch, setIsResearch] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
+  const [hasMoreContentBelow, setHasMoreContentBelow] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
   const [showPDFUpload, setShowPDFUpload] = useState(false);
   const [activeJobIds, setActiveJobIds] = useState([]);
@@ -880,12 +880,18 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
     const handleScroll = () => {
       const { scrollTop, scrollHeight, clientHeight } = container;
       const isNearBottom = scrollHeight - scrollTop - clientHeight < 100;
+      const hasMoreContent = scrollHeight > clientHeight && !isNearBottom;
+      
       setShowScrollButton(!isNearBottom);
+      setHasMoreContentBelow(hasMoreContent);
     };
 
+    // Initial check
+    handleScroll();
+    
     container.addEventListener('scroll', handleScroll);
     return () => container.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [messages.length]); // Re-check when messages change
 
   useEffect(() => {
     if (currentConversationId) {
@@ -1090,8 +1096,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           console.log(`📊 Updating job status: ${job.status}, processingTime: ${job.processingTimeMs}ms, jobType: ${job.jobType}, progress: ${job.progress}% (type: ${typeof job.progress}), progressMessage: ${job.progressMessage}`);
           console.log(`📊 Job result structure:`, {
             hasResult: !!job.result,
-            hasPapers: !!(job.result?.papers),
-            papersLength: job.result?.papers?.length || 0,
+            hasEssentialPapers: !!(job.result?.essentialPapers),
+            hasAdditionalPapers: !!(job.result?.additionalPapers),
+            hasLegacyPapers: !!(job.result?.papers),
+            essentialCount: job.result?.essentialPapers?.length || 0,
+            additionalCount: job.result?.additionalPapers?.length || 0,
+            legacyPapersLength: job.result?.papers?.length || 0,
             resultKeys: job.result ? Object.keys(job.result) : []
           });
           
@@ -1143,8 +1153,35 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
             // Handle research jobs
             if (job.jobType === 'research') {
-              if (job.result?.papers && Array.isArray(job.result.papers)) {
-                console.log('📊 Research job completed with papers, processing results:', job.result);
+              // REVAMPED: Check for new structure (essentialPapers/additionalPapers) or legacy (papers)
+              // Accept structure if EITHER essentialPapers OR additionalPapers exists as arrays
+              const hasEssentialPapers = Array.isArray(job.result?.essentialPapers);
+              const hasAdditionalPapers = Array.isArray(job.result?.additionalPapers);
+              const hasNewStructure = hasEssentialPapers || hasAdditionalPapers;
+              const hasLegacyStructure = Array.isArray(job.result?.papers);
+              
+              // Debug logging
+              console.log('🔍 Checking research result structure:', {
+                hasResult: !!job.result,
+                hasEssentialPapers,
+                hasAdditionalPapers,
+                hasNewStructure,
+                hasLegacyStructure,
+                essentialCount: job.result?.essentialPapers?.length ?? 'N/A',
+                additionalCount: job.result?.additionalPapers?.length ?? 'N/A',
+                legacyCount: job.result?.papers?.length ?? 'N/A',
+                resultKeys: job.result ? Object.keys(job.result) : []
+              });
+              
+              if (hasNewStructure || hasLegacyStructure) {
+                console.log('📊 Research job completed with papers, processing results:', {
+                  hasEssentialPapers,
+                  hasAdditionalPapers,
+                  hasLegacyPapers: hasLegacyStructure,
+                  essentialCount: job.result?.essentialPapers?.length || 0,
+                  additionalCount: job.result?.additionalPapers?.length || 0,
+                  legacyCount: job.result?.papers?.length || 0
+                });
                 const finalMsg = await processResearchResponse(job.result, userQuery, jobId);
                 setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
                 setCurrentMessageId(finalMsg.id);
@@ -1160,7 +1197,15 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 removeActiveJob(jobId);
                 return;
               } else {
-                console.error('❌ Research job completed but no papers found:', job.result);
+                console.error('❌ Research job completed but no papers found:', {
+                  result: job.result,
+                  resultType: typeof job.result,
+                  hasResult: !!job.result,
+                  resultKeys: job.result ? Object.keys(job.result) : [],
+                  essentialPapersType: typeof job.result?.essentialPapers,
+                  additionalPapersType: typeof job.result?.additionalPapers,
+                  papersType: typeof job.result?.papers
+                });
                 // Still stop polling even if no papers
                 const errorMsg = processChatResponse({ content: 'Research completed but no papers were found. Please try a different search.' });
                 setMessages(prev => prev.map(m => m.id === placeholderId ? { ...errorMsg, isThinking: false } : m));
@@ -1263,25 +1308,31 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
       // Final check to see if job completed during the last poll
       try {
-        const finalRes = await fetch(`/api/citation-jobs/status/${jobId}`);
-        if (finalRes.ok) {
-          const finalJob = await finalRes.json();
-          if (finalJob.status === 'complete' && finalJob.jobType === 'research' && finalJob.result?.papers) {
-            console.log('📊 Job completed during final check, processing results:', finalJob.result);
-            const finalMsg = await processResearchResponse(finalJob.result, userQuery, data.jobId);
-            setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
-            setCurrentMessageId(finalMsg.id);
-            setIsGenerating(false);
-            setIsLoading(false);
-            setIsResearch(true);
-            await chatService.saveMessage(currentConversationId, finalMsg.content, finalMsg.role);
+          const finalRes = await fetch(`/api/citation-jobs/status/${jobId}`);
+          if (finalRes.ok) {
+            const finalJob = await finalRes.json();
+            // REVAMPED: Check for new structure (essentialPapers/additionalPapers) or legacy (papers)
+            const hasEssentialPapers = Array.isArray(finalJob.result?.essentialPapers);
+            const hasAdditionalPapers = Array.isArray(finalJob.result?.additionalPapers);
+            const hasNewStructure = hasEssentialPapers || hasAdditionalPapers;
+            const hasLegacyStructure = Array.isArray(finalJob.result?.papers);
+            
+            if (finalJob.status === 'complete' && finalJob.jobType === 'research' && (hasNewStructure || hasLegacyStructure)) {
+              console.log('📊 Job completed during final check, processing results:', finalJob.result);
+              const finalMsg = await processResearchResponse(finalJob.result, userQuery, data.jobId);
+              setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
+              setCurrentMessageId(finalMsg.id);
+              setIsGenerating(false);
+              setIsLoading(false);
+              setIsResearch(true);
+              await chatService.saveMessage(currentConversationId, finalMsg.content, finalMsg.role);
 
-            // Clear thinking state from localStorage
-            const thinkingStateKey = `thinking_state_${currentConversationId}`;
-            localStorage.removeItem(thinkingStateKey);
-            return;
+              // Clear thinking state from localStorage
+              const thinkingStateKey = `thinking_state_${currentConversationId}`;
+              localStorage.removeItem(thinkingStateKey);
+              return;
+            }
           }
-        }
       } catch (finalError) {
         console.log('Final check failed:', finalError);
       }
@@ -1620,7 +1671,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
     };
   };
 
-  // Define processResearchResponse at component level so it can be accessed by polling
+  // REVAMPED: Process research response with essential/additional paper structure
   const processResearchResponse = async (data, userQuery = null, jobId = null) => {
     // Helper function to ensure string values
     const ensureString = (value) => {
@@ -1630,69 +1681,75 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       return String(value).trim();
     };
 
-    // Process papers first
-    const processedPapers = Array.isArray(data.papers)
-      ? data.papers.map(paper => {
-        // Process authors - handle both string and object formats
-        let authorString;
-        if (Array.isArray(paper.authors)) {
-          authorString = paper.authors.map(author => {
-            if (typeof author === 'string') return author;
-            // Handle author object format
-            if (typeof author === 'object') {
-              const name = [author.given, author.family].filter(Boolean).join(' ');
-              return name || 'Unknown Author';
-            }
-            return 'Unknown Author';
-          }).join(', ');
-        } else if (typeof paper.authors === 'string') {
-          authorString = paper.authors;
-        } else if (typeof paper.author === 'string') {
-          authorString = paper.author;
-        } else if (Array.isArray(paper.author)) {
-          authorString = paper.author.map(a => ensureString(a)).join(', ');
-        } else {
-          authorString = 'Unknown Author';
-        }
+    // Helper function to process papers
+    const processPaper = (paper) => {
+      let authorString;
+      if (Array.isArray(paper.authors)) {
+        authorString = paper.authors.map(author => {
+          if (typeof author === 'string') return author;
+          if (typeof author === 'object') {
+            const name = [author.given, author.family].filter(Boolean).join(' ');
+            return name || 'Unknown Author';
+          }
+          return 'Unknown Author';
+        }).join(', ');
+      } else if (typeof paper.authors === 'string') {
+        authorString = paper.authors;
+      } else if (typeof paper.author === 'string') {
+        authorString = paper.author;
+      } else if (Array.isArray(paper.author)) {
+        authorString = paper.author.map(a => ensureString(a)).join(', ');
+      } else {
+        authorString = 'Unknown Author';
+      }
 
-        return {
-          title: ensureString(paper.title) || "Untitled",
-          author: authorString,
-          year: ensureString(paper.year) || "N/A",
-          abstract: ensureString(paper.abstract) || "No abstract available",
-          citation: ensureString(paper.citation) || "",
-          link: ensureString(paper.url || paper.link) || "#",
-          source: paper.source,
-          searchStrategy: paper.searchStrategy,
-          relevanceScore: paper.relevanceScore,
-          relevanceReason: paper.relevanceReason,
-          excerpt: paper.excerpt || null, // Include excerpt for citation modal
-          doi: paper.doi || null,
-          url: paper.url || paper.link || null
-        };
-      })
+      return {
+        title: ensureString(paper.title) || "Untitled",
+        author: authorString,
+        year: ensureString(paper.year) || "N/A",
+        abstract: ensureString(paper.abstract) || "No abstract available",
+        citation: ensureString(paper.citationCount || paper.citation) || "",
+        link: ensureString(paper.url || paper.link) || "#",
+        source: paper.source,
+        relevanceScore: paper.valueScore || paper.relevanceScore || 0,
+        readingReasons: paper.readingReasons || [],
+        actionItems: paper.actionItems || [],
+        excerpt: paper.excerpt || null,
+        doi: paper.doi || null,
+        url: paper.url || paper.link || null,
+        accessibility: paper.accessibility || 'abstract-only',
+        position: paper.position || 0,
+        connectionType: paper.networkRelevance?.connectionType || 'distant',
+        semanticSimilarity: paper.networkRelevance?.semanticAnalysis?.similarity || 0
+      };
+    };
+
+    // Process essential papers
+    const processedEssentialPapers = Array.isArray(data.essentialPapers)
+      ? data.essentialPapers.map(processPaper)
       : [];
 
-    // Use enhanced summary if available, otherwise fall back to legacy format
-    let prelude, conclusion, keyFindings;
-
-    if (data.enhancedSummary) {
-      prelude = data.enhancedSummary.prelude || "Here are some relevant papers I found:";
-      keyFindings = data.enhancedSummary.keyFindings || "";
-      conclusion = data.enhancedSummary.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
-    } else {
-      prelude = data.prelude || "Here are some relevant papers I found:";
-      conclusion = data.conclusion || "Would you like me to explain any specific concepts from these papers in more detail?";
-    }
+    // Process additional papers
+    const processedAdditionalPapers = Array.isArray(data.additionalPapers)
+      ? data.additionalPapers.map(processPaper)
+      : [];
 
     const formattedContent = {
-      prelude,
-      papers: processedPapers,
-      conclusion,
-      enhancedSummary: data.enhancedSummary,
+      query: userQuery || data.query,
+      essentialPapers: processedEssentialPapers,
+      additionalPapers: processedAdditionalPapers,
+      summary: data.summary || {
+        title: `Your ${processedEssentialPapers.length} Essential Papers`,
+        declaration: `I've analyzed ${processedEssentialPapers.length + processedAdditionalPapers.length} papers and selected these ${processedEssentialPapers.length} as your starting point for what to read and how to use each paper.`,
+        authority: `Start with these papers.`,
+        totalPapers: data.metadata?.paperCount || processedEssentialPapers.length + processedAdditionalPapers.length,
+        essentialCount: processedEssentialPapers.length,
+        additionalCount: processedAdditionalPapers.length
+      },
+      intentSignature: data.intentSignature || {},
       searchMetadata: data.searchMetadata,
       metadata: data.metadata,
-      jobId: jobId || null // Store jobId in content for export functionality
+      jobId: jobId || null
     };
 
     return {
@@ -1700,8 +1757,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       role: "assistant",
       content: JSON.stringify(formattedContent),
       conversation_id: currentConversationId,
-      contentType: "research", // Mark as research type for rendering
-      jobId: jobId || null // Store jobId for export functionality
+      contentType: "research",
+      jobId: jobId || null
     };
   };
 
@@ -1953,7 +2010,13 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                   progressMessage: job.progressMessage
                 }));
 
-                if (job.status === 'complete' && job.jobType === 'research' && job.result?.papers) {
+                // REVAMPED: Check for new structure (essentialPapers/additionalPapers) or legacy (papers)
+                const hasEssentialPapers = Array.isArray(job.result?.essentialPapers);
+                const hasAdditionalPapers = Array.isArray(job.result?.additionalPapers);
+                const hasNewStructure = hasEssentialPapers || hasAdditionalPapers;
+                const hasLegacyStructure = Array.isArray(job.result?.papers);
+                
+                if (job.status === 'complete' && job.jobType === 'research' && (hasNewStructure || hasLegacyStructure)) {
                   // Double-check if job was already completed to prevent race conditions
                   if (isJobCompleted(data.jobId)) {
                     console.log('⚠️ Job already completed by another process, stopping polling:', data.jobId);
@@ -2098,7 +2161,13 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               const finalRes = await fetch(`/api/citation-jobs/status/${data.jobId}`);
               if (finalRes.ok) {
                 const finalJob = await finalRes.json();
-                if (finalJob.status === 'complete' && finalJob.jobType === 'research' && finalJob.result?.papers) {
+                // Check for new structure (essentialPapers/additionalPapers) or legacy (papers)
+                const hasEssentialPapers = Array.isArray(finalJob.result?.essentialPapers);
+                const hasAdditionalPapers = Array.isArray(finalJob.result?.additionalPapers);
+                const hasNewStructure = hasEssentialPapers || hasAdditionalPapers;
+                const hasLegacyStructure = Array.isArray(finalJob.result?.papers);
+                
+                if (finalJob.status === 'complete' && finalJob.jobType === 'research' && (hasNewStructure || hasLegacyStructure)) {
                   console.log('📊 Job completed during final check, processing results:', finalJob.result);
                   const finalMsg = await processResearchResponse(finalJob.result, userMessage.content, data.jobId);
                   setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
@@ -3258,6 +3327,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                             <FolderOpen className="h-4 w-4" />
                             <span>Add Saved Papers</span>
                           </button>
+                          {!CITATION_TREE_HIDDEN && (
                           <button
                             onClick={() => setShowProjectFileUpload(true)}
                             className="flex items-center gap-2 px-3 py-1.5 bg-lime-500/20 hover:bg-lime-500/30 text-lime-400 border border-lime-500/30 rounded-md text-sm font-medium transition-colors"
@@ -3275,6 +3345,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                               </>
                             )}
                           </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -3328,8 +3399,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     </div>
                   </div>
 
-                  {/* Add Papers Button at Bottom - Only show when there are papers */}
-                  {projectPapers.length > 0 && (
+                  {/* Add Papers Button at Bottom - Only show when there are papers (hidden when citation tree disabled) */}
+                  {!CITATION_TREE_HIDDEN && projectPapers.length > 0 && (
                     <div className="sticky bottom-0 border-t border-white/5 bg-[#1B1B1B]/95 backdrop-blur-xl flex-shrink-0">
                       <div className="max-w-4xl mx-auto px-6 py-4">
                         <button
@@ -3353,7 +3424,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     </div>
                   )}
 
-                  {/* Project File Upload Dialog */}
+                  {/* Project File Upload Dialog (hidden when citation tree disabled) */}
+                  {!CITATION_TREE_HIDDEN && (
                   <Dialog open={showProjectFileUpload} onOpenChange={setShowProjectFileUpload}>
                     <DialogContent className="max-w-md bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
                       <DialogHeader>
@@ -3406,6 +3478,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       />
                     </DialogContent>
                   </Dialog>
+                  )}
 
                   {/* Add Saved Papers Dialog */}
                   <Dialog open={showAddSavedPapersDialog} onOpenChange={setShowAddSavedPapersDialog}>
@@ -3578,6 +3651,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         >
                           <PaperclipIcon className="h-4 w-4" />
                         </button>
+                        {!CITATION_TREE_HIDDEN && (
                         <button
                           type="button"
                           onClick={() => setShowPDFUpload(true)}
@@ -3590,6 +3664,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         >
                           <Upload className="h-4 w-4" />
                         </button>
+                        )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
                         <div className="flex items-center gap-0.5 ml-1">
                           <Tooltip>
@@ -3985,6 +4060,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                   </div>
                 )}
               </div>
+              
               <div className={`fixed bottom-0 left-0 right-0 py-6 lg:py-5 transition-all duration-300 ease-in-out backdrop-blur-xl ${
                 activeProjectId 
                   ? 'bg-[#1B1B1B]/95 border-t border-lime-500/10' 
@@ -4061,6 +4137,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         >
                           <PaperclipIcon className="h-4 w-4" />
                         </button>
+                        {!CITATION_TREE_HIDDEN && (
                         <button
                           type="button"
                           onClick={() => setShowPDFUpload(true)}
@@ -4073,6 +4150,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         >
                           <Upload className="h-4 w-4" />
                         </button>
+                        )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
                         <div className="flex items-center gap-0.5 ml-1">
                           <Tooltip>
@@ -4256,17 +4334,48 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                   </div>
                 </div>
               </div>
+              
+              {/* Scroll indicator - shows when there's more content below */}
+              {hasMoreContentBelow && (
+                <div 
+                  className={`fixed left-0 right-0 pointer-events-none z-[45] transition-opacity duration-300 ${
+                    // Position just above the input box (input box is ~140px tall with padding)
+                    'bottom-[140px] lg:bottom-[130px]'
+                  } ${
+                    // On mobile, full width. On md+, adjust based on sidebar state
+                    'md:left-20'
+                  } ${!sidebarCollapsed ? 'md:left-[256px]' : ''}`}
+                  style={{ 
+                    height: '100px',
+                    background: 'linear-gradient(to top, rgba(27, 27, 27, 0.98) 0%, rgba(27, 27, 27, 0.90) 50%, transparent 100%)',
+                    backdropFilter: 'blur(6px)'
+                  }}
+                >
+                  <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-auto">
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#282928]/95 border border-white/20 backdrop-blur-sm shadow-lg">
+                      <svg 
+                        className="w-4 h-4 text-white/70 animate-bounce" 
+                        fill="none" 
+                        stroke="currentColor" 
+                        viewBox="0 0 24 24"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                      </svg>
+                      <span className="text-xs text-white/70 font-medium">More messages below</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
-        {/* Citation Tree Popup */}
-        {treePopupOpen && selectedCitationData && (
+        {/* Citation Tree Popup (hidden when citation tree disabled) */}
+        {!CITATION_TREE_HIDDEN && treePopupOpen && selectedCitationData && (
           <CitationTreePopup
             open={treePopupOpen}
             onOpenChange={(isOpen) => {
               setTreePopupOpen(isOpen);
               if (!isOpen) {
-                // Clear citation data when closing popup
                 setSelectedCitationId(null);
                 setSelectedCitationData(null);
               }
@@ -4276,8 +4385,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           />
         )}
 
-        {/* PDF Upload Modal */}
-        {showPDFUpload && (
+        {/* PDF Upload Modal (hidden when citation tree disabled) */}
+        {!CITATION_TREE_HIDDEN && showPDFUpload && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
             <div className="bg-white dark:bg-transparent rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
               <div className="p-6">

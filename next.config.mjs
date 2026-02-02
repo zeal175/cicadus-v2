@@ -20,6 +20,8 @@ const nextConfig = {
     webpackBuildWorker: true,
     parallelServerBuildTraces: true,
     parallelServerCompiles: true,
+    // Tree-shake large icon/data packages (only bundle used exports)
+    optimizePackageImports: ['lucide-react', 'date-fns'],
   },
   
   // Move deprecated options to root level

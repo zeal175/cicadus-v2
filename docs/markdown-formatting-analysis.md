@@ -243,3 +243,5 @@ return {
 2. **Short-term:** Update extraction functions to match prompt structure
 3. **Long-term:** Improve prompt to ensure AI generates correct format, or switch to structured output (JSON)
 
+
+

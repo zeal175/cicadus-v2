@@ -6,6 +6,7 @@ import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/chatMemoryConfig";
 import { uploadPDFToStorage } from "@/lib/storage";
 import { getCanonicalPaperId } from "@/lib/paperIdResolver";
+import { calculateNetworkRelevanceScore, generateReadingReasonsForEssentialPapers, generateActionItems, discoverPapersFromCitationNetworks, generateFallbackReasons } from "@/lib/enhancedNetworkScoring";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
@@ -289,11 +290,16 @@ async function processResearchJobInBackground(jobId, title) {
     
     console.log(`🔍 Researching papers for "${title}" using successive search`);
     
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:290',message:'Starting research job',data:{title,jobId},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,C'})}).catch(()=>{});
+    // #endregion
+    
     // Always use comprehensive successive search for maximum coverage
     const shouldUseSuccessiveSearch = true;
     
     let researchResults;
     let searchMetadata = {};
+    let intentSignature = null; // Initialize outside block scope
     
     if (shouldUseSuccessiveSearch) {
       console.log("🚀 Using successive search for comprehensive results");
@@ -316,7 +322,12 @@ async function processResearchJobInBackground(jobId, title) {
         onProgress: progressCallback
       });
       
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:320',message:'successiveSearch completed',data:{hasResults:!!successiveResults,hasIntentSignature:!!successiveResults?.intentSignature,resultKeys:Object.keys(successiveResults||{}),resultsLength:successiveResults?.results?.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B,D'})}).catch(()=>{});
+      // #endregion
+      
       researchResults = successiveResults.results;
+      intentSignature = successiveResults.intentSignature || null; // Extract here
       searchMetadata = {
         searchType: 'successive',
         iterations: successiveResults.iterations,
@@ -325,6 +336,10 @@ async function processResearchJobInBackground(jobId, title) {
         finalSummary: successiveResults.finalSummary,
         insights: successiveResults.insights
       };
+      
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:335',message:'Extracted data from successiveResults',data:{hasIntentSignature:!!intentSignature,intentSignatureKeys:intentSignature?Object.keys(intentSignature):null,resultsCount:researchResults?.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,B'})}).catch(()=>{});
+      // #endregion
       
       console.log(`✅ Successive search found ${researchResults.length} papers across ${successiveResults.iterations} iterations`);
       
@@ -402,69 +417,426 @@ async function processResearchJobInBackground(jobId, title) {
     }
 
     // Update progress for deduplication
-    await updateJobProgress(jobId, 85, 'Deduplicating and scoring papers...');
+    await updateJobProgress(jobId, 82, 'Deduplicating and scoring papers...');
     
     // Deduplicate papers before scoring
     const deduplicatedPapers = deduplicatePapers(researchResults);
     console.log(`🔄 Deduplication: ${researchResults.length} → ${deduplicatedPapers.length} papers`);
     
-    // Update progress for AI scoring
-    await updateJobProgress(jobId, 90, 'Calculating relevance scores...');
+    // Update progress for network-based scoring
+    await updateJobProgress(jobId, 85, 'Analyzing paper relevance with network-based scoring...');
     
-    // Add AI-powered relevance scores to papers
-    const papersWithScores = await calculateRelevanceScores(deduplicatedPapers, title, jobId);
-    
-    // Apply quality ranking (down-rank low-quality, don't filter)
-    console.log(`⭐ Applying quality ranking and confidence labeling...`);
-    const { rankPapersByQuality, rankPapersByQualityWithConfidence } = await import('@/lib/researchQualityFilter');
-    
-    // Down-rank low-quality papers but keep them (mark with confidence labels)
-    const papersWithConfidence = rankPapersByQualityWithConfidence(papersWithScores);
-    console.log(`⭐ Quality confidence labeling: ${papersWithConfidence.length} papers (all kept, low-quality down-ranked)`);
-    
-    // Rank papers by quality (low-quality will be at bottom) - but we'll sort by relevance for display
-    const rankedPapers = rankPapersByQuality(papersWithConfidence, title);
-    console.log(`⭐ Papers ranked by quality and relevance`);
-    
-    // Sort papers by RELEVANCE first (primary), then RECENT YEAR (secondary)
-    // This ensures the most relevant AND most recent papers are prioritized
-    const sortedByRelevance = [...rankedPapers].sort((a, b) => {
-      // Primary: Relevance score (most relevant first)
-      const relevanceA = a.relevanceScore || 0;
-      const relevanceB = b.relevanceScore || 0;
-      if (Math.abs(relevanceB - relevanceA) > 0.05) { // 5% threshold for relevance
-        return relevanceB - relevanceA;
+    // REVAMPED: Filter accessible papers first
+    console.log(`🔍 Filtering accessible papers...`);
+    const accessiblePapers = deduplicatedPapers.filter(paper => {
+      // Check if paper has full text already extracted
+      if (paper.hasFullText) return true;
+      
+      // Check if paper has PDF URL
+      if (paper.pdfUrl) return true;
+      
+      // Check if paper is from arXiv - these are always accessible
+      // Check multiple ways: isArxiv flag, arxivId field, id field pattern, or URL
+      const isArxivPaper = paper.isArxiv || 
+                          paper.arxivId || 
+                          (paper.id && /^\d{4}\.\d{4,5}(v\d+)?$/.test(paper.id)) ||
+                          (paper.url && paper.url.includes('arxiv.org'));
+      
+      if (isArxivPaper) {
+        return true;
       }
       
-      // Secondary: Year (most recent first) - prioritize recent publications
-      const yearA = a.year || 0;
-      const yearB = b.year || 0;
-      if (yearB !== yearA) {
-        return yearB - yearA; // Most recent first
+      // Check if paper has DOI and substantial abstract
+      if (paper.doi && paper.abstract && paper.abstract.length > 200) {
+        return true;
       }
       
-      // Tertiary: Quality score (if relevance and year are similar)
-      const qualityA = a.qualityMetrics?.qualityScore || 0;
-      const qualityB = b.qualityMetrics?.qualityScore || 0;
-      return qualityB - qualityA;
+      return false;
+    });
+    console.log(`✅ Accessibility filtering: ${deduplicatedPapers.length} → ${accessiblePapers.length} accessible papers`);
+    
+    // Log arxiv paper count for debugging
+    const arxivCount = accessiblePapers.filter(p => 
+      p.isArxiv || p.arxivId || (p.url && p.url.includes('arxiv.org'))
+    ).length;
+    if (arxivCount > 0) {
+      console.log(`📄 Found ${arxivCount} arXiv papers in accessible set`);
+    }
+    
+    // REVAMPED: Calculate network-based relevance scores
+    console.log(`🎯 Calculating network-based relevance scores...`);
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:426',message:'Before intentSignature processing',data:{hasIntentSignature:!!intentSignature,intentSignatureValue:intentSignature,title},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,B,D'})}).catch(()=>{});
+    // #endregion
+    
+    // Use intentSignature extracted earlier or create fallback
+    if (!intentSignature) {
+      intentSignature = {
+        keyTerms: title.split(' ').slice(0, 3),
+        intentType: 'specific_topic',
+        originalQuery: title
+      };
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:437',message:'Using fallback intentSignature',data:{intentSignature},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B,D'})}).catch(()=>{});
+      // #endregion
+    }
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:442',message:'Starting network scoring',data:{accessibleCount:accessiblePapers.length,hasIntentSignature:!!intentSignature,intentSignatureKeys:intentSignature?Object.keys(intentSignature):null},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
+    
+    const papersWithNetworkScores = await Promise.all(
+      accessiblePapers.map(async (paper) => {
+        try {
+          const networkRelevance = await calculateNetworkRelevanceScore(
+            paper,
+            title,
+            intentSignature,
+            accessiblePapers
+          );
+          
+          // Keep raw score for sorting, but normalize for display
+          // Network scores can be 0-1000+, normalize to 0-1 range using 150 as factor
+          const rawScore = networkRelevance.score;
+          const normalizedScore = Math.max(0, Math.min(1, rawScore / 150));
+          
+          return {
+            ...paper,
+            networkRelevance: {
+              ...networkRelevance,
+              rawScore: rawScore, // Keep raw score for reference
+              score: rawScore // Keep raw for sorting
+            },
+            valueScore: rawScore, // Use raw score for sorting
+            relevanceScore: normalizedScore // Normalized (0-1) for UI display
+          };
+        } catch (error) {
+          console.error(`Error scoring paper ${paper.title}:`, error);
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:465',message:'Network scoring error',data:{paperTitle:paper.title,error:error.message,stack:error.stack},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+          // #endregion
+          return {
+            ...paper,
+            networkRelevance: {
+              score: 0,
+              connectionDistance: 3,
+              connectionType: 'distant'
+            },
+            valueScore: 0,
+            relevanceScore: 0 // Normalized score for display
+          };
+        }
+      })
+    );
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:480',message:'Network scoring complete',data:{scoredCount:papersWithNetworkScores.length,averageScore:papersWithNetworkScores.reduce((sum,p)=>sum+p.valueScore,0)/papersWithNetworkScores.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
+    
+    console.log(`✅ Network-based scoring complete`);
+    
+    // REVAMPED: Sort by connection distance, then value score (using raw scores for sorting)
+    const sortedPapers = [...papersWithNetworkScores].sort((a, b) => {
+      // Primary: Connection distance (closer = better)
+      if (a.networkRelevance.connectionDistance !== b.networkRelevance.connectionDistance) {
+        return a.networkRelevance.connectionDistance - b.networkRelevance.connectionDistance;
+      }
+      // Secondary: Value score (raw score for proper sorting)
+      return b.valueScore - a.valueScore;
     });
     
-    // Use sortedByRelevance for all operations
-    const sortedForExtraction = sortedByRelevance;
-
-    // Extract full text from top 15 most recent papers for excerpts and summary
-    console.log(`📄 Extracting full text from top 15 papers (by recency) for excerpts and summary...`);
-    await updateJobProgress(jobId, 92, 'Extracting full text from top papers...');
+    console.log(`📊 Sorted papers by network relevance:`, {
+      directConnections: sortedPapers.filter(p => p.networkRelevance.connectionDistance === 1).length,
+      indirectConnections: sortedPapers.filter(p => p.networkRelevance.connectionDistance === 2).length,
+      distantConnections: sortedPapers.filter(p => p.networkRelevance.connectionDistance === 3).length
+    });
     
-    const top15PapersForExtraction = sortedForExtraction.slice(0, 15);
+    // NEW: Discover papers from citation networks of relevant papers
+    await updateJobProgress(jobId, 87, 'Discovering papers from citation networks...');
+    
+    // Get top relevant papers (direct connections with high scores)
+    const topRelevantPapers = sortedPapers
+      .filter(p => p.networkRelevance.connectionDistance === 1 && p.valueScore > 50)
+      .slice(0, 10); // Top 10 most relevant papers
+    
+    if (topRelevantPapers.length > 0) {
+      console.log(`🔍 Analyzing citation networks of ${topRelevantPapers.length} top relevant papers...`);
+      
+      try {
+        // Add timeout wrapper to prevent infinite running (max 2 minutes)
+        const CITATION_DISCOVERY_TIMEOUT = 2 * 60 * 1000; // 2 minutes
+        const discoveryPromise = discoverPapersFromCitationNetworks(
+          topRelevantPapers,
+          title,
+          intentSignature,
+          accessiblePapers,
+          jobId, // Pass jobId for cancellation checks
+          CITATION_DISCOVERY_TIMEOUT
+        );
+        
+        const timeoutPromise = new Promise((_, reject) => 
+          setTimeout(() => reject(new Error('Citation discovery timeout')), CITATION_DISCOVERY_TIMEOUT)
+        );
+        
+        const discoveredPapers = await Promise.race([discoveryPromise, timeoutPromise]).catch(error => {
+          if (error.message === 'Citation discovery timeout') {
+            console.warn(`⏱️ Citation network discovery timed out after ${CITATION_DISCOVERY_TIMEOUT/1000}s, continuing with existing papers`);
+            return []; // Return empty array on timeout
+          }
+          throw error; // Re-throw other errors
+        });
+        
+        if (discoveredPapers.length > 0) {
+          console.log(`✅ Discovered ${discoveredPapers.length} new papers from citation networks`);
+          
+          // Score discovered papers
+          const discoveredWithScores = await Promise.all(
+            discoveredPapers.map(async (paper) => {
+              try {
+                const networkRelevance = await calculateNetworkRelevanceScore(
+                  paper,
+                  title,
+                  intentSignature,
+                  [...accessiblePapers, ...discoveredPapers]
+                );
+                
+                const rawScore = networkRelevance.score;
+                const normalizedScore = Math.max(0, Math.min(1, rawScore / 150));
+                
+                // Boost score slightly for citation network discovery
+                const boostedScore = rawScore * 1.1; // 10% boost for being discovered via citation network
+                
+                return {
+                  ...paper,
+                  networkRelevance: {
+                    ...networkRelevance,
+                    rawScore: boostedScore,
+                    score: boostedScore
+                  },
+                  valueScore: boostedScore,
+                  relevanceScore: normalizedScore,
+                  discoveredViaCitationNetwork: true
+                };
+              } catch (error) {
+                console.error(`Error scoring discovered paper ${paper.title}:`, error);
+                return {
+                  ...paper,
+                  networkRelevance: {
+                    score: 0,
+                    connectionDistance: 3,
+                    connectionType: 'distant'
+                  },
+                  valueScore: 0,
+                  relevanceScore: 0,
+                  discoveredViaCitationNetwork: true
+                };
+              }
+            })
+          );
+          
+          // Add discovered papers to the sorted papers list
+          sortedPapers.push(...discoveredWithScores);
+          
+          // Re-sort with discovered papers included
+          sortedPapers.sort((a, b) => {
+            if (a.networkRelevance.connectionDistance !== b.networkRelevance.connectionDistance) {
+              return a.networkRelevance.connectionDistance - b.networkRelevance.connectionDistance;
+            }
+            return b.valueScore - a.valueScore;
+          });
+          
+          console.log(`📊 After citation network discovery: ${sortedPapers.length} total papers (${discoveredPapers.length} newly discovered)`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ Citation network discovery failed, continuing with original papers:`, error.message);
+      }
+    }
+    
+    // REVAMPED: Select essential papers with ACCESSIBILITY PRIORITY
+    // Prioritize papers with free full-text access while maintaining quality
+    await updateJobProgress(jobId, 88, 'Selecting essential papers...');
+    
+    // Configuration
+    const HIGH_RELEVANCE_THRESHOLD = 0.85; // Slightly lowered to include more accessible papers
+    const MIN_ESSENTIAL_COUNT = 5;
+    const MAX_ESSENTIAL_COUNT = 15;
+    
+    // Helper function to calculate accessibility score
+    const getAccessibilityScore = (paper) => {
+      // Full text already extracted = highest priority (1.0)
+      if (paper.fullText && paper.hasFullText) return 1.0;
+      
+      // ArXiv papers = very high priority (0.95) - always free
+      const isArxiv = paper.isArxiv || 
+                      paper.arxivId || 
+                      (paper.id && /^\d{4}\.\d{4,5}(v\d+)?$/.test(paper.id)) ||
+                      (paper.url && paper.url.includes('arxiv.org'));
+      if (isArxiv) return 0.95;
+      
+      // Has PDF URL = high priority (0.85)
+      if (paper.pdfUrl) return 0.85;
+      
+      // Has open access indicator = good priority (0.75)
+      if (paper.openAccess || paper.isOpenAccess) return 0.75;
+      
+      // PMC/PubMed Central papers are often free (0.70)
+      if (paper.url && (paper.url.includes('ncbi.nlm.nih.gov/pmc') || paper.url.includes('pubmed'))) return 0.70;
+      
+      // Has any URL (might have abstract at least) = medium priority (0.5)
+      if (paper.url || paper.link) return 0.5;
+      
+      // No accessibility info = low priority (0.2)
+      return 0.2;
+    };
+    
+    // Calculate combined score: relevance (70%) + accessibility (30%)
+    // This ensures quality isn't sacrificed but free access is preferred
+    const papersWithCombinedScore = sortedPapers.map(paper => {
+      const relevanceScore = paper.relevanceScore !== undefined 
+        ? paper.relevanceScore 
+        : Math.min(paper.valueScore / 150, 1.0);
+      const accessibilityScore = getAccessibilityScore(paper);
+      
+      // Combined score: 70% relevance + 30% accessibility
+      // This means a 90% relevant free paper beats an 85% relevant paywalled paper
+      const combinedScore = (relevanceScore * 0.7) + (accessibilityScore * 0.3);
+      
+      return {
+        ...paper,
+        relevanceScore,
+        accessibilityScore,
+        combinedScore,
+        accessibilityType: accessibilityScore >= 0.95 ? 'full-free' :
+                          accessibilityScore >= 0.85 ? 'pdf-available' :
+                          accessibilityScore >= 0.70 ? 'open-access' :
+                          accessibilityScore >= 0.50 ? 'link-available' : 'limited'
+      };
+    });
+    
+    // Sort by combined score (best first)
+    papersWithCombinedScore.sort((a, b) => b.combinedScore - a.combinedScore);
+    
+    // Log accessibility distribution
+    const accessibilityStats = {
+      fullFree: papersWithCombinedScore.filter(p => p.accessibilityType === 'full-free').length,
+      pdfAvailable: papersWithCombinedScore.filter(p => p.accessibilityType === 'pdf-available').length,
+      openAccess: papersWithCombinedScore.filter(p => p.accessibilityType === 'open-access').length,
+      linkAvailable: papersWithCombinedScore.filter(p => p.accessibilityType === 'link-available').length,
+      limited: papersWithCombinedScore.filter(p => p.accessibilityType === 'limited').length
+    };
+    console.log(`📊 Accessibility distribution:`, accessibilityStats);
+    
+    // First, get high-relevance AND accessible papers
+    const highRelevanceAccessible = papersWithCombinedScore.filter(p => 
+      p.relevanceScore >= HIGH_RELEVANCE_THRESHOLD && p.accessibilityScore >= 0.5
+    );
+    
+    // Also get very high relevance papers regardless of accessibility (for quality)
+    const veryHighRelevance = papersWithCombinedScore.filter(p => 
+      p.relevanceScore >= 0.95
+    );
+    
+    console.log(`📊 High relevance + accessible papers: ${highRelevanceAccessible.length}`);
+    console.log(`📊 Very high relevance papers (any access): ${veryHighRelevance.length}`);
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:495',message:'Starting essential paper selection with accessibility',data:{sortedCount:sortedPapers.length,highRelevanceAccessibleCount:highRelevanceAccessible.length,veryHighRelevanceCount:veryHighRelevance.length,accessibilityStats},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C,E'})}).catch(()=>{});
+    // #endregion
+    
+    const essentialPapers = [];
+    const addedPaperIds = new Set();
+    
+    // Helper to add paper if not already added
+    const addPaper = (paper) => {
+      const paperId = paper.paperId || paper.doi || paper.title;
+      if (!addedPaperIds.has(paperId) && essentialPapers.length < MAX_ESSENTIAL_COUNT) {
+        addedPaperIds.add(paperId);
+        essentialPapers.push({
+          ...paper,
+          position: essentialPapers.length + 1,
+          isEssential: true
+        });
+        return true;
+      }
+      return false;
+    };
+    
+    // Strategy 1: Add all very high relevance papers first (quality guarantee)
+    // These are must-haves regardless of accessibility
+    for (const paper of veryHighRelevance) {
+      addPaper(paper);
+    }
+    console.log(`📝 After very high relevance: ${essentialPapers.length} essential papers`);
+    
+    // Strategy 2: Fill remaining slots with high-relevance accessible papers
+    // Sorted by combined score (relevance + accessibility)
+    for (const paper of highRelevanceAccessible) {
+      if (essentialPapers.length >= MAX_ESSENTIAL_COUNT) break;
+      addPaper(paper);
+    }
+    console.log(`📝 After high relevance + accessible: ${essentialPapers.length} essential papers`);
+    
+    // Strategy 3: If still need more, add top papers by combined score
+    if (essentialPapers.length < MIN_ESSENTIAL_COUNT) {
+      for (const paper of papersWithCombinedScore) {
+        if (essentialPapers.length >= MIN_ESSENTIAL_COUNT) break;
+        addPaper(paper);
+      }
+    }
+    
+    // Log final selection stats
+    const selectedStats = {
+      total: essentialPapers.length,
+      fullFree: essentialPapers.filter(p => p.accessibilityType === 'full-free').length,
+      pdfAvailable: essentialPapers.filter(p => p.accessibilityType === 'pdf-available').length,
+      openAccess: essentialPapers.filter(p => p.accessibilityType === 'open-access').length,
+      avgRelevance: (essentialPapers.reduce((sum, p) => sum + (p.relevanceScore || 0), 0) / essentialPapers.length * 100).toFixed(1),
+      avgAccessibility: (essentialPapers.reduce((sum, p) => sum + (p.accessibilityScore || 0), 0) / essentialPapers.length * 100).toFixed(1)
+    };
+    console.log(`✅ Selected ${essentialPapers.length} essential papers with accessibility priority:`, selectedStats)
+    
+    // Filter additional papers: exclude essential papers (include ALL remaining papers)
+    // Note: We include ALL non-essential papers here; UI can filter by relevance if needed
+    // FIX: Only compare fields that have actual values (not undefined/null)
+    const additionalPapers = sortedPapers.filter(p => {
+      // Exclude if it's an essential paper - must have matching non-empty fields
+      return !essentialPapers.find(ep => {
+        // Check paperId match (only if both have values)
+        const paperIdMatch = ep.paperId && p.paperId && ep.paperId === p.paperId;
+        // Check doi match (only if both have values)
+        const doiMatch = ep.doi && p.doi && ep.doi === p.doi;
+        // Check title match (only if both have values)
+        const titleMatch = ep.title && p.title && ep.title === p.title;
+        
+        // Paper is excluded if ANY of the identifiers match (when both have values)
+        return paperIdMatch || doiMatch || titleMatch;
+      });
+    });
+    
+    console.log(`📊 Additional papers: ${additionalPapers.length} papers (all non-essential papers from ${sortedPapers.length} total, ${essentialPapers.length} essential)`);
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:522',message:'Essential papers selected',data:{essentialCount:essentialPapers.length,additionalCount:additionalPapers.length,essentialPaperTitles:essentialPapers.slice(0,3).map(p=>p.title)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C,E'})}).catch(()=>{});
+    // #endregion
+    
+    console.log(`✅ Selected ${essentialPapers.length} essential papers from ${sortedPapers.length} total papers`);
+    
+    // Use essential papers for extraction
+    const sortedForExtraction = essentialPapers;
+
+    // REVAMPED: Extract full text from essential papers only
+    console.log(`📄 Extracting full text from ${essentialPapers.length} essential papers...`);
+    await updateJobProgress(jobId, 90, 'Extracting full text from essential papers...');
+    
     const papersWithFullText = await extractFullTextFromTopPapers(
-      top15PapersForExtraction,
-      15, // Extract from top 15 papers
-      35000 // 35 seconds max for extraction
+      sortedForExtraction,
+      essentialPapers.length, // Extract from all essential papers
+      60000 // 60 seconds max for extraction
     );
 
-    // Extract excerpts from parsed PDF text for top 15 papers
-    console.log(`📝 Extracting excerpts from parsed PDF text for top 15 papers...`);
+    // REVAMPED: Extract excerpts from essential papers only
+    console.log(`📝 Extracting excerpts from ${essentialPapers.length} essential papers...`);
     const { extractRelevantExcerpt } = await import('@/lib/zenModeRAGService');
     
     const papersWithExcerpts = await Promise.all(
@@ -515,144 +887,394 @@ async function processResearchJobInBackground(jobId, title) {
       })
     );
 
-    // For remaining papers (beyond top 15), extract excerpts from abstracts only
-    const remainingPapers = sortedForExtraction.slice(15);
-    const remainingPapersWithExcerpts = await Promise.all(
-      remainingPapers.slice(0, 12).map(async (paper) => {
-        // Use abstract for excerpt (no full text extraction for these)
-        let excerpt = null;
-        if (paper.abstract && paper.abstract.length > 100) {
-          let rawExcerpt = extractRelevantExcerpt(paper.abstract, title, 500);
-          // Sanitize excerpt to remove problematic Unicode characters
-          if (rawExcerpt) {
-            excerpt = sanitizeStringForPrompt(rawExcerpt);
+    // REVAMPED: Process additional papers with basic info and generate exclusion reasons
+    // Ensure all papers have relevanceScore for UI display (0-1 range for percentage display)
+    await updateJobProgress(jobId, 94, 'Generating exclusion reasons for additional papers...');
+    
+    console.log(`📋 Generating exclusion reasons for ${additionalPapers.length} additional papers...`);
+    
+    const additionalPapersProcessed = await Promise.all(
+      additionalPapers.map(async (paper) => {
+        // Calculate relevance score properly - use existing normalized score if available
+        let relevanceScore = paper.relevanceScore;
+        
+        // If not already normalized, calculate it from raw scores
+        if (relevanceScore === undefined || relevanceScore > 1.0) {
+          if (paper.networkRelevance?.score !== undefined) {
+            // Network score normalization: normalize by 150 to handle high scores
+            const rawScore = paper.networkRelevance.score;
+            relevanceScore = Math.min(rawScore / 150, 1.0);
+          } else if (paper.valueScore !== undefined) {
+            // Value score normalization (similar range)
+            relevanceScore = Math.min(paper.valueScore / 150, 1.0);
+          } else {
+            // Fallback: use a default based on position in sorted list
+            // Papers earlier in sorted list are more relevant
+            const index = sortedPapers.findIndex(p => 
+              (p.paperId === paper.paperId || p.doi === paper.doi || p.title === paper.title)
+            );
+            // Map position to relevance: top papers get higher scores
+            relevanceScore = Math.max(0.1, Math.min(0.9, 1 - (index / sortedPapers.length) * 0.8));
           }
-        } else if (paper.abstract) {
-          // If abstract is short, use it as-is but sanitize it
-          excerpt = sanitizeStringForPrompt(paper.abstract);
+        }
+        
+        // Double-check: ensure it's always 0-1
+        relevanceScore = Math.max(0, Math.min(1, relevanceScore));
+        
+        // Generate one-line exclusion reason (why this paper wasn't selected) using Gemini 2.5 Pro
+        let exclusionReason = null;
+        try {
+          const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+          const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
+          
+          const essentialTitles = essentialPapers.slice(0, 6).map(p => `"${p.title}"`).join(', ');
+          
+          const exclusionPrompt = `Explain in exactly one short sentence why this paper was not selected as an essential paper.
+
+USER'S RESEARCH QUERY:
+"${title}"
+
+ESSENTIAL PAPERS SELECTED (${essentialPapers.length} papers):
+${essentialTitles}
+
+ADDITIONAL PAPER (not selected):
+Title: "${paper.title || 'Unknown'}"
+${paper.year ? `Year: ${paper.year}` : ''}
+Abstract: "${(paper.abstract || '').substring(0, 800)}"
+Relevance Score: ${Math.round(relevanceScore * 100)}%
+
+TASK:
+Generate exactly ONE line (one sentence, under 25 words) explaining why this paper wasn't chosen as essential. Be specific (e.g., focus area mismatch, superseded by other papers, less direct relevance, or narrower scope).
+
+REQUIREMENTS:
+- One sentence only. No bullet, no prefix, no quotation marks.
+- Be specific and honest about the trade-off.
+
+Return ONLY that one sentence, nothing else.`;
+          
+          const exclusionResult = await model.generateContent(exclusionPrompt);
+          exclusionReason = exclusionResult.response.text().trim();
+          // Enforce one line: take first sentence only
+          const firstSentence = exclusionReason.split(/[.!?]+/)[0]?.trim();
+          if (firstSentence && firstSentence.length > 0) {
+            exclusionReason = firstSentence.endsWith('.') ? firstSentence : firstSentence + '.';
+          }
+        } catch (error) {
+          console.warn(`⚠️ Failed to generate exclusion reason for "${paper.title}":`, error.message);
+          exclusionReason = `Lower priority compared to essential papers due to less direct connection or more specialized focus.`;
         }
         
         return {
           ...paper,
-          excerpt: excerpt || null,
-          excerptSource: paper.abstract ? 'abstract' : 'none',
-          extractionStatus: 'abstract-only' // Remaining papers only have abstracts
+          excerpt: null,
+          excerptSource: 'none',
+          extractionStatus: 'not-extracted',
+          relevanceScore: relevanceScore, // Store as 0-1 range
+          exclusionReason: exclusionReason // Why this paper wasn't chosen as essential
         };
       })
     );
     
-    // Combine papers: top 15 with PDF text excerpts, then remaining with abstract excerpts
-    // Keep all papers but prioritize top 30 by relevance for analysis
-    const allPapersWithExcerpts = [
-      ...papersWithExcerpts,
-      ...remainingPapersWithExcerpts,
-      ...sortedForExtraction.slice(27).map(p => ({ 
-        ...p, 
-        excerpt: null,
-        excerptSource: 'none'
-      }))
-    ];
-    
-    // Get top 30 papers by relevance for gap analysis and literature review
-    // These are already sorted by relevance (most relevant first)
-    const top30ByRelevance = sortedByRelevance.slice(0, 30);
+    console.log(`✅ Exclusion reasons generated for additional papers`);
 
     // Log excerpt statistics
-    const pdfExcerpts = allPapersWithExcerpts.filter(p => p.excerptSource === 'pdf_text').length;
-    const abstractExcerpts = allPapersWithExcerpts.filter(p => p.excerptSource === 'abstract').length;
-    console.log(`📊 Excerpt extraction summary: ${pdfExcerpts} from PDF text, ${abstractExcerpts} from abstracts`);
+    const pdfExcerpts = papersWithExcerpts.filter(p => p.excerptSource === 'pdf_text').length;
+    const abstractExcerpts = papersWithExcerpts.filter(p => p.excerptSource === 'abstract').length;
+    console.log(`📊 Excerpt extraction summary: ${pdfExcerpts} from PDF text, ${abstractExcerpts} from abstracts (essential papers only)`);
 
-    // Update progress for gap analysis
-    await updateJobProgress(jobId, 95, 'Analyzing research gaps...');
+    // REVAMPED: Generate unique reading reasons for essential papers
+    await updateJobProgress(jobId, 93, 'Generating reading recommendations...');
     
-    // Generate gap analysis using top 30 papers by relevance (focused on user query)
-    console.log(`🔍 Analyzing research gaps for "${title}" using top 30 papers by relevance...`);
-    const { analyzeResearchGaps, generateFollowUpQuestions } = await import('@/lib/researchGapAnalysis');
-    const gapAnalysis = await analyzeResearchGaps(top30ByRelevance, title);
-    console.log(`✅ Gap analysis complete: ${gapAnalysis.gaps?.length || 0} gaps identified`);
-
-    // Update progress for summary generation
-    await updateJobProgress(jobId, 98, 'Generating literature review summary...');
-
-    // Generate enhanced summary using top 30 papers by relevance (focused on user query)
-    console.log(`📝 Generating literature review summary for "${title}" with top 30 papers by relevance`);
-    const { generateEnhancedSummaryWithGaps } = await import('@/lib/researchSummaryService');
-    
-    let enhancedSummary;
-    let followUpQuestions = [];
-    try {
-      // Use new literature review service with gap analysis - focus on top 30 by relevance
-      enhancedSummary = await generateEnhancedSummaryWithGaps(title, top30ByRelevance, searchMetadata);
-      console.log(`✅ Literature review summary generated with gaps`);
-    } catch (error) {
-      console.error('Error generating literature review summary, falling back to original:', error);
-      // Fallback to original summary generation
-      enhancedSummary = await generateEnhancedSummary(title, top30ByRelevance, searchMetadata);
-      // Add gap analysis to fallback summary
-      enhancedSummary.researchGaps = gapAnalysis.gaps || [];
-      enhancedSummary.unexploredAreas = gapAnalysis.unexploredAreas || [];
-      enhancedSummary.opportunities = gapAnalysis.opportunities || [];
-      enhancedSummary.followUpQuestions = followUpQuestions || [];
-    }
-    console.log(`✅ Enhanced summary generated:`, {
-      hasTitle: !!enhancedSummary.title,
-      hasPrelude: !!enhancedSummary.prelude,
-      hasKeyFindings: !!enhancedSummary.keyFindings,
-      hasConclusion: !!enhancedSummary.conclusion
+    // Ensure essential papers have normalized relevanceScore (should already be set, but double-check)
+    const papersWithRelevanceScore = papersWithExcerpts.map(paper => {
+      // If relevanceScore not set or > 1.0, normalize it
+      if (paper.relevanceScore === undefined || paper.relevanceScore > 1.0) {
+        const rawScore = paper.networkRelevance?.rawScore || paper.networkRelevance?.score || paper.valueScore || 0;
+        paper.relevanceScore = Math.max(0, Math.min(1, rawScore / 150));
+      }
+      // Ensure it's always 0-1
+      paper.relevanceScore = Math.max(0, Math.min(1, paper.relevanceScore));
+      return paper;
     });
-
-    // Ensure enhanced summary is always present
-    if (!enhancedSummary || !enhancedSummary.title) {
-      console.warn(`⚠️ Enhanced summary missing or incomplete for job ${jobId}, ensuring fallback is provided`);
-      // The enhancedSummary should already have fallback from generateEnhancedSummary function
+    
+    console.log(`🎯 Generating unique reading reasons for ${essentialPapers.length} essential papers...`);
+    
+    // Add timeout wrapper to prevent infinite hanging (max 5 minutes for reading reasons)
+    const READING_REASONS_TIMEOUT = 5 * 60 * 1000; // 5 minutes
+    let essentialPapersWithReasons;
+    
+    try {
+      const readingReasonsPromise = generateReadingReasonsForEssentialPapers(
+        papersWithRelevanceScore,
+        title,
+        intentSignature
+      );
+      
+      const timeoutPromise = new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('Reading reasons generation exceeded timeout')), READING_REASONS_TIMEOUT)
+      );
+      
+      essentialPapersWithReasons = await Promise.race([readingReasonsPromise, timeoutPromise]);
+      console.log(`✅ Reading reasons generated for essential papers`);
+    } catch (error) {
+      if (error.message === 'Reading reasons generation exceeded timeout') {
+        console.error(`⏱️ Reading reasons generation timed out after ${READING_REASONS_TIMEOUT/1000}s. Using fallback reasons for all papers.`);
+        // Use fallback reasons for all papers if timeout
+        essentialPapersWithReasons = papersWithRelevanceScore.map(paper => ({
+          ...paper,
+          readingReasons: generateFallbackReasons(paper, { query: title, keyTerms: intentSignature.keyTerms, intentType: intentSignature.intentType })
+        }));
+      } else {
+        // Re-throw other errors
+        throw error;
+      }
     }
+    
+    // REVAMPED: Generate action items for each essential paper (now async with AI)
+    console.log(`📋 Generating action items for essential papers...`);
+    const essentialPapersWithActions = await Promise.all(
+      essentialPapersWithReasons.map(async (paper) => {
+        const actionItems = await generateActionItems(paper, title, intentSignature, paper.position);
+        return {
+          ...paper,
+          actionItems: actionItems
+        };
+      })
+    );
+    
+    console.log(`✅ Action items generated for essential papers`);
+    
+    // REVAMPED: Generate simplified, authoritative summary
+    await updateJobProgress(jobId, 96, 'Creating research recommendations...');
+    
+    const finalEssentialCount = essentialPapersWithActions.length;
+    const finalAdditionalCount = additionalPapersProcessed.length;
+    // Total papers available overall = essential + additional (so declaration sums correctly, e.g. "analyzed 70, selected these 5")
+    const totalPapers = finalEssentialCount + finalAdditionalCount;
+    const keyTerms = intentSignature.keyTerms.slice(0, 3).join(' and ');
+    
+    const confidenceLevel = finalEssentialCount >= 5 ? 'comprehensive' : 
+                           finalEssentialCount >= 3 ? 'strong' : 'careful';
+    
+    // Generate concise title from query using gemini-2.5-flash
+    let conciseTitle = title;
+    try {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      const titlePrompt = `Generate a concise, informative research title (maximum 12 words) from this research query. The title should capture the core research question or topic without being too verbose.
 
-    // Generate follow-up questions using top 30 by relevance
-    console.log(`💡 Generating follow-up research questions...`);
-    followUpQuestions = await generateFollowUpQuestions(title, top30ByRelevance, gapAnalysis, enhancedSummary);
+Query: "${title}"
+
+Return ONLY the title, nothing else. Make it specific and clear.`;
+      
+      const titleResult = await model.generateContent(titlePrompt);
+      const generatedTitle = titleResult.response.text().trim();
+      // Clean up the title (remove quotes, extra whitespace)
+      conciseTitle = generatedTitle.replace(/^["']|["']$/g, '').trim();
+      // Fallback if title is too long or empty
+      if (conciseTitle.length > 120 || conciseTitle.length < 10) {
+        conciseTitle = title.length > 100 ? title.substring(0, 100) + '...' : title;
+      }
+      console.log(`✅ Generated concise title: "${conciseTitle}"`);
+    } catch (error) {
+      console.warn(`⚠️ Failed to generate concise title, using original:`, error.message);
+      conciseTitle = title.length > 100 ? title.substring(0, 100) + '...' : title;
+    }
+    
+    const summaryTitle = `Your ${finalEssentialCount} Essential Papers for "${conciseTitle}"`;
+    const declaration = `I've analyzed ${totalPapers} papers and selected these ${finalEssentialCount} as your starting point for what to read and how to use each paper.`;
+    const authority = finalEssentialCount >= 5 
+      ? `These ${finalEssentialCount} papers provide comprehensive coverage. Read them in order.${finalAdditionalCount > 0 ? ` ${finalAdditionalCount} more papers are available if you need deeper coverage.` : ''}`
+      : finalEssentialCount >= 3 
+      ? `Start with these ${finalEssentialCount} papers. They directly address your research needs.${finalAdditionalCount > 0 ? ` ${finalAdditionalCount} more papers are available if you need more depth.` : ''}`
+      : `These are the most relevant papers available for your intent. Begin here.${finalAdditionalCount > 0 ? ` ${finalAdditionalCount} more papers are available.` : ''}`;
+    
+    // Generate "How to Proceed" guidance dynamically using AI
+    let howToProceed = null;
+    try {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      
+      const paperSummaries = essentialPapersWithActions.slice(0, 6).map((paper, idx) => 
+        `${idx + 1}. "${paper.title}" (${paper.year || 'Unknown'}): ${paper.abstract?.substring(0, 200) || 'No abstract'}`
+      ).join('\n');
+      
+      const proceedPrompt = `Generate a "How to Proceed" guide for a research query based on the selected essential papers.
+
+USER'S RESEARCH QUERY:
+"${title}"
+
+ESSENTIAL PAPERS SELECTED (${finalEssentialCount} papers):
+${paperSummaries}
+
+TASK:
+Generate a "How to Proceed" section with 4-6 bullet points that gives the user a headstart on:
+1. How to approach reading these papers (reading order, strategy)
+2. What important content to look for within each paper
+3. How the papers connect to each other and to the research query
+4. Specific insights or methods to extract from each paper
+
+CRITICAL FORMATTING REQUIREMENTS:
+- Use markdown bullet points (start each line with "- " or "* ")
+- Each bullet point should be 2-3 sentences
+- Use **bold** for emphasis on key terms, paper titles, or important concepts
+- Separate each bullet point with a blank line for readability
+- Be specific about paper content and how it relates to the query
+
+Example format:
+- **Start with [Paper Title]** - [2-3 sentences explaining why and what to look for]
+
+- **Then read [Paper Title]** - [2-3 sentences explaining the connection and what to extract]
+
+- **Focus on [specific concept/method]** - [2-3 sentences explaining how it relates to the query]
+
+Return ONLY the bullet point list in markdown format, nothing else. Make it easy to read with proper spacing.`;
+      
+      const proceedResult = await model.generateContent(proceedPrompt);
+      howToProceed = proceedResult.response.text().trim();
+      console.log(`✅ Generated "How to Proceed" guidance`);
+    } catch (error) {
+      console.warn(`⚠️ Failed to generate "How to Proceed", using fallback:`, error.message);
+      // Fallback to basic guidance with bullet points
+      howToProceed = `- **Start with the prioritized papers above** - Read them in the order shown. Each has been selected for specific relevance to your query.
+
+- **Follow the reading guidance** - Use the "What to do" instructions to focus on the most relevant sections of each paper.
+
+- **Explore the full list below** - After the priority papers, browse the complete list for additional context and depth.
+
+- **Pay attention to connections** - Papers marked as "Foundational" provide core concepts that support other papers in your results.`;
+    }
+    
+    // Generate selection criteria explaining what was excluded and why these papers were selected
+    let selectionCriteria = null;
+    const excludedCount = totalPapers - finalEssentialCount - finalAdditionalCount;
+    try {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      
+      const essentialTitles = essentialPapersWithActions.slice(0, 6).map((paper, idx) => 
+        `${idx + 1}. "${paper.title}" (${paper.year || 'Unknown'})`
+      ).join('\n');
+      
+      const criteriaPrompt = `Generate a brief "Selection Criteria" explanation for a research query.
+
+USER'S RESEARCH QUERY:
+"${title}"
+
+TOTAL PAPERS ANALYZED: ${totalPapers}
+ESSENTIAL PAPERS SELECTED: ${finalEssentialCount}
+ADDITIONAL PAPERS AVAILABLE: ${finalAdditionalCount}
+EXCLUDED PAPERS: ${excludedCount}
+
+ESSENTIAL PAPERS SELECTED:
+${essentialTitles}
+
+TASK:
+Generate a concise 2-3 sentence explanation that:
+1. Briefly explains what types of papers were excluded (e.g., papers without direct relevance, outdated methods, papers superseded by reviews, papers lacking key context)
+2. Explains why these specific ${finalEssentialCount} papers were selected over other candidates (e.g., direct connection to query, specific methods/findings, foundational importance, recent and relevant)
+
+Be specific but concise. Focus on decision logic that builds trust.
+
+Example format:
+"Papers without direct experimental validation, purely computational studies lacking biological context, and older methods superseded by recent reviews were excluded. These ${finalEssentialCount} papers were selected because they directly address [key aspect] with [specific methods/findings], making them ideal for [specific use case] despite [acknowledge any limitations]."
+
+Return ONLY the 2-3 sentence explanation, nothing else.`;
+      
+      const criteriaResult = await model.generateContent(criteriaPrompt);
+      selectionCriteria = criteriaResult.response.text().trim();
+      console.log(`✅ Generated selection criteria`);
+    } catch (error) {
+      console.warn(`⚠️ Failed to generate selection criteria, using fallback:`, error.message);
+      selectionCriteria = excludedCount > 0
+        ? `From ${totalPapers} papers analyzed, ${excludedCount} were excluded due to lack of direct relevance, outdated methods, or insufficient context. These ${finalEssentialCount} papers were selected for their direct connection to your query and actionable insights.`
+        : `From these ${totalPapers} papers, ${finalEssentialCount} were selected as essential for their direct connection to your query and actionable insights${finalAdditionalCount > 0 ? `; ${finalAdditionalCount} additional papers are available for deeper exploration` : ''}.`;
+    }
+    
+    // Generate explicit exclusion section
+    let exclusionNote = null;
+    try {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      
+      const exclusionPrompt = `Generate a brief "Not Included" section explaining what types of papers were excluded.
+
+USER'S RESEARCH QUERY:
+"${title}"
+
+KEY TERMS: ${keyTerms.join(', ')}
+
+TOTAL PAPERS ANALYZED: ${totalPapers}
+ESSENTIAL PAPERS SELECTED: ${finalEssentialCount}
+
+TASK:
+Generate a single sentence (or two short sentences) that explicitly states what was NOT included and why, to build trust and transparency.
+
+Format:
+"Not Included: [specific types of papers] were deprioritized [reason] to keep the reading set focused and actionable."
+
+Be specific about what was excluded (e.g., "Purely computational papers without experimental validation", "Older studies superseded by recent reviews", "Papers lacking [specific context]"). 
+
+Example:
+"Not Included: Purely computational off-target prediction papers without neuronal context and older Cas9 specificity studies superseded by recent reviews were deprioritized to keep the reading set focused and actionable."
+
+Return ONLY the exclusion sentence(s), nothing else.`;
+      
+      const exclusionResult = await model.generateContent(exclusionPrompt);
+      exclusionNote = exclusionResult.response.text().trim();
+      console.log(`✅ Generated exclusion note`);
+    } catch (error) {
+      console.warn(`⚠️ Failed to generate exclusion note, using fallback:`, error.message);
+      exclusionNote = `Not Included: Papers without direct relevance to your query or lacking sufficient context were deprioritized to keep the reading set focused and actionable.`;
+    }
+    
+    const enhancedSummary = {
+      title: summaryTitle,
+      declaration: declaration,
+      selectionCriteria: selectionCriteria, // Add selection criteria
+      authority: authority,
+      confidence: confidenceLevel,
+      essentialCount: finalEssentialCount,
+      additionalCount: finalAdditionalCount,
+      totalPapers: totalPapers,
+      keyTerms: keyTerms,
+      howToProceed: howToProceed,
+      exclusionNote: exclusionNote // Add exclusion note
+    };
+    
+    console.log(`✅ Simplified summary generated:`, enhancedSummary);
     
     // Update progress to 100%
-    await updateJobProgress(jobId, 100, 'Finalizing research results...');
+    await updateJobProgress(jobId, 100, 'Finalizing research recommendations...');
 
-    // Save research results with enhanced metadata (including excerpts, quality metrics, gaps)
-    // Papers are sorted by relevance (most relevant first) for display
+    // REVAMPED: Assemble final result with essential and additional papers
     const finalResult = {
-      papers: sortedByRelevance, // All papers sorted by relevance (most relevant first)
+      essentialPapers: essentialPapersWithActions,
+      additionalPapers: additionalPapersProcessed,
       query: title,
       processingTime: Date.now() - startTime,
       completedAt: new Date().toISOString(),
       searchMetadata,
-      enhancedSummary: {
-        ...enhancedSummary,
-        // Include fact-based gap analysis (no AI judgment, just organized facts)
-        gapAnalysis: gapAnalysis || {
-          explicitFutureResearch: [],
-          comparisonTables: { methodologies: [], demographics: [], findings: [], contexts: [] },
-          contradictions: [],
-          summary: ''
-        },
-        gapAnalysisSummary: gapAnalysis?.summary || '',
-        followUpQuestions: enhancedSummary.followUpQuestions || followUpQuestions || []
+      summary: enhancedSummary,
+      intentSignature: {
+        keyTerms: intentSignature.keyTerms,
+        intentType: intentSignature.intentType
       },
       metadata: {
-        paperCount: allPapersWithExcerpts.length,
-        sources: [...new Set(allPapersWithExcerpts.map(p => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
+        paperCount: totalPapers,
+        sources: [...new Set(deduplicatedPapers.map(p => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
         searchType: searchMetadata.searchType,
-        qualityMetrics: {
-          averageQualityScore: allPapersWithExcerpts.length > 0 
-            ? allPapersWithExcerpts.reduce((sum, p) => sum + (p.qualityMetrics?.qualityScore || 0), 0) / allPapersWithExcerpts.length
-            : 0,
-          highQualityPapers: allPapersWithExcerpts.filter(p => (p.qualityMetrics?.qualityScore || 0) >= 0.7).length
-        },
+        essentialCount: finalEssentialCount,
+        additionalCount: finalAdditionalCount,
         ...(searchMetadata.insights && { insights: searchMetadata.insights })
       }
     };
 
     console.log(`📊 Final result structure for job ${jobId}:`, {
-      paperCount: finalResult.papers.length,
-      hasEnhancedSummary: !!finalResult.enhancedSummary,
-      hasTitle: !!finalResult.enhancedSummary?.title,
-      hasKeyFindings: !!finalResult.enhancedSummary?.keyFindings,
+      essentialPapers: finalResult.essentialPapers.length,
+      additionalPapers: finalResult.additionalPapers.length,
+      totalPapers: finalResult.metadata.paperCount,
+      hasSummary: !!finalResult.summary,
       searchType: finalResult.searchMetadata?.searchType
     });
 
@@ -830,13 +1452,18 @@ async function extractFullTextFromTopPapers(papers, maxPapers = 6, maxTimeMs = 3
     if (yearB !== yearA) {
       return yearB - yearA; // Most recent first
     }
-    return (b.relevanceScore || 0) - (a.relevanceScore || 0); // Then by relevance
+    // Use valueScore for sorting (raw score), not relevanceScore (normalized)
+    return (b.valueScore || b.networkRelevance?.score || 0) - (a.valueScore || a.networkRelevance?.score || 0);
   });
   
   // Log sorting results
   console.log(`📊 [HYBRID EXTRACTION] Papers sorted by recency and relevance:`);
   sortedPapers.slice(0, maxPapers).forEach((p, i) => {
-    console.log(`   ${i + 1}. "${p.title}" (${p.year || 'Unknown'}) - Score: ${Math.round((p.relevanceScore || 0) * 100)}%`);
+    // Ensure relevanceScore is normalized (0-1) before displaying
+    const normalizedScore = p.relevanceScore !== undefined 
+      ? Math.max(0, Math.min(1, p.relevanceScore)) 
+      : (p.networkRelevance?.score ? Math.min(p.networkRelevance.score / 150, 1.0) : 0);
+    console.log(`   ${i + 1}. "${p.title}" (${p.year || 'Unknown'}) - Score: ${Math.round(normalizedScore * 100)}%`);
   });
   
   // Process top papers up to maxPapers or until time limit
@@ -926,7 +1553,8 @@ async function generateEnhancedSummary(query, papers, searchMetadata) {
   try {
     // Initialize GoogleGenerativeAI
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    // Use gemini-2.5-pro for content generation (enhanced summary)
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
     
     // Extract full text from top 15 most recent papers (for literature review)
     // These papers will have their parsed PDF text used in the summary
@@ -943,7 +1571,8 @@ async function generateEnhancedSummary(query, papers, searchMetadata) {
         const yearA = a.year || 0;
         const yearB = b.year || 0;
         if (yearB !== yearA) return yearB - yearA;
-        return (b.relevanceScore || 0) - (a.relevanceScore || 0);
+        // Use valueScore for sorting (raw score), not relevanceScore (normalized)
+        return (b.valueScore || b.networkRelevance?.score || 0) - (a.valueScore || a.networkRelevance?.score || 0);
       })
       .slice(0, maxFullTextPapers);
     
@@ -972,7 +1601,8 @@ async function generateEnhancedSummary(query, papers, searchMetadata) {
       const yearA = a.year || 0;
       const yearB = b.year || 0;
       if (yearB !== yearA) return yearB - yearA;
-      return (b.relevanceScore || 0) - (a.relevanceScore || 0);
+      // Use valueScore for sorting (raw score), not relevanceScore (normalized)
+      return (b.valueScore || b.networkRelevance?.score || 0) - (a.valueScore || a.networkRelevance?.score || 0);
     });
     
     const additionalPapers = sortedAllPapers
@@ -1019,7 +1649,7 @@ ${papersWithText.map((p, i) => {
    Authors: ${sanitizedAuthor}
    Abstract: ${sanitizedAbstract}
    Full PDF Text (first 3000 chars from parsed PDF): ${fullTextExcerpt}${excerptNote}
-   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`;
+   Relevance Score: ${Math.round(Math.max(0, Math.min(1, p.relevanceScore || 0)) * 100)}%`;
 }).join('\n\n')}`;
 
     // Add papers without full text (but with abstracts)
@@ -1040,7 +1670,7 @@ ${papersForAbstracts.map((p, i) => {
         return `${i+1}. ${sanitizedTitle} (${p.year || 'Unknown'}) - ${sanitizedSource}
    Authors: ${sanitizedAuthor}
    Abstract: ${sanitizedAbstract}
-   Relevance Score: ${Math.round((p.relevanceScore || 0) * 100)}%`;
+   Relevance Score: ${Math.round(Math.max(0, Math.min(1, p.relevanceScore || 0)) * 100)}%`;
       }).join('\n\n')}`;
     }
 
@@ -2654,7 +3284,8 @@ class ChatMemoryManager {
   async createConversationSummary(messages, genAI) {
     if (messages.length === 0) return "";
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    // Use gemini-2.5-pro for content generation (conversation summary)
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
     
     // Create a condensed version of the conversation
     const conversationText = messages.map((msg, index) => {
@@ -2777,7 +3408,8 @@ async function processChatJobInBackground(jobId, title, messagePayload) {
     }
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    // Use gemini-2.5-pro for content generation (chat responses)
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
     const memoryManager = new ChatMemoryManager();
 
     // Get messagePayload from parameter, or fetch from database if not provided

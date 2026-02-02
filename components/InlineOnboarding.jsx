@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Search, GitBranch, FileText, BookOpen, Sparkles, X, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 
-const EXAMPLE_QUERIES = [
+const EXAMPLE_QUERIES_ALL = [
   {
     id: 1,
     category: "Research",
@@ -50,6 +51,10 @@ const EXAMPLE_QUERIES = [
 
 export default function InlineOnboarding({ onQuerySelect, onDismiss, showPointers = true }) {
   const [dismissed, setDismissed] = useState(false);
+  const EXAMPLE_QUERIES = useMemo(
+    () => (CITATION_TREE_HIDDEN ? EXAMPLE_QUERIES_ALL.filter((q) => q.id !== 2 && q.id !== 3) : EXAMPLE_QUERIES_ALL),
+    []
+  );
 
   const handleDismiss = async () => {
     setDismissed(true);
