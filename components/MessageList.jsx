@@ -85,6 +85,28 @@ const MessageList = ({
     };
   }, []);
 
+  // Windows wheel/trackpad compatibility: ensure wheel deltas always move
+  // the chat container even when nested content intercepts default scrolling.
+  useEffect(() => {
+    const container = document.querySelector('.chat-container');
+    if (!container) return;
+
+    const handleWheel = (event) => {
+      if (Math.abs(event.deltaY) < 0.5) return;
+      if (container.scrollHeight <= container.clientHeight + 1) return;
+
+      const prevTop = container.scrollTop;
+      container.scrollTop += event.deltaY;
+
+      if (container.scrollTop !== prevTop) {
+        event.preventDefault();
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleWheel);
+  }, []);
+
   // Scroll handling - only auto-scroll if user isn't manually scrolling
   useEffect(() => {
     if (!containerRef.current || !messagesEndRef.current) return;

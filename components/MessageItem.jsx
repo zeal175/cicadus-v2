@@ -2135,7 +2135,6 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                 </div>
               )}
 
-              {/* Why this paper - Show first reason (2-3 sentences) */}
               {paper.readingReasons && paper.readingReasons.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-gray-700">
                   <p className="text-sm font-semibold text-[#B7FF77] mb-2">Why this paper:</p>
