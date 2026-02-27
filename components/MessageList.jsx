@@ -85,29 +85,28 @@ const MessageList = ({
     };
   }, []);
 
-  // Windows wheel/trackpad compatibility: force wheel deltas onto chat container.
-  // Some nested generated content can capture wheel input, so we handle at capture phase.
+  // Wheel/trackpad compatibility for research payloads:
+  // force deltas on the chat scroll container in capture phase and stop propagation
+  // so nested content (or later wheel handlers) cannot swallow/alter scrolling.
   useEffect(() => {
     const container = document.querySelector('.chat-container');
     if (!container) return;
 
     const handleWheel = (event) => {
       if (container.scrollHeight <= container.clientHeight + 1) return;
+      if (event.ctrlKey) return; // keep browser zoom gestures intact
 
-      // Normalize wheel deltas across devices/browsers:
-      // deltaMode 0 = pixels, 1 = lines, 2 = pages.
       let deltaY = event.deltaY;
-      if (event.deltaMode === 1) deltaY *= 16;
-      if (event.deltaMode === 2) deltaY *= container.clientHeight;
-
+      if (event.deltaMode === 1) deltaY *= 16; // lines -> px
+      if (event.deltaMode === 2) deltaY *= container.clientHeight; // pages -> px
       if (Math.abs(deltaY) < 0.01) return;
-      if (container.scrollHeight <= container.clientHeight + 1) return;
 
       const prevTop = container.scrollTop;
       container.scrollTop += deltaY;
 
       if (container.scrollTop !== prevTop) {
         event.preventDefault();
+        event.stopPropagation();
       }
     };
 
