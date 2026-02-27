@@ -85,26 +85,38 @@ const MessageList = ({
     };
   }, []);
 
-  // Windows wheel/trackpad compatibility: ensure wheel deltas always move
-  // the chat container even when nested content intercepts default scrolling.
+  // Windows wheel/trackpad compatibility: force wheel deltas onto chat container.
+  // Some nested generated content can capture wheel input, so we handle at capture phase.
   useEffect(() => {
     const container = document.querySelector('.chat-container');
     if (!container) return;
 
     const handleWheel = (event) => {
-      if (Math.abs(event.deltaY) < 0.5) return;
+      if (container.scrollHeight <= container.clientHeight + 1) return;
+
+      // Normalize wheel deltas across devices/browsers:
+      // deltaMode 0 = pixels, 1 = lines, 2 = pages.
+      let deltaY = event.deltaY;
+      if (event.deltaMode === 1) deltaY *= 16;
+      if (event.deltaMode === 2) deltaY *= container.clientHeight;
+
+      if (Math.abs(deltaY) < 0.01) return;
       if (container.scrollHeight <= container.clientHeight + 1) return;
 
       const prevTop = container.scrollTop;
-      container.scrollTop += event.deltaY;
+      container.scrollTop += deltaY;
 
       if (container.scrollTop !== prevTop) {
         event.preventDefault();
       }
     };
 
-    container.addEventListener('wheel', handleWheel, { passive: false });
-    return () => container.removeEventListener('wheel', handleWheel);
+    container.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+    container.addEventListener('mousewheel', handleWheel, { passive: false, capture: true });
+    return () => {
+      container.removeEventListener('wheel', handleWheel, { capture: true });
+      container.removeEventListener('mousewheel', handleWheel, { capture: true });
+    };
   }, []);
 
   // Scroll handling - only auto-scroll if user isn't manually scrolling
