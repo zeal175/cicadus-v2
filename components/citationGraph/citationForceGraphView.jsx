@@ -5,6 +5,8 @@ import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
 import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
+import { normalizePaperContext } from "@/lib/utils/paperContextShape"
+import { buildRootPaperInsights } from "@/lib/utils/rootPaperInsights"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
 
@@ -133,7 +135,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       year: actual.year || "",
       url: actual.url || "#",
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
-      context: actual.context || null, // Include context data
+      context: normalizePaperContext(actual.context),
       isParent,
       index,
     }
@@ -141,9 +143,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   const processData = (rawInput) => {
     try {
+      const paperKb = rawInput?.paperKnowledgeBase ?? null
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
-      const parentNode = processNode(tree, true)
+      const parentSource =
+        tree && typeof tree === 'object'
+          ? Object.fromEntries(
+              Object.entries(tree).filter(([k]) => k !== 'paperKnowledgeBase')
+            )
+          : tree
+      const parentNode = processNode(parentSource, true)
       const children = Array.isArray(tree.children) ? tree.children : []
       const childNodes = children.map((c, i) => {
         const nodeWithRelationship = { ...c };
@@ -152,26 +161,35 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         }
         return processNode(nodeWithRelationship, false, i)
       }).filter(Boolean)
-      const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
+      const citationInsights = buildRootPaperInsights(childNodes, {
+        title: parentNode.title,
+        abstract: parentNode.abstract,
+        paperKnowledgeBase: paperKb,
+      })
+      const parentEnriched =
+        citationInsights != null
+          ? { ...parentNode, citationInsights }
+          : parentNode
+      const uniqueNodes = [parentEnriched, ...childNodes.filter((n) => n.id !== parentEnriched.id)]
       const links = childNodes.map((child) => ({
-        source: parentNode.id,
+        source: parentEnriched.id,
         target: child.id,
         type: child.relationship?.type,
         description: child.relationship?.description,
       }))
       setData({
-        id: parentNode.id,
-        title: parentNode.title,
-        year: parentNode.year,
-        abstract: parentNode.abstract,
-        authors: parentNode.authors,
-        citations: parentNode.citations,
-        url: parentNode.url,
+        id: parentEnriched.id,
+        title: parentEnriched.title,
+        year: parentEnriched.year,
+        abstract: parentEnriched.abstract,
+        authors: parentEnriched.authors,
+        citations: parentEnriched.citations,
+        url: parentEnriched.url,
         nodes: uniqueNodes,
         links,
         children: childNodes,
       })
-      setSelectedPaper(parentNode)
+      setSelectedPaper(parentEnriched)
       setLoading(false)
     } catch (err) {
       console.error("❌ Error processing citation data:", err)

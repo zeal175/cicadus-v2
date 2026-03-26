@@ -18,10 +18,10 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      // For localhost development, ensure we use IPv4 to avoid connection issues
-      let cleanUrl = url.replace(/\/\[::1\]/, '//127.0.0.1');
-      cleanUrl = cleanUrl.replace(/localhost/g, '127.0.0.1');
-      cleanUrl = cleanUrl.replace(/::1/g, '127.0.0.1');
+      // Normalize loopback to localhost:3000 so server-side fetch matches browser origin / cookies
+      let cleanUrl = url.replace(/\/\[::1\]/, '//localhost');
+      cleanUrl = cleanUrl.replace(/127\.0\.0\.1(?=:|\])/g, 'localhost');
+      cleanUrl = cleanUrl.replace(/\b::1\b/g, 'localhost');
       const response = await fetch(cleanUrl, {
         ...options,
         signal: controller.signal,

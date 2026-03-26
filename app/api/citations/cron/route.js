@@ -40,8 +40,8 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true, ...data });
   } catch (error) {
-    console.error("Error in citation cron API:", error);
-    return NextResponse.json({ error: error.message || "Internal server error" }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'citations-cron')
   }
 }
 
@@ -72,6 +72,7 @@ export async function GET(request) {
     const data = await fetchCitationTree({ id, search, refresh });
     return NextResponse.json({ success: true, ...data });
   } catch (error) {
-    return NextResponse.json({ error: error.message || "Cron GET failed" }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'citations-cron-get')
   }
 }

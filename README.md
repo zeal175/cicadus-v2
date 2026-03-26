@@ -244,6 +244,10 @@ NEXT_PUBLIC_SITE_URL=http://localhost:3000
 # Additional API Keys (if needed)
 GOOGLE_API_KEY=your_google_api_key
 OPENAI_API_KEY=your_openai_api_key
+
+# Gemini (recommended for citation graph: PDF “reading notes” + root paper insight)
+# Without this, citation processing still runs; the root snapshot falls back to citation-based text.
+GEMINI_API_KEY=your_gemini_api_key
 ```
 
 ### Local Development
@@ -419,6 +423,11 @@ cicadus-v2/
 ├── styles/                # CSS styles
 └── public/                # Static assets
 ```
+
+## Local development (auth & debug ingest)
+
+- **One origin only:** Supabase session cookies are scoped to the host you use. Prefer **`http://localhost:3000`** consistently (bookmark it). If you open **`http://127.0.0.1:3000`**, that is a different site — you will appear logged out. Dev CORS allows both; cookies still do not cross between them.
+- **Optional NDJSON / agent ingest:** `lib/debugIngest.js` is env-gated. Hardcoded ingest `fetch` lines were removed from job processing. To enable, set `LOCAL_DEBUG_INGEST=true` and optionally `LOCAL_DEBUG_INGEST_URL`, then use `debugIngest({ ... })` where needed.
 
 ## Contributing
 

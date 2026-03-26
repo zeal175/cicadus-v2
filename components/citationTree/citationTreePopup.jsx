@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import CitationGraphView from "@/components/citationGraph/citationGraphView"
 import { normalizePaperId } from "@/lib/paper_search/paperMetadataCache"
 
-export default function CitationTreePopup({ open, onOpenChange, citationData, citationId }) {
+export default function CitationTreePopup({ open, onOpenChange, citationData, citationId, jobId }) {
   const [zoomLevel, setZoomLevel] = useState(100)
   const [refreshKey, setRefreshKey] = useState(0)
   const [fetchedTree, setFetchedTree] = useState(null)
@@ -117,7 +117,9 @@ export default function CitationTreePopup({ open, onOpenChange, citationData, ci
             </div>
           ) : dataToShow ? (
             <CitationGraphView
+              citationId={citationId}
               citationData={dataToShow}
+              jobId={jobId}
               refreshKey={refreshKey}
               zoomLevel={zoomLevel}
               onZoomChange={setZoomLevel}

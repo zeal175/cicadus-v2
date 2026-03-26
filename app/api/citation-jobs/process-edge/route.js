@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { handleApiError } from "@/lib/apiErrorHandler";
 
 // Force Edge Runtime for longer processing
 export const runtime = 'edge';
@@ -172,15 +173,7 @@ export async function POST(request) {
     });
 
   } catch (error) {
-    console.error("❌ Error in citation job edge processor:", error);
-    return NextResponse.json(
-      { 
-        error: "Internal server error",
-        details: error.message,
-        runtime: 'edge'
-      },
-      { status: 500 }
-    );
+    return handleApiError(error, 'citation-jobs-process-edge')
   }
 }
 

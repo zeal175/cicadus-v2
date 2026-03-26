@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
-import { cookies } from "next/headers";
+import { requireAuth } from "@/lib/authGuard";
+import { handleApiError } from "@/lib/apiErrorHandler";
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from "docx";
 
 /**
@@ -9,13 +9,9 @@ import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } fro
  */
 export async function GET(request) {
   try {
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
 
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get("jobId");
@@ -323,11 +319,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Error exporting to DOCX:", error);
-    return NextResponse.json(
-      { error: "Failed to export to DOCX", details: error.message },
-      { status: 500 }
-    );
+    return handleApiError(error, 'research-export-docx')
   }
 }
 

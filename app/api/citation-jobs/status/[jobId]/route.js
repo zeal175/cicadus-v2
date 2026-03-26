@@ -1,21 +1,14 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
-import { cookies } from "next/headers";
+import { requireAuth } from "@/lib/authGuard";
 import { getOrFixPDFStorageUrl } from "@/lib/storage";
 
 export async function GET(request, { params }) {
   try {
-    const { jobId } = await params;
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    
-    // Get current user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    
-    if (userError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
 
+    const { jobId } = await params;
     if (!jobId) {
       return NextResponse.json({ error: "Job ID is required" }, { status: 400 });
     }
@@ -68,45 +61,6 @@ export async function GET(request, { params }) {
       pdfStorageUrl: pdfStorageUrl
     };
 
-    console.log(`🔍 [STEP 8 - URL RETRIEVAL] Status API returning job:`, {
-      jobId: job.id,
-      jobType: job.job_type,
-      status: job.status,
-      progress: job.progress,
-      pdfStorageUrl: job.pdf_storage_url,
-      pdfStorageUrlType: typeof job.pdf_storage_url,
-      pdfStorageUrlLength: job.pdf_storage_url?.length || 0
-    });
-    
-    // Detailed PDF storage URL debugging for Step 8
-    console.log(`📄 [STEP 8 - URL RETRIEVAL] PDF Storage URL Analysis:`, {
-      jobId: job.id,
-      rawPdfStorageUrl: job.pdf_storage_url,
-      isNull: job.pdf_storage_url === null,
-      isUndefined: job.pdf_storage_url === undefined,
-      isEmpty: job.pdf_storage_url === '',
-      hasValue: !!job.pdf_storage_url,
-      responsePdfStorageUrl: response.pdfStorageUrl,
-      timestamp: new Date().toISOString()
-    });
-    
-    if (job.pdf_storage_url) {
-      console.log(`✅ [STEP 8 - URL RETRIEVAL] PDF storage URL found in database:`, {
-        jobId: job.id,
-        pdfStorageUrl: job.pdf_storage_url,
-        urlLength: job.pdf_storage_url.length,
-        urlPreview: job.pdf_storage_url.substring(0, 100) + '...'
-      });
-    } else {
-      console.log(`❌ [STEP 8 - URL RETRIEVAL] No PDF storage URL found in database:`, {
-        jobId: job.id,
-        pdfStorageUrl: job.pdf_storage_url,
-        reason: job.pdf_storage_url === null ? 'NULL' : job.pdf_storage_url === undefined ? 'UNDEFINED' : 'EMPTY_STRING'
-      });
-    }
-    
-    // Debug logging for progress tracking
-    console.log(`📊 Status API: jobId=${job.id}, status=${job.status}, dbProgress=${job.progress} (type: ${typeof job.progress}), finalProgress=${response.progress}`);
 
     // Add status-specific data
     switch (job.status) {

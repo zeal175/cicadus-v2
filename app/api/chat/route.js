@@ -1,6 +1,8 @@
 // app/api/chat/route.js
 import { NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { handleApiError } from "@/lib/apiErrorHandler";
+import { requireAuth } from "@/lib/authGuard";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
@@ -40,6 +42,9 @@ If a user ever asks something vague like "help me with research," guide them tow
 
 export async function POST(request) {
   try {
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+
     const payload = await request.json();
 
     if (!payload.messages || !Array.isArray(payload.messages) || payload.messages.length === 0) {
@@ -188,12 +193,6 @@ export async function POST(request) {
       );
     }
     
-    return NextResponse.json(
-      {
-        error: "An unexpected error occurred. Please try again.",
-        details: process.env.NODE_ENV === 'development' ? error.message : undefined,
-      },
-      { status: 500 }
-    );
+    return handleApiError(error, 'chat')
   }
 }

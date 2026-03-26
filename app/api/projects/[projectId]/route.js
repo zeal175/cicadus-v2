@@ -1,24 +1,12 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
+import { requireAuth } from '@/lib/authGuard';
 
 // GET - Get project details with papers
 export async function GET(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
 
     // Get project
@@ -70,15 +58,17 @@ export async function GET(request, { params }) {
       }
     });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'project-get');
   }
 }
 
 // PUT - Update project
 export async function PUT(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
     const { name, description, zen_mode_enabled, auto_summarize } = await request.json();
 
@@ -132,15 +122,17 @@ export async function PUT(request, { params }) {
 
     return NextResponse.json({ project: data, message: 'Project updated successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'project-put');
   }
 }
 
 // DELETE - Delete project
 export async function DELETE(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
 
     // Verify project exists and belongs to user
@@ -169,8 +161,8 @@ export async function DELETE(request, { params }) {
 
     return NextResponse.json({ message: 'Project deleted successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'project-delete');
   }
 }
 

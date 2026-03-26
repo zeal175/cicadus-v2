@@ -99,6 +99,7 @@ export async function POST(request) {
     return NextResponse.json({ success: true, log });
     
   } catch (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'logs-stream')
   }
 }

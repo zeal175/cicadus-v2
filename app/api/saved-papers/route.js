@@ -1,26 +1,14 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
+import { requireAuth } from '@/lib/authGuard';
 import { generatePaperSummary } from '@/lib/paperSummarizationService';
 import { extractContentFromCitationTree } from '@/lib/paperContentService';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
 
 // GET - Retrieve user's saved papers (notes feature removed)
 export async function GET(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     
     // Fetch saved papers (notes feature removed, so no need to fetch notes)
     const { data: papers, error: papersError } = await supabase
@@ -38,15 +26,17 @@ export async function GET(request) {
     // Return papers without notes (notes feature was removed)
     return NextResponse.json({ papers: papers || [] });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'saved-papers-get');
   }
 }
 
 // POST - Save a new paper
 export async function POST(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { name, description, citation_tree, root_paper_id, job_id } = await request.json();
 
     if (!name || !citation_tree) {
@@ -97,14 +87,16 @@ export async function POST(request) {
     return NextResponse.json({ paper: data, message: 'Paper saved successfully' });
   } catch (error) {
     console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
 }
 
 // PUT - Update an existing saved paper
 export async function PUT(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { id, name, description, citation_tree, root_paper_id, job_id } = await request.json();
 
     if (!id) {
@@ -144,15 +136,17 @@ export async function PUT(request) {
 
     return NextResponse.json({ paper: data, message: 'Paper updated successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'saved-papers-put');
   }
 }
 
 // DELETE - Delete a saved paper
 export async function DELETE(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
@@ -173,7 +167,7 @@ export async function DELETE(request) {
 
     return NextResponse.json({ message: 'Paper deleted successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'saved-papers-delete');
   }
 } 

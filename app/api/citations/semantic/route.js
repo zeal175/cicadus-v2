@@ -7,6 +7,10 @@ import {
   savePaperMetadataToCache,
 } from "@/lib/paper_search/paperMetadataCache";
 import { supabase } from "@/lib/supabase";
+import {
+  getCitationTreeFromJobResult,
+  getPaperKnowledgeFromJobResult,
+} from "@/lib/citationTreePayload.js";
 
 export async function GET(request) {
   try {
@@ -28,7 +32,7 @@ export async function GET(request) {
       
       const { data: jobData, error: jobError } = await supabase
         .from('citation_jobs')
-        .select('result, status')
+        .select('result_json, status')
         .eq('id', rawId)
         .single();
 
@@ -37,22 +41,41 @@ export async function GET(request) {
         return NextResponse.json({ error: "Job not found" }, { status: 404 });
       }
 
-      if (jobData.status !== 'completed') {
+      if (jobData.status !== 'complete') {
         return NextResponse.json({ error: "Job not completed yet" }, { status: 202 });
       }
 
-      if (!jobData.result || !jobData.result.tree) {
+      const result = jobData.result_json;
+      const treeFromJob = getCitationTreeFromJobResult(result);
+      if (!treeFromJob) {
         return NextResponse.json({ error: "No citation tree found in job results" }, { status: 404 });
       }
 
-      console.log(`✅ Retrieved citation tree from job ${rawId} with ${jobData.result.tree.children?.length || 0} citations`);
+      const paperKnowledgeBase = getPaperKnowledgeFromJobResult(result);
+
+      try {
+        const { logPaperSnapshot } = await import("@/lib/paperSnapshotMonitor.js");
+        logPaperSnapshot("semantic_get_job", {
+          jobId: rawId,
+          hasPaperKb: !!paperKnowledgeBase,
+          citationCount: treeFromJob.children?.length ?? 0,
+        });
+      } catch (_) {
+        /* ignore monitor import issues */
+      }
+
+      console.log(`✅ Retrieved citation tree from job ${rawId} with ${treeFromJob.children?.length || 0} citations`);
       console.log(`🔍 Citation tree structure check:`, {
-        hasPdfContent: !!jobData.result.tree.pdfContent,
-        pdfContentLength: jobData.result.tree.pdfContent?.length || 0,
-        hasFilename: !!jobData.result.tree.filename,
-        treeKeys: Object.keys(jobData.result.tree)
+        hasPdfContent: !!treeFromJob.pdfContent,
+        pdfContentLength: treeFromJob.pdfContent?.length || 0,
+        hasFilename: !!treeFromJob.filename,
+        treeKeys: Object.keys(treeFromJob),
+        hasReadingNotes: !!paperKnowledgeBase,
       });
-      return NextResponse.json(jobData.result.tree);
+      return NextResponse.json({
+        ...treeFromJob,
+        paperKnowledgeBase: paperKnowledgeBase || undefined,
+      });
     } else {
       // This is an arXiv ID - use the old logic
       const cleanId = normalizePaperId(rawId);
@@ -75,8 +98,8 @@ export async function GET(request) {
     }
 
   } catch (err) {
-    console.error("Semantic citation analysis failed:", err);
-    return NextResponse.json({ error: err.message || "Internal error" }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(err, 'citations-semantic')
   }
 }
 

@@ -1,23 +1,9 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
+import { requireAuth } from '@/lib/authGuard';
 import { generatePaperSummary } from '@/lib/paperSummarizationService';
 import { extractAndStorePaperContent } from '@/lib/paperContentService';
 import { uploadPDFToStorage } from '@/lib/storage';
 import pdf from 'pdf-parse/lib/pdf-parse.js';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
 
 // Extract metadata from PDF text
 function extractMetadataFromPDFText(text, filename) {
@@ -53,7 +39,9 @@ function extractMetadataFromPDFText(text, filename) {
 // POST - Upload PDF directly to project
 export async function POST(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
     
     // Get form data
@@ -169,8 +157,8 @@ export async function POST(request, { params }) {
       message: 'Paper uploaded and added to project successfully' 
     });
   } catch (error) {
-    console.error('Error uploading paper:', error);
-    return NextResponse.json({ error: error.message || 'Failed to upload paper' }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'papers-upload')
   }
 }
 

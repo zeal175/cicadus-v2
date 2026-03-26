@@ -8,19 +8,61 @@ import { getOAuthRedirectUrl } from '@/lib/config';
 
 const AuthContext = createContext()
 
+/** Persisted user snapshot (id/email only — no tokens) for fast UI; survives dev reloads & tab restarts */
+const USER_CACHE_KEY = 'cicadus_cached_user_v1'
+const LEGACY_SESSION_CACHE_KEY = 'cachedUser'
+
+function readCachedUserJson() {
+  if (typeof window === 'undefined') return null
+  try {
+    let raw = localStorage.getItem(USER_CACHE_KEY)
+    if (!raw) {
+      raw = sessionStorage.getItem(LEGACY_SESSION_CACHE_KEY)
+      if (raw) {
+        localStorage.setItem(USER_CACHE_KEY, raw)
+        sessionStorage.removeItem(LEGACY_SESSION_CACHE_KEY)
+      }
+    }
+    return raw
+  } catch {
+    return null
+  }
+}
+
+function writeCachedUser(user) {
+  if (typeof window === 'undefined' || !user) return
+  try {
+    const s = JSON.stringify(user)
+    localStorage.setItem(USER_CACHE_KEY, s)
+    sessionStorage.setItem(LEGACY_SESSION_CACHE_KEY, s)
+  } catch (e) {
+    console.warn('Auth cache write failed:', e)
+  }
+}
+
+function clearCachedUser() {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(USER_CACHE_KEY)
+    sessionStorage.removeItem(LEGACY_SESSION_CACHE_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const supabase = createClientComponentClient()
-  
+
   useEffect(() => {
     let mounted = true
     let lastActivityTimestamp = Date.now()
     let sessionCheckInterval = null
     let authStateChangeTimeout = null
 
-    // Check if we have a cached user in sessionStorage to avoid flicker
-    const cachedUser = sessionStorage.getItem('cachedUser')
+    // Check localStorage + legacy sessionStorage for a cached user snapshot (avoids flicker; survives dev reload)
+    const cachedUser = readCachedUserJson()
     if (cachedUser) {
       try {
         const parsedUser = JSON.parse(cachedUser)
@@ -31,11 +73,11 @@ export function AuthProvider({ children }) {
           setLoading(false)
         } else {
           console.log('🧹 Invalid cached user data, clearing...');
-          sessionStorage.removeItem('cachedUser')
+          clearCachedUser()
         }
       } catch (e) {
         console.error('Error parsing cached user:', e)
-        sessionStorage.removeItem('cachedUser')
+        clearCachedUser()
       }
     }
 
@@ -43,39 +85,39 @@ export function AuthProvider({ children }) {
     const init = async () => {
       try {
         console.log('🔄 Initializing auth session');
-        
+
         // Check if we're coming from an OAuth callback
         const urlParams = new URLSearchParams(window.location.search);
         const isOAuthCallback = urlParams.has('code') || window.location.pathname.includes('/auth/callback');
-        
+
         if (isOAuthCallback) {
           console.log('🔄 Detected OAuth callback, waiting for session...');
           // Wait a bit longer for OAuth callback to complete
           await new Promise(resolve => setTimeout(resolve, 1000));
         }
-        
+
         // Add retry logic for session detection
         let session = null;
         let retries = 0;
         const maxRetries = isOAuthCallback ? 5 : 3; // More retries for OAuth callback
-        
+
         while (retries < maxRetries) {
           try {
             const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
-            
+
             if (sessionError) {
               console.error('❌ Error getting session:', sessionError);
               // Don't throw immediately, try to continue
-              if (sessionError.message?.includes('refresh_token_not_found') || 
-                  sessionError.message?.includes('Invalid Refresh Token')) {
+              if (sessionError.message?.includes('refresh_token_not_found') ||
+                sessionError.message?.includes('Invalid Refresh Token')) {
                 console.log('🧹 Invalid token detected, clearing auth state');
-                sessionStorage.removeItem('cachedUser');
+                clearCachedUser();
                 localStorage.removeItem('lastHandledUserId');
                 chatService.clearCache();
                 break;
               }
             }
-            
+
             if (currentSession?.user) {
               session = currentSession;
               console.log('✅ Active session found for:', session.user.email);
@@ -103,35 +145,35 @@ export function AuthProvider({ children }) {
             }
           }
         }
-        
+
         if (!mounted) return;
-        
+
         if (session?.user) {
           // Validate session before using it
           if (!session.user.id || !session.user.email) {
             console.log('❌ Invalid session data, clearing...');
-            sessionStorage.removeItem('cachedUser');
+            clearCachedUser();
             setUser(null);
             return;
           }
-          
-          // Cache the user in sessionStorage
+
+          // Cache user snapshot (localStorage + sessionStorage for legacy)
           try {
-            sessionStorage.setItem('cachedUser', JSON.stringify(session.user))
-            console.log('📦 User cached in sessionStorage');
+            writeCachedUser(session.user)
+            console.log('📦 User cached (localStorage + session)');
           } catch (storageError) {
             console.error('❌ Error caching user:', storageError);
           }
-          
+
           setUser(session.user)
-          
+
           // Clean up OAuth callback URL parameters
           if (isOAuthCallback) {
             console.log('🧹 Cleaning up OAuth callback URL');
             const cleanUrl = window.location.pathname;
             window.history.replaceState({}, document.title, cleanUrl);
           }
-          
+
           // Only call handleNewUser if this is a new session
           const lastHandledUserId = localStorage.getItem('lastHandledUserId')
           if (lastHandledUserId !== session.user.id) {
@@ -145,24 +187,72 @@ export function AuthProvider({ children }) {
             }
           }
         } else {
-          console.log('ℹ️ No active session found');
-          sessionStorage.removeItem('cachedUser')
-          setUser(null)
+          console.log('ℹ️ No active session from getSession after retries');
+          const cachedRaw = readCachedUserJson()
+          if (cachedRaw) {
+            try {
+              const { data: refreshData, error: refreshErr } =
+                await supabase.auth.refreshSession()
+              if (refreshErr) {
+                const msg = refreshErr.message || ''
+                if (
+                  msg.includes('refresh_token_not_found') ||
+                  msg.includes('Invalid Refresh Token') ||
+                  msg.includes('JWT')
+                ) {
+                  console.log('🧹 Refresh token invalid, clearing auth cache')
+                  clearCachedUser()
+                  setUser(null)
+                } else {
+                  console.warn(
+                    '⚠️ refreshSession error (non-fatal), keeping cached user:',
+                    msg
+                  )
+                  try {
+                    const parsed = JSON.parse(cachedRaw)
+                    if (parsed?.id && parsed?.email) setUser(parsed)
+                  } catch {
+                    clearCachedUser()
+                    setUser(null)
+                  }
+                }
+              } else if (refreshData?.session?.user) {
+                console.log('✅ Session restored via refreshSession')
+                writeCachedUser(refreshData.session.user)
+                setUser(refreshData.session.user)
+              } else {
+                clearCachedUser()
+                setUser(null)
+              }
+            } catch (e) {
+              console.warn('⚠️ refreshSession threw:', e?.message)
+              try {
+                const parsed = JSON.parse(cachedRaw)
+                if (parsed?.id && parsed?.email) setUser(parsed)
+              } catch {
+                clearCachedUser()
+                setUser(null)
+              }
+            }
+          } else {
+            clearCachedUser()
+            setUser(null)
+          }
         }
-        
+
         if (mounted) setLoading(false)
       } catch (error) {
         console.error('❌ Critical error initializing auth:', error);
-        
+
         if (!mounted) return;
-        
+
         // If it's an auth error related to invalid tokens, clear everything
-        if (error.message?.includes('refresh_token_not_found') || 
-            error.message?.includes('Invalid Refresh Token') ||
-            error.status === 400) {
+        if (error.message?.includes('refresh_token_not_found') ||
+          error.message?.includes('Invalid Refresh Token') ||
+          error.status === 400) {
           console.log('🧹 Clearing invalid auth state')
           try {
-            sessionStorage.removeItem('cachedUser')
+            clearCachedUser()
             localStorage.removeItem('lastHandledUserId')
             chatService.clearCache()
             await supabase.auth.signOut()
@@ -170,40 +260,21 @@ export function AuthProvider({ children }) {
             console.error('Error clearing auth state:', clearError)
           }
         }
-        
+
         setLoading(false)
         setUser(null)
       }
     }
 
     // Function to check if we need to refresh the session
+    // Session duration is now controlled by Supabase (7-day JWT + refresh token rotation)
     const checkSessionActivity = () => {
       const currentTime = Date.now()
-      const rememberMe = localStorage.getItem('rememberMe') === 'true'
-      const rememberMeTimestamp = localStorage.getItem('rememberMeTimestamp')
-      
-      // Adjust session check interval based on remember me setting
-      const checkInterval = rememberMe ? 15 * 60 * 1000 : 5 * 60 * 1000 // 15 min vs 5 min
-      
+      const checkInterval = 5 * 60 * 1000 // 5 min - refresh check when tab becomes visible
+
       if (currentTime - lastActivityTimestamp > checkInterval) {
         init()
         lastActivityTimestamp = currentTime
-      }
-      
-      // If remember me is enabled, check if the session is still valid
-      if (rememberMe && rememberMeTimestamp) {
-        const timeSinceLogin = currentTime - parseInt(rememberMeTimestamp)
-        const maxSessionDuration = 30 * 24 * 60 * 60 * 1000 // 30 days in milliseconds
-        
-        if (timeSinceLogin > maxSessionDuration) {
-          console.log('🕐 Remember me session expired, clearing auth state')
-          sessionStorage.removeItem('cachedUser')
-          localStorage.removeItem('lastHandledUserId')
-          localStorage.removeItem('rememberMe')
-          localStorage.removeItem('rememberMeTimestamp')
-          chatService.clearCache()
-          setUser(null)
-        }
       }
     }
 
@@ -223,31 +294,31 @@ export function AuthProvider({ children }) {
     // Real-time listener for auth state changes
     const { data: subscription } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!mounted) return;
-      
+
       // Clear any pending timeouts
       if (authStateChangeTimeout) {
         clearTimeout(authStateChangeTimeout)
       }
-      
+
       // Debounce auth state changes to prevent race conditions
       authStateChangeTimeout = setTimeout(async () => {
         console.log('🔄 Auth state change:', event, session?.user?.email);
-        
+
         // Handle auth errors - clear invalid state
         if (event === 'TOKEN_REFRESHED' && !session) {
           console.log('🚨 Token refresh failed, clearing auth state');
-          sessionStorage.removeItem('cachedUser');
+          clearCachedUser();
           localStorage.removeItem('lastHandledUserId');
           chatService.clearCache();
           setUser(null);
           setLoading(false);
           return;
         }
-        
+
         // Handle account switching: clear old data when signing out
         if (event === 'SIGNED_OUT') {
           console.log('🚪 User signed out, clearing all cached data');
-          sessionStorage.removeItem('cachedUser');
+          clearCachedUser();
           localStorage.removeItem('lastHandledUserId');
           chatService.clearCache();
           setUser(null);
@@ -255,13 +326,13 @@ export function AuthProvider({ children }) {
           lastActivityTimestamp = Date.now();
           return;
         }
-        
+
         // Handle new sign in
         if (session?.user) {
           const currentUserId = session.user.id;
           const currentEmail = session.user.email;
           const lastHandledUserId = localStorage.getItem('lastHandledUserId');
-          
+
           // Check if this is a different user (account switch)
           if (lastHandledUserId && lastHandledUserId !== currentUserId) {
             console.log('🔄 Account switch detected:', {
@@ -269,17 +340,17 @@ export function AuthProvider({ children }) {
               newUser: currentUserId,
               newEmail: currentEmail
             });
-            
+
             // Clear all cached data for clean slate
-            sessionStorage.removeItem('cachedUser');
+            clearCachedUser();
             localStorage.removeItem('lastHandledUserId');
             chatService.clearCache();
           }
-          
+
           try {
-            sessionStorage.setItem('cachedUser', JSON.stringify(session.user));
+            writeCachedUser(session.user);
             setUser(session.user);
-            
+
             // Handle new user setup
             if (lastHandledUserId !== currentUserId) {
               console.log('🆕 Setting up new user:', currentEmail);
@@ -291,10 +362,20 @@ export function AuthProvider({ children }) {
             console.error('❌ Error in auth state change:', error);
           }
         } else {
-          sessionStorage.removeItem('cachedUser');
+          // INITIAL_SESSION often fires with session=null before cookies hydrate to the client.
+          // Clearing here caused "logged out every reload" — let init() + refreshSession reconcile.
+          if (event === 'INITIAL_SESSION') {
+            console.log(
+              'ℹ️ INITIAL_SESSION without user yet; skipping cache clear (init reconciles)'
+            );
+            setLoading(false);
+            lastActivityTimestamp = Date.now();
+            return;
+          }
+          clearCachedUser();
           setUser(null);
         }
-        
+
         setLoading(false);
         lastActivityTimestamp = Date.now();
       }, 100); // Debounce for 100ms
@@ -315,10 +396,10 @@ export function AuthProvider({ children }) {
     signUp: (data) => supabase.auth.signUp(data),
     signIn: async (data) => {
       const { rememberMe, ...authData } = data;
-      
+
       // Configure session duration based on remember me
       const sessionDuration = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60; // 30 days or 1 day
-      
+
       // Set session duration in Supabase client
       const result = await supabase.auth.signInWithPassword({
         ...authData,
@@ -328,34 +409,34 @@ export function AuthProvider({ children }) {
           // The rememberMe flag is used for UI state and can be stored locally
         }
       });
-      
+
       // Store remember me preference locally
       if (result.data?.session) {
         localStorage.setItem('rememberMe', rememberMe ? 'true' : 'false');
         localStorage.setItem('rememberMeTimestamp', Date.now().toString());
       }
-      
+
       return result;
     },
     signOut: async () => {
       try {
         console.log('🚪 Signing out user...');
-        
-        // Clear all local storage and session storage
-        sessionStorage.removeItem('cachedUser');
+
+        // Clear cached user snapshot + handled-user id
+        clearCachedUser();
         localStorage.removeItem('lastHandledUserId');
-        
+
         // Clear chat service cache
         chatService.clearCache();
-        
+
         // Sign out from Supabase
         const { error } = await supabase.auth.signOut();
-        
+
         if (error) {
           console.error('❌ Error during sign out:', error);
           throw error;
         }
-        
+
         console.log('✅ Sign out completed');
         return { error: null };
       } catch (error) {
@@ -365,29 +446,23 @@ export function AuthProvider({ children }) {
     },
     signInWithGoogle: async () => {
       try {
-        // Clear any cached auth data before starting OAuth to ensure clean state
-        sessionStorage.clear();
-        localStorage.clear();
-        
-        // Force clear Supabase client cache by creating a fresh instance
-        const freshSupabase = createClientComponentClient();
-        
         const redirectTo = getOAuthRedirectUrl();
-        
-        console.log('🧹 Cleared all caches and using redirect URL:', redirectTo);
-      
+
+        // Keep existing storage/cookies intact so PKCE verifier survives callback exchange.
+        console.log('🔐 Starting Google OAuth using existing auth client:', redirectTo);
+
         console.log('🔁 Starting Google OAuth with:', {
           redirectTo,
           flow: 'pkce',
           provider: 'google',
           currentUrl: typeof window !== 'undefined' ? window.location.href : 'server-side',
         });
-        
+
         // Log the actual OAuth URL that will be generated
         console.log('🔗 OAuth URL will redirect to:', redirectTo);
         console.log('🌐 Current window location:', window.location.href);
-      
-        const result = await freshSupabase.auth.signInWithOAuth({
+
+        const result = await supabase.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo,
@@ -398,15 +473,15 @@ export function AuthProvider({ children }) {
             },
           },
         });
-        
+
         console.log('🔗 OAuth result:', result);
-        
+
         if (result.error) {
           console.error('❌ OAuth initiation error:', result.error);
           throw result.error;
         }
-        
-        // Supabase returns data.url; the client must redirect to it for OAuth to proceed
+
+        // Supabase may return data.url; redirect explicitly for consistent behavior.
         if (result.data?.url && typeof window !== 'undefined') {
           window.location.href = result.data.url;
           return result;
@@ -420,7 +495,7 @@ export function AuthProvider({ children }) {
         console.error('❌ OAuth error in signInWithGoogle:', error);
         throw error;
       }
-    },    
+    },
     user,
     loading,
     supabase,
@@ -429,7 +504,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={value}>
       {loading ? (
-    <div className="flex items-center justify-center min-h-screen p-8">
+        <div className="flex items-center justify-center min-h-screen p-8">
           <CircularProgress size="default" />
         </div>
       ) : (

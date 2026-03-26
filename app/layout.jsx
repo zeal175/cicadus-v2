@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { SidebarProvider } from "@/contexts/SidebarContext";
 
-const poppins = Poppins({ 
+const poppins = Poppins({
   subsets: ["latin"],
   weight: ["300", "400", "500", "600", "700"],
 });
@@ -58,7 +58,3 @@ export default function RootLayout({ children }) {
     </html>
   );
 }
-
-
-
-import './globals.css'

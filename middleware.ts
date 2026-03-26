@@ -1,6 +1,7 @@
 import { createMiddlewareClient } from '@supabase/auth-helpers-nextjs'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { isAllowedRedirect } from '@/lib/config'
 
 // Helper function for retry logic with exponential backoff
 async function retryWithBackoff<T>(
@@ -15,17 +16,17 @@ async function retryWithBackoff<T>(
       if (attempt === maxRetries) {
         throw error
       }
-      
+
       // Only retry on network errors
-      if (error?.message?.includes('fetch failed') || 
-          error?.message?.includes('network') ||
-          error?.code === 'NETWORK_ERROR') {
+      if (error?.message?.includes('fetch failed') ||
+        error?.message?.includes('network') ||
+        error?.code === 'NETWORK_ERROR') {
         const delay = baseDelay * Math.pow(1.5, attempt)
         console.log(`🌐 Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries + 1})`)
         await new Promise(resolve => setTimeout(resolve, delay))
         continue
       }
-      
+
       // Don't retry on other errors
       throw error
     }
@@ -33,159 +34,148 @@ async function retryWithBackoff<T>(
   throw new Error('Max retries exceeded')
 }
 
+// Dev: allow both localhost and 127.0.0.1 — Supabase cookies are host-scoped; mixing them drops the session
+const ALLOWED_CORS_ORIGINS = process.env.NODE_ENV === 'development'
+  ? ['https://app.cicadus.com', 'https://cicadus.com', 'http://localhost:3000', 'http://127.0.0.1:3000']
+  : ['https://app.cicadus.com', 'https://cicadus.com']
+
+function getCorsOrigin(req: NextRequest): string | null {
+  const origin = req.headers.get('origin')
+  if (!origin) return null
+  return ALLOWED_CORS_ORIGINS.includes(origin) ? origin : null
+}
+
+function addCorsHeaders(res: NextResponse, req: NextRequest): NextResponse {
+  const origin = getCorsOrigin(req)
+  if (origin && req.nextUrl.pathname.startsWith('/api/')) {
+    res.headers.set('Access-Control-Allow-Origin', origin)
+    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+    res.headers.set('Access-Control-Max-Age', '86400')
+  }
+  return res
+}
+
+const SAFE_REDIRECT_BASE = process.env.NODE_ENV === 'development'
+  ? 'http://localhost:3000'
+  : 'https://app.cicadus.com'
+
+function getSafeRedirectUrl(req: NextRequest, pathname: string): URL {
+  const targetUrl = new URL(pathname, req.url)
+  if (isAllowedRedirect(targetUrl.toString())) {
+    return targetUrl
+  }
+  return new URL(pathname, SAFE_REDIRECT_BASE)
+}
+
 export async function middleware(req: NextRequest) {
+  // Block debug endpoints in production (security)
+  if (process.env.NODE_ENV === 'production' && req.nextUrl.pathname.startsWith('/api/debug/')) {
+    const notFoundRes = NextResponse.json({ error: 'Not found' }, { status: 404 })
+    return addCorsHeaders(notFoundRes, req)
+  }
+
+  const pathname = req.nextUrl.pathname
+
+  // CORS preflight for API routes
+  if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
+    const res = new NextResponse(null, { status: 200 })
+    return addCorsHeaders(res, req)
+  }
+
   const res = NextResponse.next()
   const supabase = createMiddlewareClient({ req, res })
-
-  // Debug cookies
-  const cookies = req.cookies
-  const supabaseCookies = Array.from(cookies.getAll()).filter(cookie => 
-    cookie.name.startsWith('sb-') || cookie.name.includes('supabase')
-  )
-  /*console.log('🍪 Supabase cookies found:', supabaseCookies.length, 
-    supabaseCookies.map(cookie => cookie.name))*/
 
   // Validate Supabase configuration
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
     console.error('❌ Missing Supabase environment variables')
-    return NextResponse.redirect(new URL('/login', req.url))
+    return NextResponse.redirect(getSafeRedirectUrl(req, '/login'))
   }
 
   try {
-    // Get session with error handling
     const sessionResult = await supabase.auth.getSession()
-    
-    // Debug the session result
-    /*console.log('🔍 Raw session result:', {
-      hasData: !!sessionResult.data,
-      hasError: !!sessionResult.error,
-      errorMessage: sessionResult.error?.message,
-      sessionUser: sessionResult.data?.session?.user?.email,
-      sessionExpiry: sessionResult.data?.session?.expires_at
-    })*/
-    
+
     if (sessionResult.error) {
-      console.error('🔴 Session error:', sessionResult.error)
-      // Clear any invalid session data
-      await supabase.auth.signOut()
-      const redirectUrl = req.nextUrl.clone()
-      redirectUrl.pathname = '/login'
-      return NextResponse.redirect(redirectUrl)
+      const errMsg = sessionResult.error.message || ''
+      const code = (sessionResult.error as { status?: number }).status
+      const isInvalidRefresh =
+        errMsg.includes('refresh_token_not_found') ||
+        errMsg.includes('Invalid Refresh Token') ||
+        errMsg.includes('JWT expired') ||
+        code === 401
+
+      if (isInvalidRefresh) {
+        console.error('🔴 Session invalid, signing out:', sessionResult.error)
+        await supabase.auth.signOut()
+        return NextResponse.redirect(getSafeRedirectUrl(req, '/login'))
+      }
+
+      // Transient / unknown errors: do not wipe cookies (avoids logout on every cold dev run)
+      console.warn('⚠️ Session check warning (non-fatal):', errMsg || sessionResult.error)
     }
 
     const { data: { session } } = sessionResult
-    const pathname = req.nextUrl.pathname
 
-    // Debug session state
-    /*console.log('🔍 Session check:', {
-      pathname,
-      hasSession: !!session,
-      sessionExpiry: session?.expires_at ? new Date(session.expires_at * 1000).toISOString() : 'none',
-      isAuthCallback: pathname.startsWith('/auth/callback'),
-      timestamp: new Date().toISOString()
-    })*/
-
-    // Check for internal requests (bypass auth)
-    const isInternalRequest = req.headers.get('X-Internal-Request') === 'true' ||
-      req.headers.get('X-Internal-Request') === 'true' || // Double check for case sensitivity
+    const isInternalRequest =
+      req.headers.get('X-Internal-Request') === 'true' ||
       req.headers.get('authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`) ||
-      req.headers.get('Authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`);
-    
-    // Debug internal request detection
-    if (pathname.startsWith('/api/citations/')) {
-      console.log('🔍 Citation API request debug:', {
-        pathname,
-        xInternalRequest: req.headers.get('X-Internal-Request'),
-        authorization: req.headers.get('Authorization')?.substring(0, 20) + '...',
-        isInternalRequest,
-        timestamp: new Date().toISOString()
-      });
-    }
+      req.headers.get('Authorization')?.startsWith(`Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`)
 
     const isPublicRoute =
-      ['/login', '/signup', '/auth/callback', '/debug-oauth', '/api/query-classifier', '/api/semantic/relationship', '/api/generateTitle', '/api/debug/env', '/api/debug/auth'].includes(pathname) ||
-      pathname.startsWith('/auth/callback') || 
+      ['/login', '/signup', '/auth/callback', '/debug-oauth', '/api/generateTitle', '/api/query-classifier', '/api/semantic/relationship'].includes(pathname) ||
+      pathname.startsWith('/auth/callback') ||
       pathname.startsWith('/auth/') ||
       pathname.startsWith('/api/debug/') ||
-      pathname.startsWith('/api/notes') ||
-      pathname.startsWith('/api/annotations') ||
-      pathname.startsWith('/api/tags') ||
       pathname.startsWith('/api/citations') ||
-      pathname.startsWith('/api/citation-jobs/process') || // Allow background processing
-      pathname.startsWith('/api/cron/') || // Allow cron triggers
+      pathname.startsWith('/api/citation-jobs/process') ||
+      pathname.startsWith('/api/cron/') ||
       isInternalRequest
 
-    // Production-specific logging
     if (process.env.NODE_ENV === 'production') {
-      console.log({
-        path: pathname,
-        hasSession: !!session,
-        isPublic: isPublicRoute,
-        host: req.headers.get('host'),
-        protocol: req.headers.get('x-forwarded-proto'),
-        userAgent: req.headers.get('user-agent'),
-        timestamp: new Date().toISOString()
-      })
-    }
-    
-    // Special debug logging for citation tree API
-    if (pathname === '/api/citations/tree') {
-      console.log('🌳 Citation Tree API Request Debug:', {
-        pathname,
-        hasSession: !!session,
-        isPublic: isPublicRoute,
-        isInternalRequest,
-        xInternalRequest: req.headers.get('X-Internal-Request'),
-        authorization: req.headers.get('Authorization')?.substring(0, 20) + '...',
-        method: req.method,
-        timestamp: new Date().toISOString()
-      });
+      console.log({ path: pathname, hasSession: !!session, isPublic: isPublicRoute })
     }
 
-    // Note: Session refresh is now handled by the client-side AuthContext
+    // Session refresh is handled by client-side AuthContext
     // The middleware only checks for existing valid sessions
 
     if (!session && !isPublicRoute) {
       // Special handling for auth callback - don't redirect immediately
       if (pathname.startsWith('/auth/callback')) {
         console.log('🔄 Auth callback detected, allowing to proceed')
-        return res
+        return addCorsHeaders(res, req)
       }
-      
+
       // Special handling for root path after OAuth - give it time to establish session
       if (pathname === '/' && req.headers.get('referer')?.includes('/auth/callback')) {
         console.log('🔄 Root path after OAuth callback, allowing to proceed')
-        return res
+        return addCorsHeaders(res, req)
       }
-      
-      const redirectUrl = req.nextUrl.clone()
-      redirectUrl.pathname = '/login'
+
       console.log('🔒 Redirecting to login:', {
         from: pathname,
         userAgent: req.headers.get('user-agent'),
         timestamp: new Date().toISOString()
       })
-      return NextResponse.redirect(redirectUrl)
+      return NextResponse.redirect(getSafeRedirectUrl(req, '/login'))
     }
 
     if (session && ['/login', '/signup'].includes(pathname) && !pathname.startsWith('/auth/callback')) {
-      const redirectUrl = req.nextUrl.clone()
-      redirectUrl.pathname = '/'
-      return NextResponse.redirect(redirectUrl)
+      return NextResponse.redirect(getSafeRedirectUrl(req, '/'))
     }
 
-    return res
+    return addCorsHeaders(res, req)
   } catch (error) {
     console.error('❌ Critical middleware error:', error)
-    // On critical error, clear session and redirect to login
+    // In development, do not destroy auth cookies on transient failures (HMR / cold start)
+    if (process.env.NODE_ENV === 'development') {
+      return addCorsHeaders(NextResponse.next(), req)
+    }
     try {
       await supabase.auth.signOut()
     } catch (signOutError) {
       console.error('Failed to sign out after error:', signOutError)
     }
-    const redirectUrl = req.nextUrl.clone()
-    redirectUrl.pathname = '/login'
-    return NextResponse.redirect(redirectUrl)
+    return NextResponse.redirect(getSafeRedirectUrl(req, '/login'))
   }
 }
 

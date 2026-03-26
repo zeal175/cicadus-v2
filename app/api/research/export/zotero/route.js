@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
-import { cookies } from "next/headers";
+import { requireAuth } from "@/lib/authGuard";
 
 /**
  * Export research papers to Zotero RIS format
@@ -8,12 +7,9 @@ import { cookies } from "next/headers";
  */
 export async function GET(request) {
   try {
-    const supabase = createRouteHandlerClient({ cookies });
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
 
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get("jobId");

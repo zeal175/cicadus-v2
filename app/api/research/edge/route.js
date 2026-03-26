@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { handleApiError } from "@/lib/apiErrorHandler";
+import { requireAuth } from "@/lib/authGuard";
 
 // Edge function configuration
 export const runtime = 'edge';
@@ -6,6 +8,9 @@ export const preferredRegion = 'auto';
 
 export async function POST(request) {
   try {
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+
     const { query, filters, priority = 'normal' } = await request.json();
     
     if (!query) {
@@ -31,11 +36,7 @@ export async function POST(request) {
     });
 
   } catch (error) {
-    console.error("Error in research edge function:", error);
-    return NextResponse.json(
-      { error: "Edge function error", details: error.message },
-      { status: 500 }
-    );
+    return handleApiError(error, 'research-edge')
   }
 }
 

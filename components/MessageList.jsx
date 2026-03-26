@@ -85,39 +85,6 @@ const MessageList = ({
     };
   }, []);
 
-  // Wheel/trackpad compatibility for research payloads:
-  // force deltas on the chat scroll container in capture phase and stop propagation
-  // so nested content (or later wheel handlers) cannot swallow/alter scrolling.
-  useEffect(() => {
-    const container = document.querySelector('.chat-container');
-    if (!container) return;
-
-    const handleWheel = (event) => {
-      if (container.scrollHeight <= container.clientHeight + 1) return;
-      if (event.ctrlKey) return; // keep browser zoom gestures intact
-
-      let deltaY = event.deltaY;
-      if (event.deltaMode === 1) deltaY *= 16; // lines -> px
-      if (event.deltaMode === 2) deltaY *= container.clientHeight; // pages -> px
-      if (Math.abs(deltaY) < 0.01) return;
-
-      const prevTop = container.scrollTop;
-      container.scrollTop += deltaY;
-
-      if (container.scrollTop !== prevTop) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-
-    container.addEventListener('wheel', handleWheel, { passive: false, capture: true });
-    container.addEventListener('mousewheel', handleWheel, { passive: false, capture: true });
-    return () => {
-      container.removeEventListener('wheel', handleWheel, { capture: true });
-      container.removeEventListener('mousewheel', handleWheel, { capture: true });
-    };
-  }, []);
-
   // Scroll handling - only auto-scroll if user isn't manually scrolling
   useEffect(() => {
     if (!containerRef.current || !messagesEndRef.current) return;

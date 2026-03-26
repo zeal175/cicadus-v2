@@ -96,6 +96,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
+  /** citation_jobs.id (UUID) for graph KB + PDF URL — not the tree `pdf_…` id */
+  const [selectedCitationJobId, setSelectedCitationJobId] = useState(null);
   const [thinkingPhase, setThinkingPhase] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [activeDropdownId, setActiveDropdownId] = useState(null);
@@ -119,7 +121,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [loadingProject, setLoadingProject] = useState(false);
   const [showProjectFileUpload, setShowProjectFileUpload] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [mode, setMode] = useState('chat'); // Mode switcher state: 'chat' | 'research' | 'zen'
+  const [mode, setMode] = useState('research'); // Mode switcher state: 'chat' | 'research' | 'zen'
   const [zenModeProjectId, setZenModeProjectId] = useState(null); // Selected project for zen mode
   const [projectPapers, setProjectPapers] = useState([]); // Papers in selected project
   const [showAddSavedPapersDialog, setShowAddSavedPapersDialog] = useState(false);
@@ -902,13 +904,22 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   // Listen for citation tree show events
   useEffect(() => {
     const handleShowCitationTree = (event) => {
-      const { id, tree } = event.detail;
-      console.log('🌳 Received showCitationTree event:', { id, tree });
+      const { id, tree, jobId, paperKnowledgeBase } = event.detail || {};
+      console.log('🌳 Received showCitationTree event:', { id, tree, jobId });
 
       if (tree) {
         setSelectedCitationId(id);
-        setSelectedCitationData(tree);
-        setCitationTreeData(tree);
+        // Merge job result fields when dispatched separately (e.g. legacy callers)
+        let merged = tree;
+        if (paperKnowledgeBase && typeof paperKnowledgeBase === "object") {
+          merged = { ...merged, paperKnowledgeBase };
+        }
+        if (jobId && typeof jobId === "string" && !merged.citationJobUuid) {
+          merged = { ...merged, citationJobUuid: jobId };
+        }
+        setSelectedCitationJobId(jobId || merged.citationJobUuid || null);
+        setSelectedCitationData(merged);
+        setCitationTreeData(merged);
         setCitationId(id);
         setTreePopupOpen(true);
       }
@@ -2396,6 +2407,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       console.log("🌳 Using existing tree data:", { id, citationTreeData });
       setSelectedCitationId(id);
       setSelectedCitationData(citationTreeData);
+      setSelectedCitationJobId(citationTreeData.citationJobUuid || null);
       setTreePopupOpen(true);
       return;
     }
@@ -2456,6 +2468,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       setCitationId(cleanId);
       setSelectedCitationId(cleanId);
       setSelectedCitationData(data.tree);
+      setSelectedCitationJobId(data.tree?.citationJobUuid || null);
 
     } catch (err) {
       console.error("❌ Citation Tree Error:", err);
@@ -2584,6 +2597,16 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           behavior: 'smooth'
         });
       }
+    }
+  };
+
+  const scrollToAbsoluteBottom = () => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      container.scrollTo({
+        top: container.scrollHeight - container.clientHeight,
+        behavior: 'smooth'
+      });
     }
   };
 
@@ -2919,7 +2942,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
   return (
     <TooltipProvider>
-      <div className="min-h-screen flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B]">
+      <div className="h-screen min-h-0 flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B] overflow-hidden">
 
         {/* Sidebar Container */}
         <div
@@ -3249,7 +3272,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
         {/* Main Chat Form */}
         <div
-          className={`flex-1 flex flex-col transition-all duration-500 ease-out bg-[#1B1B1B] ${
+          className={`flex-1 min-h-0 flex flex-col transition-all duration-500 ease-out bg-[#1B1B1B] ${
             // On mobile, always full width. On md+, adjust based on sidebar state
             'ml-0 md:ml-20 md:transition-all md:duration-200 md:ease-out'
             } ${!sidebarCollapsed ? 'md:ml-[256px]' : ''
@@ -3274,7 +3297,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     Hi {displayName}
                   </h1>
                 )}
-                <div className="flex items-center gap-2">
+                <div className="relative flex items-center gap-2">
                   <button
                     onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
                     className="rounded-full overflow-hidden"
@@ -3292,7 +3315,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     </Avatar>
                   </button>
                   {activeDropdownId === 'user-menu' && (
-                    <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                    <div className="absolute right-0 top-full mt-2 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
                       <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
                         {user.email}
                       </div>
@@ -3643,11 +3666,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className={`p-2 rounded-lg transition-all duration-200 ${
-                            activeProjectId
-                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                          }`}
+                          className="hidden"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
                           <PaperclipIcon className="h-4 w-4" />
                         </button>
@@ -3667,29 +3688,6 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
                         <div className="flex items-center gap-0.5 ml-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                onClick={() => setMode('chat')}
-                                className={cn(
-                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
-                                  mode === 'chat'
-                                    ? activeProjectId
-                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
-                                      : 'text-lime-500 bg-white/5'
-                                    : activeProjectId
-                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                                )}
-                              >
-                                Chat
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                              <p className="text-xs">Ask general questions and get AI-powered answers</p>
-                            </TooltipContent>
-                          </Tooltip>
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <button
@@ -3919,7 +3917,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
             <div
               ref={dropZoneRef}
               className={cn(
-                "h-full flex flex-col relative",
+                "flex-1 min-h-0 flex flex-col relative",
                 isDragging &&
                 "after:absolute after:inset-0 after:bg-[#1B1B1B] after:border-2 after:border-dashed after:border-[#7AB627] after:rounded-lg after:z-50"
               )}
@@ -3965,38 +3963,40 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     >
                       <Trash2Icon className="h-3.5 w-3.5" />
                     </button>
-                    <button
-                      onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
-                      className="rounded-full overflow-hidden"
-                    >
-                      <Avatar className="h-8 w-8">
-                        {user?.user_metadata?.avatar_url ? (
-                          <img
-                            src={user.user_metadata.avatar_url}
-                            alt="User Avatar"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
-                        )}
-                      </Avatar>
-                    </button>
-                    {activeDropdownId === 'user-menu' && (
-                      <div className="absolute right-0 mt-10 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
-                        <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
-                          {user.email}
+                    <div className="relative">
+                      <button
+                        onClick={() => setActiveDropdownId(activeDropdownId === 'user-menu' ? null : 'user-menu')}
+                        className="rounded-full overflow-hidden"
+                      >
+                        <Avatar className="h-8 w-8">
+                          {user?.user_metadata?.avatar_url ? (
+                            <img
+                              src={user.user_metadata.avatar_url}
+                              alt="User Avatar"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <AvatarFallback>{user?.email?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+                          )}
+                        </Avatar>
+                      </button>
+                      {activeDropdownId === 'user-menu' && (
+                    <div className="absolute right-0 top-full mt-2 w-48 bg-[#282928] border border-[#3A3A3A] rounded-md shadow-xl z-50">
+                          <div className="px-4 py-3 border-b border-[#3A3A3A] text-left text-sm text-gray-300 break-words max-w-full">
+                            {user.email}
+                          </div>
+                          <div className="py-2">
+                            <button
+                              className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
+                              onClick={handleSignOut}
+                            >
+                              <LogOutIcon className="w-4 h-4" />
+                              Sign out
+                            </button>
+                          </div>
                         </div>
-                        <div className="py-2">
-                          <button
-                            className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gradient-to-r hover:from-[#B7FF77] hover:to-[#84CC16] hover:text-[#1B1B1B] flex items-center gap-2 transition-colors duration-200"
-                            onClick={handleSignOut}
-                          >
-                            <LogOutIcon className="w-4 h-4" />
-                            Sign out
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -4004,9 +4004,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 overflow-y-auto pb-32 scroll-smooth chat-container relative custom-scrollbar transition-all duration-500"
+                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-32 scroll-smooth chat-container relative custom-scrollbar transition-all duration-500"
                 style={{
-                  overscrollBehavior: 'contain'
+                  overscrollBehavior: 'contain',
+                  WebkitOverflowScrolling: 'touch'
                 }}
               >
                 {/* Show inline onboarding when no messages and onboarding not completed */}
@@ -4049,7 +4050,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
                 {/* Scroll to bottom button */}
                 {showScrollButton && (
-                  <div className="fixed bottom-24 right-8 z-50">
+                  <div className="fixed left-1/2 -translate-x-1/2 bottom-[140px] lg:bottom-[130px] z-50">
                     <button
                       onClick={scrollToBottom}
                       className="p-2 rounded-full bg-[#282928] hover:bg-[#3D3D3D] transition-colors shadow-lg"
@@ -4129,11 +4130,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className={`p-2 rounded-lg transition-all duration-200 ${
-                            activeProjectId
-                              ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                              : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                          }`}
+                          className="hidden"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
                           <PaperclipIcon className="h-4 w-4" />
                         </button>
@@ -4153,29 +4152,6 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                         )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
                         <div className="flex items-center gap-0.5 ml-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                onClick={() => setMode('chat')}
-                                className={cn(
-                                  "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
-                                  mode === 'chat'
-                                    ? activeProjectId
-                                      ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
-                                      : 'text-lime-500 bg-white/5'
-                                    : activeProjectId
-                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                                )}
-                              >
-                                Chat
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                              <p className="text-xs">Ask general questions and get AI-powered answers</p>
-                            </TooltipContent>
-                          </Tooltip>
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <button
@@ -4335,35 +4311,18 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 </div>
               </div>
               
-              {/* Scroll indicator - shows when there's more content below */}
-              {hasMoreContentBelow && (
+              {/* Scroll-to-bottom arrow - only when chat has >1 user message and content below */}
+              {hasMoreContentBelow && messages.filter(m => m.role === 'user').length > 1 && (
                 <div 
-                  className={`fixed left-0 right-0 pointer-events-none z-[45] transition-opacity duration-300 ${
-                    // Position just above the input box (input box is ~140px tall with padding)
-                    'bottom-[140px] lg:bottom-[130px]'
-                  } ${
-                    // On mobile, full width. On md+, adjust based on sidebar state
-                    'md:left-20'
-                  } ${!sidebarCollapsed ? 'md:left-[256px]' : ''}`}
-                  style={{ 
-                    height: '100px',
-                    background: 'linear-gradient(to top, rgba(27, 27, 27, 0.98) 0%, rgba(27, 27, 27, 0.90) 50%, transparent 100%)',
-                    backdropFilter: 'blur(6px)'
-                  }}
+                  className="fixed left-1/2 -translate-x-1/2 bottom-[140px] lg:bottom-[130px] z-[45] transition-opacity duration-300"
                 >
-                  <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-auto">
-                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#282928]/95 border border-white/20 backdrop-blur-sm shadow-lg">
-                      <svg 
-                        className="w-4 h-4 text-white/70 animate-bounce" 
-                        fill="none" 
-                        stroke="currentColor" 
-                        viewBox="0 0 24 24"
-                      >
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-                      </svg>
-                      <span className="text-xs text-white/70 font-medium">More messages below</span>
-                    </div>
-                  </div>
+                  <button
+                    onClick={scrollToAbsoluteBottom}
+                    className="p-2 rounded-full bg-[#282928] hover:bg-[#3D3D3D] transition-colors shadow-lg"
+                    aria-label="Scroll to bottom"
+                  >
+                    <ArrowDown className="w-4 h-4 text-white/70" />
+                  </button>
                 </div>
               )}
             </div>
@@ -4378,10 +4337,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               if (!isOpen) {
                 setSelectedCitationId(null);
                 setSelectedCitationData(null);
+                setSelectedCitationJobId(null);
               }
             }}
             citationId={selectedCitationId}
             citationData={selectedCitationData}
+            jobId={selectedCitationJobId}
           />
         )}
 
@@ -4408,6 +4369,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       detail: {
                         id: tree.id,
                         tree: tree,
+                        jobId: tree.citationJobUuid,
+                        paperKnowledgeBase: tree.paperKnowledgeBase,
                         type: 'tree'
                       }
                     }));

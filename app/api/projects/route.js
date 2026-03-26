@@ -1,24 +1,12 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
+import { requireAuth } from '@/lib/authGuard';
 
 // GET - List user's projects
 export async function GET(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     
     const { data: projects, error } = await supabase
       .from('projects')
@@ -33,15 +21,17 @@ export async function GET(request) {
 
     return NextResponse.json({ projects: projects || [] });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'projects-get');
   }
 }
 
 // POST - Create new project
 export async function POST(request) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { name, description, zen_mode_enabled, auto_summarize } = await request.json();
 
     if (!name || name.trim().length === 0) {
@@ -79,8 +69,8 @@ export async function POST(request) {
 
     return NextResponse.json({ project: data, message: 'Project created successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'projects-post');
   }
 }
 

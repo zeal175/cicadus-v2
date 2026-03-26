@@ -22,7 +22,11 @@ export default function LoginPage() {
     const urlParams = new URLSearchParams(window.location.search)
     const urlError = urlParams.get("error")
     if (urlError) {
-      setError(decodeURIComponent(urlError))
+      const decoded = decodeURIComponent(urlError)
+      const message = decoded === "auth_failed"
+        ? "Google sign-in didn’t complete. Make sure your production URL is added in Supabase (Authentication → URL Configuration → Redirect URLs) and try again."
+        : decoded
+      setError(message)
       window.history.replaceState({}, document.title, window.location.pathname)
     }
   }, [])

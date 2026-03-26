@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { requireAuth } from "@/lib/authGuard";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
 export async function POST(request) {
     try{
+        const authResult = await requireAuth();
+        if (authResult.error) return authResult.error;
+
         const { content } = await request.json();
         if(!content || typeof content !== "string") {
             return NextResponse.json(
@@ -37,7 +41,7 @@ export async function POST(request) {
         }
 
         // For longer, more meaningful content, use AI generation
-        const prompt = `Generate a short, concise title (maximum 6 words) that summarizes the following user message. 
+        const prompt = `Generate a short, concise title (maximum 6 words) that summarizes the following user message.  
         Focus on the main topic or question. Return only plain text without any Markdown symbols like ** or _:
 
         User message: "${content}"

@@ -1,18 +1,10 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
-import { cookies } from "next/headers";
+import { requireAuth } from '@/lib/authGuard';
 
 export async function POST(request) {
   try {
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    
-    // Get current user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    
-    if (userError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
 
     // Accept both the new 'query' and legacy 'message' field from router
     const { query: rawQuery, message, filters } = await request.json();
@@ -31,7 +23,7 @@ export async function POST(request) {
     if (isComplexRequest) {
       try {
         // Use the citation jobs system for async research processing
-        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
+        const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
         const cookieHeader = request.headers.get('cookie') || '';
         
         const jobResponse = await fetch(`${baseUrl}/api/citation-jobs`, {

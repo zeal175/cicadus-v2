@@ -1,65 +1,57 @@
 {
-    "build": {
-      "env": {
-        "NPM_FLAGS": "--legacy-peer-deps"
-      }
+  "build": {
+    "env": {
+      "NPM_FLAGS": "--legacy-peer-deps"
+    }
+  },
+  "functions": {
+    "app/api/**/*.js": {
+      "maxDuration": 10
     },
-    "functions": {
-      "app/api/**/*.js": {
-        "maxDuration": 10
-      },
-      "app/api/research/edge/route.js": {
-        "maxDuration": 30
-      },
-      "app/api/citation-jobs/process/route.js": {
-        "maxDuration": 60
-      },
-      "app/api/citation-jobs/process-edge/route.js": {
-        "maxDuration": 300
-      },
-      "app/api/projects/[projectId]/zen-query/route.js": {
-        "maxDuration": 120
-      }
-
+    "app/api/research/edge/route.js": {
+      "maxDuration": 30
     },
-    "crons": [
-      {
-        "path": "/api/research/cron",
-        "schedule": "0 1 * * *"
-      },
-      {
-        "path": "/api/citations/cron",
-        "schedule": "30 1 * * *"
-      }
-    ],
-    "rewrites": [
-      {
-        "source": "/api/(.*)",
-        "destination": "/api/$1"
-      }
-    ],
-    "headers": [
-      {
-        "source": "/api/(.*)",
-        "headers": [
-          {
-            "key": "Access-Control-Allow-Origin",
-            "value": "*"
-          },
-          {
-            "key": "Access-Control-Allow-Methods",
-            "value": "GET, POST, PUT, DELETE, OPTIONS"
-          },
-          {
-            "key": "Access-Control-Allow-Headers",
-            "value": "Content-Type, Authorization"
-          },
-          {
-            "key": "Cache-Control",
-            "value": "no-cache, no-store, must-revalidate"
-          }
-        ]
-      }
-    ]
-  }
-  
+    "app/api/citation-jobs/process/route.js": {
+      "maxDuration": 60
+    },
+    "app/api/citation-jobs/process-edge/route.js": {
+      "maxDuration": 300
+    },
+    "app/api/projects/[projectId]/zen-query/route.js": {
+      "maxDuration": 120
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/research/cron",
+      "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/citations/cron",
+      "schedule": "30 1 * * *"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "https://app.cicadus.com"
+        },
+        {
+          "key": "Access-Control-Allow-Methods",
+          "value": "GET, POST, PUT, DELETE, OPTIONS"
+        },
+        {
+          "key": "Access-Control-Allow-Headers",
+          "value": "Content-Type, Authorization"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ]
+}

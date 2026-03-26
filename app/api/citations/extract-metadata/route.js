@@ -35,10 +35,7 @@ export async function POST(request) {
     return NextResponse.json(metadata);
 
   } catch (error) {
-    console.error("❌ Metadata extraction error:", error);
-    return NextResponse.json({
-      error: "Failed to extract metadata",
-      details: error.message
-    }, { status: 500 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'citations-extract-metadata')
   }
 }

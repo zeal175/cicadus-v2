@@ -5,6 +5,10 @@ import { ExternalLink, X, Copy, ChevronDown, Check } from "lucide-react"
 import { useState, useEffect } from "react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { extractAuthorsFromReference, extractCleanTitle, formatAuthorsForDisplay } from "@/lib/utils/authorExtractor"
+import { normalizePaperContext, getRelationshipDisplayFields } from "@/lib/utils/paperContextShape"
+import { ROOT_SNAPSHOT_APPENDIX_SEP } from "@/lib/utils/rootPaperInsights"
+import { truncateWords } from "@/lib/utils/truncateWords"
+import { formatUsefulForYouForDisplay } from "@/lib/utils/usefulForYouProse"
 
 const getRelationshipColor = (relationshipType) => {
   const colors = {
@@ -13,9 +17,31 @@ const getRelationshipColor = (relationshipType) => {
     comparison: "bg-amber-500",
     builds_upon: "bg-emerald-500",
     critique: "bg-red-500",
+    application: "bg-lime-500",
     unknown: "bg-gray-500",
   }
-  return colors[relationshipType] || colors.unknown
+  return colors[relationshipType?.toLowerCase()] || colors.unknown
+}
+
+/** Renders job-stored "Useful for you" as foresighter-style prose (sentences), not bullet lists. */
+function SnapshotUsefulContent({ text }) {
+  if (!text || !String(text).trim()) return null
+  const raw = String(text)
+  const sep = ROOT_SNAPSHOT_APPENDIX_SEP
+  const idx = raw.indexOf(sep)
+  const mainRaw = idx >= 0 ? raw.slice(0, idx).trim() : raw.trim()
+  const prose = truncateWords(formatUsefulForYouForDisplay(mainRaw))
+  const paragraphs = prose.split(/\n\n+/).map((p) => p.trim()).filter(Boolean)
+
+  return (
+    <div className="space-y-2">
+      {paragraphs.map((para, i) => (
+        <p key={i} className="text-gray-300 leading-relaxed">
+          {para}
+        </p>
+      ))}
+    </div>
+  )
 }
 
 // Simple author extraction function for fallback
@@ -293,66 +319,28 @@ const formatCitation = (paper, format) => {
   
   // Enhanced URL extraction - prioritize extracted links
   const getBestUrl = (paper) => {
-    console.log(" getBestUrl called with paper:", {
-      id: paper.id,
-      title: paper.title,
-      url: paper.url,
-      doi: paper.doi,
-      links: paper.links
-    });
-
-    // First, check if paper has extracted links
     if (paper.links) {
-      console.log("🔍 Found paper.links:", paper.links);
-      
-      // Prioritize arXiv URLs
       if (paper.links.arxivIds && paper.links.arxivIds.length > 0) {
-        const arxivUrl = `https://arxiv.org/abs/${paper.links.arxivIds[0]}`;
-        console.log("🔍 Using arXiv URL:", arxivUrl);
-        return arxivUrl;
+        return `https://arxiv.org/abs/${paper.links.arxivIds[0]}`;
       }
-      // Then DOI URLs
       if (paper.links.dois && paper.links.dois.length > 0) {
-        const doiUrl = `https://doi.org/${paper.links.dois[0]}`;
-        console.log("🔍 Using DOI URL:", doiUrl);
-        return doiUrl;
+        return `https://doi.org/${paper.links.dois[0]}`;
       }
-      // Then other URLs (prioritize PDF URLs and academic URLs)
       if (paper.links.urls && paper.links.urls.length > 0) {
-        // Look for PDF URLs first
         const pdfUrl = paper.links.urls.find(url => url.includes('.pdf'));
-        if (pdfUrl) {
-          console.log("🔍 Using PDF URL:", pdfUrl);
-          return pdfUrl;
-        }
-        // Then use the first available URL
-        console.log("🔍 Using first available URL:", paper.links.urls[0]);
-        return paper.links.urls[0];
+        return pdfUrl || paper.links.urls[0];
       }
     }
-    
-    // Fallback to existing URL logic
     if (paper.url && paper.url !== '#') {
-      console.log("🔍 Using fallback paper.url:", paper.url);
       return paper.url;
     }
-    
-    // For arXiv papers, construct URL
     if (arxivId) {
-      const constructedArxivUrl = `https://arxiv.org/abs/${arxivId}`;
-      console.log("🔍 Using constructed arXiv URL:", constructedArxivUrl);
-      return constructedArxivUrl;
+      return `https://arxiv.org/abs/${arxivId}`;
     }
-    
-    // For PDF uploads, try to construct URL from DOI
     if (paper.doi) {
-      const constructedDoiUrl = `https://doi.org/${paper.doi}`;
-      console.log("🔍 Using constructed DOI URL:", constructedDoiUrl);
-      return constructedDoiUrl;
+      return `https://doi.org/${paper.doi}`;
     }
-    
-    console.log("🔍 No URL found, returning #");
-    return '#'
+    return '#';
   }
   
   const sourceUrl = getBestUrl(paper)
@@ -389,94 +377,67 @@ const formatCitation = (paper, format) => {
   };
   
   const source = getSource(paper, isPDF);
-  const referenceId = isPDF ? (paper.doi || paper.filename || paper.id) : (arxivId || `${year}.xxxxx`)
+  const apaTitle = title;
+
+  const apaTailPieces = [];
+  if (paper.doi) apaTailPieces.push(`https://doi.org/${paper.doi.replace(/^https?:\/\/doi\.org\//i, '')}`);
+  else if (paper.links?.dois?.length) apaTailPieces.push(`https://doi.org/${paper.links.dois[0]}`);
+  else if (sourceUrl && sourceUrl !== '#') apaTailPieces.push(sourceUrl);
+  const apaUrl = apaTailPieces[0] || '';
 
   switch (format) {
     case 'MLA':
-      // MLA 9th edition: Author. Title. Container, Date, Access date. URL.
       if (isPDF) {
-        return `${formattedAuthors}. <i>${title}</i>. ${source}, ${year}, Accessed ${currentDate}. ${sourceUrl}.`
-      } else {
-        return `${formattedAuthors}. <i>${title}</i>. arXiv, ${year}, Accessed ${currentDate}. ${sourceUrl}.`
+        return `${formattedAuthors}. <i>${title}</i>. ${source}, ${year}, Accessed ${currentDate}. ${apaUrl || sourceUrl}.`
       }
+      return `${formattedAuthors}. <i>${title}</i>. arXiv, ${year}, Accessed ${currentDate}. ${apaUrl || sourceUrl}.`
     
     case 'APA':
-      // APA 7th edition: Author, A. A. (Year). Title in sentence case. Source. URL
-      const sentenceCaseTitle = title.charAt(0).toUpperCase() + title.slice(1).toLowerCase()
       if (isPDF) {
-        // Enhanced DOI/URL handling for PDF uploads
-        let pdfReference = 'Unpublished manuscript'
-        if (paper.doi) {
-          pdfReference = `DOI: ${paper.doi}`
-        } else if (paper.links && paper.links.dois && paper.links.dois.length > 0) {
-          pdfReference = `DOI: ${paper.links.dois[0]}`
-        } else if (paper.filename) {
-          pdfReference = paper.filename
-        } else if (paper.links && paper.links.urls && paper.links.urls.length > 0) {
-          // Use the actual URL as reference if no DOI or filename
-          pdfReference = paper.links.urls[0]
-        }
-        return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>${source}</i> ${pdfReference}. ${sourceUrl}`
-      } else {
-        // Enhanced arXiv reference handling
-        let arxivReference = `${year}.xxxxx`
-        if (arxivId) {
-          arxivReference = `arXiv:${arxivId}`
-        } else if (paper.links && paper.links.arxivIds && paper.links.arxivIds.length > 0) {
-          arxivReference = `arXiv:${paper.links.arxivIds[0]}`
-        }
-        return `${formattedAuthors} (${year}). ${sentenceCaseTitle}. <i>arXiv preprint</i> ${arxivReference}. ${sourceUrl}`
+        const src = paper.venue && paper.venue !== 'Unpublished manuscript' ? paper.venue : '';
+        const tail = [src, apaUrl].filter(Boolean).join('. ');
+        return `${formattedAuthors} (${year}). ${apaTitle}.` + (tail ? ` ${tail}` : '');
+      }
+      {
+        let arxivRef = arxivId || paper.links?.arxivIds?.[0] || '';
+        if (arxivRef) arxivRef = `arXiv:${arxivRef} `;
+        return `${formattedAuthors} (${year}). ${apaTitle}. <i>arXiv preprint</i>. ${arxivRef}${apaUrl || sourceUrl}`.trim();
       }
     
     case 'Chicago':
-      // Chicago 17th edition: First Last. "Title." Source. Accessed Date. URL.
       const chicagoDate = new Date().toLocaleDateString('en-US', { 
         year: 'numeric', 
         month: 'long', 
         day: 'numeric' 
       })
       if (isPDF) {
-        return `${formattedAuthors}. "${title}." <i>${source}</i>. Accessed ${chicagoDate}. ${sourceUrl}.`
-      } else {
-        return `${formattedAuthors}. "${title}." <i>arXiv</i>. Accessed ${chicagoDate}. ${sourceUrl}.`
+        return `${formattedAuthors}. "${title}." <i>${source}</i>. Accessed ${chicagoDate}. ${apaUrl || sourceUrl}.`
       }
+      return `${formattedAuthors}. "${title}." <i>arXiv</i>. Accessed ${chicagoDate}. ${apaUrl || sourceUrl}.`
     
     case 'BibTeX':
-      // Standard BibTeX format with enhanced URL/DOI handling
-      const key = (authors[0] ? authors[0].split(' ').pop().toLowerCase() : 'unknown') + year + 'hash'
+      const key = (authors[0] ? authors[0].split(' ').pop().toLowerCase().replace(/[^a-z0-9]/g, '') : 'unknown') + (year === 'n.d.' ? '' : year)
       if (isPDF) {
-        // Enhanced DOI handling for PDF uploads
         let doiField = ''
-        if (paper.doi) {
-          doiField = `,\n  doi={${paper.doi}}`
-        } else if (paper.links && paper.links.dois && paper.links.dois.length > 0) {
-          doiField = `,\n  doi={${paper.links.dois[0]}}`
-        }
-        
+        if (paper.doi) doiField = `,\n  doi={${paper.doi}}`
+        else if (paper.links?.dois?.length) doiField = `,\n  doi={${paper.links.dois[0]}}`
         return `@misc{${key},
   title={${title}},
-  author={${formattedAuthors}},
-  year={${year}},
+  author={${authors.join(' and ')}},
+  year={${year === 'n.d.' ? '' : year}},
   note={${source}},
-  url={${sourceUrl}}${doiField}
+  url={${apaUrl || sourceUrl}}${doiField}
 }`
-      } else {
-        // Enhanced arXiv handling
-        let eprintValue = `${year}.xxxxx`
-        if (arxivId) {
-          eprintValue = arxivId
-        } else if (paper.links && paper.links.arxivIds && paper.links.arxivIds.length > 0) {
-          eprintValue = paper.links.arxivIds[0]
-        }
-        
+      }
+      {
+        let eprintValue = arxivId || paper.links?.arxivIds?.[0] || ''
         return `@misc{${key},
   title={${title}},
-  author={${formattedAuthors}},
-  year={${year}},
+  author={${authors.join(' and ')}},
+  year={${year === 'n.d.' ? '' : year}},
   note={arXiv preprint},
   eprint={${eprintValue}},
-  archivePrefix={arXiv},
-  primaryClass={cs.CL}
+  archivePrefix={arXiv}
 }`
       }
     
@@ -493,21 +454,8 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
 
   if (!paper) return null
 
-  // Debug logging to see what paper data we're receiving
-  console.log(" PaperDetailsSidebar received paper data:", {
-    id: paper.id,
-    title: paper.title,
-    authors: paper.authors,
-    authorsType: typeof paper.authors,
-    authorsIsArray: Array.isArray(paper.authors),
-    abstract: paper.abstract ? paper.abstract.substring(0, 50) + "..." : "No abstract",
-    year: paper.year,
-    url: paper.url,
-    doi: paper.doi,
-    links: paper.links, // Log the extracted links
-    isParent: paper.isParent,
-    relationship: paper.relationship
-  });
+  const citingContext = normalizePaperContext(paper.context)
+  const relFields = getRelationshipDisplayFields(paper.relationship)
 
   // Use existing author and title data directly, with fallback to utility functions
   
@@ -600,23 +548,6 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   } else {
     cleanTitle = extractCleanTitle(paper);
   }
-
-  // Debug logging for author extraction
-  console.log(" Author extraction results:", {
-    originalAuthors: paper.authors,
-    extractedAuthors: authorsArray,
-    authorsString: authorsString,
-    title: paper.title,
-    cleanTitle: cleanTitle,
-    finalDisplayAuthors: authorsString || "No authors found",
-    paperObject: {
-      id: paper.id,
-      title: paper.title,
-      authors: paper.authors,
-      year: paper.year,
-      rawText: paper.rawText || paper.text
-    }
-  });
 
   const citationFormats = ['MLA', 'APA', 'Chicago', 'BibTeX']
   const currentCitation = formatCitation({ ...paper, authors: authorsArray, title: cleanTitle }, selectedFormat)
@@ -761,12 +692,12 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   }
 
   return (
-    <div className="absolute top-4 right-4 z-30 w-[480px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/80 backdrop-blur-sm text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/50">
-      <div className="p-6 border-b border-gray-700/50 relative">
+    <div className="absolute top-4 left-4 z-30 w-[480px] max-h-[min(100vh-2rem,calc(100%-2rem))] flex flex-col min-h-0 bg-[#2a2a2a]/80 backdrop-blur-sm text-white shadow-2xl rounded-xl border border-gray-700/50">
+      <div className="p-6 border-b border-gray-700/50 relative shrink-0">
         {/* Side Bookmark-style Open Button */}
         <Button
           onClick={handleBookmarkClick}
-          className={`absolute -left-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-r-lg rounded-l-none shadow-lg z-10 transition-all ease-in-out duration-500 ${
+          className={`absolute -right-2 top-6 bg-lime-400 text-black hover:bg-lime-300 font-bold text-sm rounded-l-lg rounded-r-none shadow-lg z-10 transition-all ease-in-out duration-500 ${
             bookmarkExpanded 
               ? 'px-4 py-2 w-auto' 
               : 'px-1 py-3'
@@ -788,8 +719,8 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
         </button>
       </div>
 
-      <ScrollArea className="flex-1">
-        <div className="p-6 space-y-4">
+      <ScrollArea className="flex-1 min-h-0 overflow-y-auto pr-1">
+        <div className="p-6 space-y-4 pb-8">
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
             <p className="text-sm text-gray-300">
@@ -798,12 +729,6 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                 `No authors found ${paper.year ? `(${paper.year})` : "(No year)"}`
               }
             </p>
-            {/* Debug info - remove in production */}
-            {process.env.NODE_ENV === 'development' && (
-              <p className="text-xs text-gray-500 mt-1">
-                Debug: {authorsArray.length} author(s) extracted: {JSON.stringify(authorsArray)}
-              </p>
-            )}
           </div>
           
           <div>
@@ -812,6 +737,37 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
               {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
             </div>
           </div>
+
+          {paper.isParent && (
+            <div>
+              <h3 className="font-semibold text-gray-400 mb-2 text-sm">Paper snapshot</h3>
+              {paper.citationInsights?.overview || paper.citationInsights?.values ? (
+                <div className="bg-black/20 p-4 rounded-lg border border-gray-700/30 space-y-4">
+                  {paper.citationInsights.overview ? (
+                    <div>
+                      <p className="text-xs font-medium text-lime-400/90 mb-1.5">Overview</p>
+                      <p className="text-sm text-gray-300 leading-relaxed">
+                        {truncateWords(paper.citationInsights.overview)}
+                      </p>
+                    </div>
+                  ) : null}
+                  {paper.citationInsights.values ? (
+                    <div className="pt-1 border-t border-gray-700/40">
+                      <p className="text-xs font-medium text-lime-400/90 mb-1.5">Useful for you</p>
+                      <div className="text-sm leading-relaxed space-y-2">
+                        <SnapshotUsefulContent text={paper.citationInsights.values} />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500 italic bg-black/20 p-3 rounded-lg border border-gray-700/30">
+                  Re-run the citation job after upload to generate notes from the full PDF, or wait for
+                  processing to finish.
+                </p>
+              )}
+            </div>
+          )}
 
           {paper.relationship && (
             <div>
@@ -846,37 +802,83 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                           : 'bg-[#1e1e1e] border-gray-600 text-gray-300 hover:bg-[#333333]'
                       }`}
                     >
-                      Context
+                      Citing paper
                     </Button>
                   </div>
                   
                   {/* Content area */}
                   <div className="bg-black/20 p-3 rounded-lg border border-gray-700/30">
                     {!showContext ? (
-                      // Show reason/description (usual flow)
-                      <div>
-                        <p className="text-xs text-gray-400 mb-1">Reasoning:</p>
+                      <div className="space-y-3">
+                        <p className="text-xs text-gray-400 mb-1">Why this matters (for your reading):</p>
                         <p className="text-sm text-gray-300 leading-relaxed">
-                          {paper.relationship.description || paper.relationship.reasoning || 'No reasoning available.'}
+                          {relFields?.description ||
+                            relFields?.reason ||
+                            paper.relationship?.description ||
+                            paper.relationship?.reasoning ||
+                            "No reasoning available."}
                         </p>
+                        {relFields?.reason &&
+                          relFields?.description &&
+                          relFields.reason !== relFields.description && (
+                            <div>
+                              <p className="text-xs text-gray-500 mb-1">Model detail</p>
+                              <p className="text-sm text-gray-400 leading-relaxed">{relFields.reason}</p>
+                            </div>
+                          )}
+                        {relFields?.evidence ? (
+                          <div>
+                            <p className="text-xs text-gray-500 mb-1">Supporting snippet</p>
+                            <blockquote className="text-sm text-gray-300 border-l-2 border-lime-400/50 pl-3 italic">
+                              {relFields.evidence}
+                            </blockquote>
+                          </div>
+                        ) : null}
+                        {relFields?.keyPoints?.length > 0 ? (
+                          <div>
+                            <p className="text-xs text-gray-500 mb-1">Facts from the citing text</p>
+                            <ul className="text-sm text-gray-300 list-disc pl-5 space-y-1">
+                              {relFields.keyPoints.map((kp, i) => (
+                                <li key={i}>{kp}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {(relFields?.score != null || relFields?.confidenceReason) ? (
+                          <div className="text-xs text-gray-500 pt-1 border-t border-gray-700/40">
+                            {relFields.score != null && (
+                              <span className="mr-2">
+                                Confidence:{" "}
+                                <span className="text-gray-300">
+                                  {relFields.score <= 1
+                                    ? `${Math.round(relFields.score * 100)}%`
+                                    : relFields.score}
+                                </span>
+                              </span>
+                            )}
+                            {relFields.confidenceReason ? (
+                              <span className="text-gray-400"> — {relFields.confidenceReason}</span>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
-                      // Show context text from JSON
                       <div>
-                        <p className="text-xs text-gray-400 mb-1">Context:</p>
                         <div className="text-sm text-gray-300 leading-relaxed">
-                          {paper.context && paper.context.text ? (
+                          {citingContext?.text ? (
                             <div>
-                              <p className="mb-2">{paper.context.text}</p>
-                              {paper.context.callout && (
+                              <p className="mb-2 whitespace-pre-wrap">{citingContext.text}</p>
+                              {citingContext.callout ? (
                                 <div className="bg-lime-400/10 border-l-2 border-lime-400 pl-3 py-2 rounded">
-                                  <p className="text-lime-300 font-medium text-xs mb-1">Citation:</p>
-                                  <p className="text-lime-200">{paper.context.callout}</p>
+                                  <p className="text-lime-300 font-medium text-xs mb-1">Marker / callout</p>
+                                  <p className="text-lime-200">{citingContext.callout}</p>
                                 </div>
-                              )}
+                              ) : null}
                             </div>
                           ) : (
-                            <p className="text-gray-500 italic">No context available.</p>
+                            <p className="text-gray-500 italic">
+                              No passage from the citing paper was linked to this reference yet. Re-run the citation job or check the PDF if you expect a match.
+                            </p>
                           )}
                         </div>
                       </div>

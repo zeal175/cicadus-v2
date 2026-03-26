@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai'
 import { extractMetadataFromPDFText } from '../citations/tree/route.js'
 import pdf from 'pdf-parse/lib/pdf-parse.js'
+import { requireAuth } from '@/lib/authGuard'
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
 
@@ -62,6 +63,9 @@ AVOID vague terms like: "background analysis", "legal scholarship", "research an
 
 export async function POST(request) {
   try {
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+
     console.log('🎯 Paper recommendation API called');
     const { title, abstract, topics, focusAreas, citationCount, categories, pdfContent, filename, analysisType, requestType, citationTypes, citationDescriptions, authors, year, citations, url, doi } = await request.json()
     

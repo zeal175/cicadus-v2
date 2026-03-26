@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Upload, FileText, X, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { mergeCitationTreeWithJobResult } from "@/lib/citationTreePayload.js"
 
 // Progress phase messages - easily customizable
 const PROGRESS_PHASES = {
@@ -326,9 +327,15 @@ export default function PDFUpload({ onTreeGenerated, className, onClose }) {
             setJobStatus(PROGRESS_PHASES.COMPLETE)
 
             if (statusData.result && statusData.result.citationTree) {
-              // Trigger the citation tree display
+              // Trigger the citation tree display (merge KB from result_json + real job UUID)
               if (onTreeGenerated) {
-                onTreeGenerated(statusData.result.citationTree)
+                const merged =
+                  mergeCitationTreeWithJobResult(statusData.result) ||
+                  statusData.result.citationTree
+                onTreeGenerated({
+                  ...merged,
+                  citationJobUuid: jobId,
+                })
               }
 
               // Reset form

@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import 'katex/dist/katex.min.css';
 import "@/styles/animations.css";
 import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
+import { mergeCitationTreeWithJobResult } from "@/lib/citationTreePayload.js";
 
 // Context for managing paper data
 const PaperContext = createContext(null);
@@ -1407,6 +1408,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
   const [treePopupOpen, setTreePopupOpen] = useState(false);
   const [selectedCitationId, setSelectedCitationId] = useState(null);
   const [selectedCitationData, setSelectedCitationData] = useState(null);
+  /** citation_jobs.id (UUID) — for semantic KB + PDF URL; not the tree's `pdf_…` id */
+  const [citationJobUuid, setCitationJobUuid] = useState(null);
   const [savedPapers, setSavedPapers] = useState(new Set());
   const [savingPaper, setSavingPaper] = useState(false);
 
@@ -1470,6 +1473,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
         detail: {
           id: citationId || citationTreeData.id,
           tree: citationTreeData,
+          jobId: citationJobUuid || undefined,
           type: 'tree'
         }
       }));
@@ -1497,17 +1501,24 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
       
       // If we have a direct tree result (legacy path), use it immediately
       if (data.tree) {
+        const withJob = data.jobId
+          ? { ...data.tree, citationJobUuid: data.jobId }
+          : data.tree;
         console.log("📊 Direct tree result received:", {
-          id: data.tree.id,
-          treeData: data.tree
+          id: withJob.id,
+          treeData: withJob,
+          jobId: data.jobId,
         });
-        setCitationId(data.tree.id);
-        setCitationTreeData(data.tree);
+        if (data.jobId) setCitationJobUuid(data.jobId);
+        setCitationId(withJob.id);
+        setCitationTreeData(withJob);
         
         window.dispatchEvent(new CustomEvent('showCitationTree', {
           detail: {
-            id: data.tree.id,
-            tree: data.tree,
+            id: withJob.id,
+            tree: withJob,
+            jobId: data.jobId,
+            paperKnowledgeBase: withJob.paperKnowledgeBase,
             type: 'tree'
           }
         }));
@@ -1554,15 +1565,27 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
             console.log("📊 Job completed, checking result structure:", jobStatus);
             
             if (jobStatus.result?.citationTree) {
-              console.log("✅ Citation tree job completed:", jobStatus.result.citationTree);
-              setCitationTreeData(jobStatus.result.citationTree);
-              setCitationId(jobStatus.result.citationTree.id || jobStatus.result.citationTree.arxivId);
+              const merged =
+                mergeCitationTreeWithJobResult(jobStatus.result) ||
+                jobStatus.result.citationTree;
+              const withJob = {
+                ...merged,
+                citationJobUuid: jobId,
+              };
+              console.log("✅ Citation tree job completed:", withJob.id, {
+                hasPaperKb: !!withJob.paperKnowledgeBase,
+              });
+              setCitationJobUuid(jobId);
+              setCitationTreeData(withJob);
+              setCitationId(withJob.id || withJob.arxivId);
               
-              // Show the citation tree
+              // Show the citation tree (include paperKnowledgeBase from result_json)
               window.dispatchEvent(new CustomEvent('showCitationTree', {
                 detail: {
-                  id: jobStatus.result.citationTree.id || jobStatus.result.citationTree.arxivId,
-                  tree: jobStatus.result.citationTree,
+                  id: withJob.id || withJob.arxivId,
+                  tree: withJob,
+                  jobId,
+                  paperKnowledgeBase: jobStatus.result.paperKnowledgeBase,
                   type: 'tree'
                 }
               }));
@@ -2223,6 +2246,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
         }}
         citationId={selectedCitationId}
         citationData={selectedCitationData}
+        jobId={citationJobUuid}
       />
       )}
     </>
@@ -2772,6 +2796,8 @@ const MessageItem = memo(({
                       detail: {
                         id: message.tree.id,
                         tree: message.tree,
+                        jobId: message.tree.citationJobUuid,
+                        paperKnowledgeBase: message.tree.paperKnowledgeBase,
                         type: 'tree'
                       }
                     }));

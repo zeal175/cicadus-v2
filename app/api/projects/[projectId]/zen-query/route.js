@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
+import { requireAuth } from '@/lib/authGuard';
 import { retrieveRelevantPapers, buildRAGContext, generateZenModeResponse } from '@/lib/zenModeRAGService';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
+import { handleApiError } from '@/lib/apiErrorHandler';
 
 // POST - Handle Zen mode query
 export async function POST(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
     const { query, conversationHistory } = await request.json();
 
@@ -93,11 +82,7 @@ export async function POST(request, { params }) {
     });
 
   } catch (error) {
-    console.error('Error in Zen mode query:', error);
-    return NextResponse.json({ 
-      error: error.message || 'Failed to process Zen mode query',
-      answer: "I'm having trouble processing your query right now. Please try again."
-    }, { status: 500 });
+    return handleApiError(error, 'zen-query')
   }
 }
 

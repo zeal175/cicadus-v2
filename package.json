@@ -8,10 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:connection": "node test-scripts/test-connection-fix.js",
-    "test:workflow": "node test-scripts/test-basic-workflow.js",
-    "test:auth": "node test-scripts/test-auth-fix.js",
-    "test:db": "node test-scripts/check-database.js"
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@ai-sdk/openai": "latest",
@@ -107,6 +105,7 @@
     "zod": "latest"
   },
   "devDependencies": {
+    "vitest": "^3.0.0",
     "@types/node": "22.13.5",
     "@types/react": "18.3.18",
     "@types/react-dom": "^18",

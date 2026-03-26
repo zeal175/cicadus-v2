@@ -4,12 +4,16 @@ let userConfig = undefined
 try {
   // Optional user overrides (kept from your original)
   userConfig = await import('./v0-user-next.config')
-} catch {}
+} catch { }
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // ✅ Generate .next/standalone for Docker/Cloud Run
   output: 'standalone',
+
+  // pdfjs-dist resolves workers via relative paths; bundling into vendor-chunks breaks
+  // "Cannot find module './pdf.worker.js'" in API routes (position-aware footnote parsing).
+  serverExternalPackages: ['pdfjs-dist'],
 
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: true },
@@ -23,7 +27,7 @@ const nextConfig = {
     // Tree-shake large icon/data packages (only bundle used exports)
     optimizePackageImports: ['lucide-react', 'date-fns'],
   },
-  
+
   // Move deprecated options to root level
   skipMiddlewareUrlNormalize: true,
   skipTrailingSlashRedirect: true,

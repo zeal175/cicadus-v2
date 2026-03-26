@@ -7,6 +7,8 @@ import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/cha
 import { uploadPDFToStorage } from "@/lib/storage";
 import { getCanonicalPaperId } from "@/lib/paperIdResolver";
 import { calculateNetworkRelevanceScore, generateReadingReasonsForEssentialPapers, generateActionItems, discoverPapersFromCitationNetworks, generateFallbackReasons } from "@/lib/enhancedNetworkScoring";
+import { parsePdfToPages, scorePageRelevance, buildExcerptFromPages } from "@/lib/pageIndexingService";
+import { resolvePaperPdf } from "@/lib/paper_search/pdfResolver";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
@@ -291,7 +293,6 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`🔍 Researching papers for "${title}" using successive search`);
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:290',message:'Starting research job',data:{title,jobId},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,C'})}).catch(()=>{});
     // #endregion
     
     // Always use comprehensive successive search for maximum coverage
@@ -323,7 +324,6 @@ async function processResearchJobInBackground(jobId, title) {
       });
       
       // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:320',message:'successiveSearch completed',data:{hasResults:!!successiveResults,hasIntentSignature:!!successiveResults?.intentSignature,resultKeys:Object.keys(successiveResults||{}),resultsLength:successiveResults?.results?.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B,D'})}).catch(()=>{});
       // #endregion
       
       researchResults = successiveResults.results;
@@ -338,7 +338,6 @@ async function processResearchJobInBackground(jobId, title) {
       };
       
       // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:335',message:'Extracted data from successiveResults',data:{hasIntentSignature:!!intentSignature,intentSignatureKeys:intentSignature?Object.keys(intentSignature):null,resultsCount:researchResults?.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,B'})}).catch(()=>{});
       // #endregion
       
       console.log(`✅ Successive search found ${researchResults.length} papers across ${successiveResults.iterations} iterations`);
@@ -467,7 +466,6 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`🎯 Calculating network-based relevance scores...`);
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:426',message:'Before intentSignature processing',data:{hasIntentSignature:!!intentSignature,intentSignatureValue:intentSignature,title},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A,B,D'})}).catch(()=>{});
     // #endregion
     
     // Use intentSignature extracted earlier or create fallback
@@ -478,12 +476,10 @@ async function processResearchJobInBackground(jobId, title) {
         originalQuery: title
       };
       // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:437',message:'Using fallback intentSignature',data:{intentSignature},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B,D'})}).catch(()=>{});
       // #endregion
     }
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:442',message:'Starting network scoring',data:{accessibleCount:accessiblePapers.length,hasIntentSignature:!!intentSignature,intentSignatureKeys:intentSignature?Object.keys(intentSignature):null},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
     // #endregion
     
     const papersWithNetworkScores = await Promise.all(
@@ -514,7 +510,6 @@ async function processResearchJobInBackground(jobId, title) {
         } catch (error) {
           console.error(`Error scoring paper ${paper.title}:`, error);
           // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:465',message:'Network scoring error',data:{paperTitle:paper.title,error:error.message,stack:error.stack},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
           // #endregion
           return {
             ...paper,
@@ -531,7 +526,6 @@ async function processResearchJobInBackground(jobId, title) {
     );
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:480',message:'Network scoring complete',data:{scoredCount:papersWithNetworkScores.length,averageScore:papersWithNetworkScores.reduce((sum,p)=>sum+p.valueScore,0)/papersWithNetworkScores.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
     // #endregion
     
     console.log(`✅ Network-based scoring complete`);
@@ -660,7 +654,7 @@ async function processResearchJobInBackground(jobId, title) {
     // Configuration
     const HIGH_RELEVANCE_THRESHOLD = 0.85; // Slightly lowered to include more accessible papers
     const MIN_ESSENTIAL_COUNT = 5;
-    const MAX_ESSENTIAL_COUNT = 15;
+    const MAX_ESSENTIAL_COUNT = 6;
     
     // Helper function to calculate accessibility score
     const getAccessibilityScore = (paper) => {
@@ -741,7 +735,6 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`📊 Very high relevance papers (any access): ${veryHighRelevance.length}`);
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:495',message:'Starting essential paper selection with accessibility',data:{sortedCount:sortedPapers.length,highRelevanceAccessibleCount:highRelevanceAccessible.length,veryHighRelevanceCount:veryHighRelevance.length,accessibilityStats},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C,E'})}).catch(()=>{});
     // #endregion
     
     const essentialPapers = [];
@@ -817,72 +810,71 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`📊 Additional papers: ${additionalPapers.length} papers (all non-essential papers from ${sortedPapers.length} total, ${essentialPapers.length} essential)`);
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/7176a970-5c5f-4c6f-b65b-5e465e5cc164',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process/route.js:522',message:'Essential papers selected',data:{essentialCount:essentialPapers.length,additionalCount:additionalPapers.length,essentialPaperTitles:essentialPapers.slice(0,3).map(p=>p.title)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C,E'})}).catch(()=>{});
     // #endregion
     
     console.log(`✅ Selected ${essentialPapers.length} essential papers from ${sortedPapers.length} total papers`);
-    
-    // Use essential papers for extraction
-    const sortedForExtraction = essentialPapers;
 
-    // REVAMPED: Extract full text from essential papers only
-    console.log(`📄 Extracting full text from ${essentialPapers.length} essential papers...`);
-    await updateJobProgress(jobId, 90, 'Extracting full text from essential papers...');
-    
-    const papersWithFullText = await extractFullTextFromTopPapers(
-      sortedForExtraction,
-      essentialPapers.length, // Extract from all essential papers
-      60000 // 60 seconds max for extraction
-    );
+    // PAGE-INDEXED EXTRACTION: Download PDFs and parse into structured pages
+    console.log(`📄 [PAGE INDEXING] Parsing PDFs for ${essentialPapers.length} essential papers...`);
+    await updateJobProgress(jobId, 90, 'Parsing PDFs into structured pages...');
 
-    // REVAMPED: Extract excerpts from essential papers only
-    console.log(`📝 Extracting excerpts from ${essentialPapers.length} essential papers...`);
-    const { extractRelevantExcerpt } = await import('@/lib/zenModeRAGService');
-    
     const papersWithExcerpts = await Promise.all(
-      papersWithFullText.map(async (paper) => {
+      essentialPapers.map(async (paper) => {
         let excerpt = null;
-        
-        // Prioritize full text from parsed PDF for excerpts
-        if (paper.fullText && paper.hasFullText) {
-          console.log(`📄 [EXCERPT] Extracting excerpt from parsed PDF text for: "${paper.title}"`);
-          // Extract relevant excerpt from the actual parsed PDF text
-          let rawExcerpt = extractRelevantExcerpt(paper.fullText, title, 500);
-          // Clean excerpt to remove problematic Unicode characters
-          if (rawExcerpt) {
-            excerpt = rawExcerpt
-              .replace(/\u0000/g, '') // Remove null bytes
-              .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ') // Remove control characters
-              .replace(/\s+/g, ' ')
-              .trim();
-          }
-          console.log(`✅ [EXCERPT] Extracted ${excerpt?.length || 0} characters from PDF text`);
-        } else if (paper.abstract && paper.abstract.length > 100) {
-          // Fallback to abstract if full text extraction failed
-          console.log(`📄 [EXCERPT] Using abstract for excerpt (PDF extraction failed): "${paper.title}"`);
-          let rawExcerpt = extractRelevantExcerpt(paper.abstract, title, 500);
-          // Sanitize excerpt to remove problematic Unicode characters (same as PDF text excerpts)
-          if (rawExcerpt) {
-            excerpt = sanitizeStringForPrompt(rawExcerpt);
-          }
-        } else if (paper.abstract) {
-          // If abstract is short, use it as-is but sanitize it
-          excerpt = sanitizeStringForPrompt(paper.abstract);
-        }
-        
-        // Determine full-text extraction status
+        let fullText = null;
+        let hasFullText = false;
         let extractionStatus = 'abstract-only';
-        if (paper.fullText && paper.hasFullText) {
-          extractionStatus = 'full-text';
-        } else if (paper.fullText && !paper.hasFullText) {
-          extractionStatus = 'partial';
+        let excerptSource = 'none';
+
+        try {
+          // Unified PDF resolution: tries arXiv, Semantic Scholar OA, OpenAlex OA,
+          // CORE, Unpaywall, and direct links in priority order.
+          console.log(`📥 [PDF RESOLVER] Resolving PDF for: "${paper.title}"`);
+          const pdfResult = await resolvePaperPdf(paper, { download: true, timeout: 15000 });
+
+          if (pdfResult.buffer) {
+            const pdfBuffer = pdfResult.buffer;
+            console.log(`📄 [PDF RESOLVER] Got PDF via ${pdfResult.resolvedVia} (${pdfBuffer.length} bytes)`);
+
+            const pages = await parsePdfToPages(pdfBuffer);
+
+            if (pages.length > 0) {
+              fullText = pages.map(p => p.content).join('\n\n');
+              hasFullText = fullText.length > 100;
+
+              const pageExcerpt = buildExcerptFromPages(pages, title, 500);
+              if (pageExcerpt) {
+                excerpt = sanitizeStringForPrompt(pageExcerpt);
+                excerptSource = `page_indexed_${pdfResult.resolvedVia}`;
+                extractionStatus = 'full-text';
+                console.log(`✅ [PDF RESOLVER] Extracted page-based excerpt (${excerpt.length} chars, ${pages.length} pages) via ${pdfResult.resolvedVia} for: "${paper.title}"`);
+              }
+            }
+          } else if (pdfResult.pdfUrl) {
+            console.log(`⚠️ [PDF RESOLVER] Found PDF URL but download failed: ${pdfResult.pdfUrl} (via ${pdfResult.resolvedVia})`);
+          } else {
+            console.log(`⚠️ [PDF RESOLVER] No PDF source found for: "${paper.title}" (resolved: ${pdfResult.resolvedVia})`);
+          }
+        } catch (err) {
+          console.warn(`⚠️ [PDF RESOLVER] PDF resolution failed for "${paper.title}": ${err.message}`);
         }
-        
+
+        // Fallback to abstract if page parsing didn't produce an excerpt
+        if (!excerpt && paper.abstract && paper.abstract.length > 100) {
+          excerpt = sanitizeStringForPrompt(paper.abstract.substring(0, 500));
+          excerptSource = 'abstract';
+        } else if (!excerpt && paper.abstract) {
+          excerpt = sanitizeStringForPrompt(paper.abstract);
+          excerptSource = 'abstract';
+        }
+
         return {
           ...paper,
+          fullText: fullText || null,
+          hasFullText,
           excerpt: excerpt || null,
-          excerptSource: paper.hasFullText ? 'pdf_text' : (paper.abstract ? 'abstract' : 'none'),
-          extractionStatus: extractionStatus // Track extraction status for UI
+          excerptSource,
+          extractionStatus
         };
       })
     );
@@ -2917,6 +2909,84 @@ async function continueCitationTreeProcessing(jobId, citationTree, startTime) {
 }
 
 /**
+ * Linear PDF text for Gemini snapshot: prefer tree payload; if missing/short on upload jobs, re-parse base64 PDF.
+ */
+async function resolvePdfTextForKnowledgeBase(jobId, citationTree, pdfData) {
+  const { logPaperSnapshot } = await import('@/lib/paperSnapshotMonitor.js');
+  const treeLen = citationTree?.pdfContent ? String(citationTree.pdfContent).length : 0;
+  let text = citationTree?.pdfContent ? String(citationTree.pdfContent) : '';
+  if (text.length >= 500) {
+    logPaperSnapshot('pdf_text_resolution', {
+      jobId,
+      source: 'citation_tree_pdfContent',
+      treePdfChars: treeLen,
+      resolvedChars: text.length,
+    });
+    return text;
+  }
+  if (pdfData?.content && typeof pdfData.content === 'string') {
+    try {
+      const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default;
+      const buf = Buffer.from(pdfData.content, 'base64');
+      const data = await pdfParse(buf);
+      const linear = (data.text || '')
+        .replace(/\s+/g, ' ')
+        .replace(/\n\s*\n/g, '\n')
+        .trim();
+      if (linear.length >= 500) {
+        console.log(`📚 [JOB ${jobId}] KB using re-parsed PDF text (${linear.length} chars)`);
+        logPaperSnapshot('pdf_text_resolution', {
+          jobId,
+          source: 'reparse_upload_base64',
+          treePdfChars: treeLen,
+          resolvedChars: linear.length,
+        });
+        return linear;
+      }
+      logPaperSnapshot('pdf_text_resolution', {
+        jobId,
+        source: 'reparse_upload_base64',
+        treePdfChars: treeLen,
+        resolvedChars: linear.length,
+        ok: false,
+        reason: 'reparse_too_short',
+      });
+    } catch (e) {
+      console.warn(`⚠️ [JOB ${jobId}] KB PDF re-parse failed:`, e.message);
+      logPaperSnapshot('pdf_text_resolution', {
+        jobId,
+        source: 'reparse_upload_base64',
+        ok: false,
+        reason: 'reparse_error',
+        message: e.message,
+      });
+    }
+  }
+  const finalLen = text.length;
+  if (finalLen) {
+    logPaperSnapshot('pdf_text_resolution', {
+      jobId,
+      source: 'citation_tree_pdfContent',
+      treePdfChars: treeLen,
+      resolvedChars: finalLen,
+      ok: false,
+      reason: 'below_min_kb_chars',
+      minKbChars: 500,
+    });
+    return text;
+  }
+  logPaperSnapshot('pdf_text_resolution', {
+    jobId,
+    source: 'none',
+    treePdfChars: treeLen,
+    resolvedChars: 0,
+    ok: false,
+    reason: 'no_pdf_text',
+  });
+  return null;
+}
+
+/**
  * Process citation tree job in background
  * Builds citation tree for a specific paper (ArXiv or PDF upload)
  */
@@ -3258,11 +3328,82 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       await updateJobProgress(jobId, 95, 'Citation tree generated successfully, finalizing...');
       
       console.log(`✅ [JOB ${jobId}] Citation tree generated with ${citationTree.children?.length || 0} citations`);
+
+      /** Snapshot KB: two-phase Gemini (cheat sheet in-memory only) → overview + values; stored on job */
+      let paperKnowledgeBase = null;
+      const { logPaperSnapshot } = await import('@/lib/paperSnapshotMonitor.js');
+      const textForKb = await resolvePdfTextForKnowledgeBase(
+        jobId,
+        citationTree,
+        pdfData
+      );
+      const tfkLen = textForKb ? String(textForKb).length : 0;
+      const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+      if (!hasGemini) {
+        logPaperSnapshot('kb_job_skipped', {
+          jobId,
+          reason: 'missing_gemini_api_key',
+          textForKbChars: tfkLen,
+        });
+      } else if (!textForKb || tfkLen <= 500) {
+        logPaperSnapshot('kb_job_skipped', {
+          jobId,
+          reason: 'insufficient_pdf_text_for_kb',
+          textForKbChars: tfkLen,
+          minChars: 501,
+        });
+      } else {
+        try {
+          await updateJobProgress(
+            jobId,
+            96,
+            'Building paper snapshot (cheat sheet → overview + key points)...'
+          );
+          const { generatePaperReadingNotes } = await import(
+            '@/lib/paperKnowledgeBase.js'
+          );
+          paperKnowledgeBase = await generatePaperReadingNotes(textForKb, {
+            title: citationTree.title || title,
+            jobId,
+          });
+          if (paperKnowledgeBase) {
+            console.log(
+              `📚 [JOB ${jobId}] Reading notes generated (${paperKnowledgeBase.overview.length + paperKnowledgeBase.values.length} chars)`
+            );
+            logPaperSnapshot('kb_job_result', {
+              jobId,
+              ok: true,
+              source: paperKnowledgeBase.source,
+              totalChars:
+                paperKnowledgeBase.overview.length +
+                paperKnowledgeBase.values.length,
+            });
+          } else {
+            logPaperSnapshot('kb_job_result', {
+              jobId,
+              ok: false,
+              reason: 'generatePaperReadingNotes_returned_null',
+            });
+          }
+        } catch (kbErr) {
+          console.warn(
+            `⚠️ [JOB ${jobId}] Reading notes skipped:`,
+            kbErr.message
+          );
+          logPaperSnapshot('kb_job_result', {
+            jobId,
+            ok: false,
+            reason: 'exception',
+            message: kbErr.message,
+          });
+        }
+      }
       
       // COMPLETE THE JOB IMMEDIATELY - Skip unnecessary processing
       // The sequential analysis is already complete, so just save and finish
       const finalResult = {
         citationTree: citationTree,
+        paperKnowledgeBase,
         processingTime: Date.now() - startTime,
         processingMethod: 'direct_background',
         pdfStorageUrl: pdfStorageUrl, // Include PDF storage URL in the result
@@ -3629,9 +3770,7 @@ If a user ever asks something vague like "help me with research," guide them tow
     // Generate dynamic conclusion based on the conversation
     let dynamicConclusion = "Is there anything specific you'd like me to explain further or help you explore?";
     try {
-      // Fix IPv6 connection issue
-      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000';
-      baseUrl = baseUrl.replace(/localhost/g, '127.0.0.1').replace(/::1/g, '127.0.0.1');
+      let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
       
       const summaryResponse = await fetch(`${baseUrl}/api/chat/generate-summary`, {
         method: 'POST',
@@ -3708,10 +3847,11 @@ If a user ever asks something vague like "help me with research," guide them tow
  * Helper function to update job with error status
  */
 async function updateJobError(jobId, error, startTime) {
-  // Sanitize error data to prevent Unicode issues
+  // Log full error server-side; use generic message for client
+  console.error(`[citation-jobs/process] Job ${jobId} failed:`, { message: error?.message, stack: error?.stack })
   const errorData = {
     error: true,
-    errorMessage: error.message,
+    errorMessage: 'Something went wrong',
     failedAt: new Date().toISOString(),
     processingTime: Date.now() - startTime
   };
@@ -3722,7 +3862,7 @@ async function updateJobError(jobId, error, startTime) {
     .from('citation_jobs')
     .update({
       status: 'error',
-      error_message: sanitizedErrorData.errorMessage || 'Unknown error occurred',
+      error_message: 'Something went wrong',
       result_json: sanitizedErrorData
     })
     .eq('id', jobId);

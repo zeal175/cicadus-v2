@@ -1,26 +1,14 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
-import { cookies } from 'next/headers';
+import { requireAuth } from '@/lib/authGuard';
 import { generatePaperSummary } from '@/lib/paperSummarizationService';
 import { extractContentFromCitationTree } from '@/lib/paperContentService';
-
-// Helper function to get authenticated user
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-  const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-  const { data: { user }, error } = await supabase.auth.getUser();
-  
-  if (error || !user) {
-    throw new Error('Authentication required');
-  }
-  
-  return { user, supabase };
-}
 
 // POST - Add paper to project
 export async function POST(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
     const { savedPaperId, relevanceScore } = await request.json();
 
@@ -103,15 +91,17 @@ export async function POST(request, { params }) {
       message: 'Paper added to project successfully' 
     });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'project-papers-post');
   }
 }
 
 // DELETE - Remove paper from project
 export async function DELETE(request, { params }) {
   try {
-    const { user, supabase } = await getAuthenticatedUser();
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
     const { projectId } = await params;
     const { searchParams } = new URL(request.url);
     const savedPaperId = searchParams.get('savedPaperId');
@@ -147,8 +137,8 @@ export async function DELETE(request, { params }) {
 
     return NextResponse.json({ message: 'Paper removed from project successfully' });
   } catch (error) {
-    console.error('Auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 401 });
+    const { handleApiError } = await import('@/lib/apiErrorHandler');
+    return handleApiError(error, 'project-papers-delete');
   }
 }
 

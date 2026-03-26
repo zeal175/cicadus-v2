@@ -1,22 +1,15 @@
 import { NextResponse } from "next/server";
-import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
-import { cookies } from "next/headers";
+import { requireAuth } from "@/lib/authGuard";
 
 export async function GET(request) {
   try {
+    const authResult = await requireAuth();
+    if (authResult.error) return authResult.error;
+    const { user, supabase } = authResult;
+
     const { searchParams } = new URL(request.url);
     const title = searchParams.get('title');
     const paperId = searchParams.get('paperId');
-    
-    const cookieStore = await cookies();
-    const supabase = createRouteHandlerClient({ cookies: () => cookieStore });
-    
-    // Get current user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    
-    if (userError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
 
     if (!title && !paperId) {
       return NextResponse.json({ error: "Title or paperId is required" }, { status: 400 });

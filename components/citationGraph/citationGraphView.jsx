@@ -8,6 +8,12 @@ import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home, X, ChevronDown,
 import CitationForceGraph from "./citationForceGraph"
 import PdfViewerWrapper from '@/components/pdfViewer/PdfViewerWrapper'
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
+import { normalizePaperContext } from "@/lib/utils/paperContextShape"
+import { buildRootPaperInsights } from "@/lib/utils/rootPaperInsights"
+import {
+  isCitationJobUuid,
+  hasValidPaperKnowledgeBase,
+} from "@/lib/citationTreePayload.js"
 import { Dock, DockIcon } from "src/components/magicui/dock"
 import { useToast } from "@/components/ui/use-toast"
 
@@ -16,6 +22,28 @@ const GRID_CONFIG = {
   dotSize: 1.5,  // Size of each dot
   opacity: 0.15  // Dot opacity
 };
+
+/** When citation_jobs row is missing, we may still resolve arXiv from tree / filename for semantic GET. */
+function extractArxivFromTreePayload(input) {
+  if (!input || typeof input !== "object") return null
+  const tree = input.tree || input
+  const id = tree?.id
+  if (typeof id === "string") {
+    const m = id.match(/^(\d{4}\.\d{4,5})/)
+    if (m) return m[1]
+  }
+  const fn = tree?.filename || input.filename
+  if (typeof fn === "string") {
+    const m = fn.match(/(\d{4}\.\d{4,5})/)
+    if (m) return m[1]
+  }
+  const ax = tree?.arxivId ?? tree?.arXivId ?? input.arxivId
+  if (typeof ax === "string") {
+    const m = ax.match(/(\d{4}\.\d{4,5})/)
+    if (m) return m[1]
+  }
+  return null
+}
 
 // Minimal Reference Item Component
 const ReferenceItem = memo(({ 
@@ -217,6 +245,110 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const referenceListRef = useRef(null)
   const [visibleReferencesCount, setVisibleReferencesCount] = useState(20)
   const { toast } = useToast()
+  const CITATION_TREE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+
+  /** Prefer real citation_jobs UUID (prop or embedded on tree) over tree id (`pdf_…`). */
+  const resolvedKbFetchId = useMemo(() => {
+    if (jobId && isCitationJobUuid(jobId)) return jobId
+    const fromData = citationData?.citationJobUuid
+    if (fromData && isCitationJobUuid(fromData)) return fromData
+    if (citationId && isCitationJobUuid(citationId)) return citationId
+    return null
+  }, [jobId, citationId, citationData?.citationJobUuid])
+
+  /** `/api/citations/semantic` only accepts job UUID or arXiv id — never `pdf_…` tree ids. */
+  const semanticQueryId = useMemo(() => {
+    if (resolvedKbFetchId) return resolvedKbFetchId
+    if (!citationId || typeof citationId !== "string") return null
+    const cleaned = citationId.replace(/v\d+$/i, "").trim()
+    if (/^\d{4}\.\d{4,5}$/.test(cleaned)) return cleaned
+    return null
+  }, [resolvedKbFetchId, citationId])
+
+  const citationDataRef = useRef(null)
+  useEffect(() => {
+    citationDataRef.current = citationData ?? null
+  }, [citationData])
+
+  /** Avoid duplicate supplement fetches for the same tree + job. */
+  const kbSupplementAttemptedKeyRef = useRef("")
+
+  const getCacheKey = useCallback(() => {
+    const baseId =
+      citationId ||
+      citationData?.id ||
+      citationData?.tree?.id ||
+      rawTreeData?.id ||
+      rawTreeData?.tree?.id ||
+      null
+    if (!baseId) return null
+    return `citation-tree-cache:${baseId}`
+  }, [citationId, citationData, rawTreeData])
+
+  const sanitizeTreeForCache = useCallback((rawInput) => {
+    if (!rawInput || typeof rawInput !== "object") return null
+    // Avoid localStorage quota issues: keep tree structure, drop large PDF body text.
+    const cloned = JSON.parse(JSON.stringify(rawInput))
+    if (cloned?.pdfContent) cloned.pdfContent = null
+    if (cloned?.tree?.pdfContent) cloned.tree.pdfContent = null
+    delete cloned._rootCitationInsightsFromCache
+    return cloned
+  }, [])
+
+  const saveTreeToCache = useCallback(
+    (rawInput, rootCitationInsights) => {
+      const cacheKey = getCacheKey()
+      if (!cacheKey) return
+      try {
+        const payload = {
+          savedAt: Date.now(),
+          data: sanitizeTreeForCache(rawInput),
+          /** Persist Paper snapshot sidebar copy (buildRootPaperInsights) with the tree. */
+          rootCitationInsights:
+            rootCitationInsights &&
+            typeof rootCitationInsights === "object" &&
+            typeof rootCitationInsights.overview === "string"
+              ? {
+                  overview: rootCitationInsights.overview,
+                  values: rootCitationInsights.values ?? "",
+                }
+              : null,
+        }
+        localStorage.setItem(cacheKey, JSON.stringify(payload))
+      } catch (err) {
+        console.warn("Failed to cache citation tree:", err?.message || err)
+      }
+    },
+    [getCacheKey, sanitizeTreeForCache]
+  )
+
+  const loadTreeFromCache = useCallback(() => {
+    const cacheKey = getCacheKey()
+    if (!cacheKey) return null
+    try {
+      const raw = localStorage.getItem(cacheKey)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (!parsed?.savedAt || !parsed?.data) return null
+      if (Date.now() - parsed.savedAt > CITATION_TREE_CACHE_TTL_MS) {
+        localStorage.removeItem(cacheKey)
+        return null
+      }
+      const data = parsed.data
+      if (
+        data &&
+        typeof data === "object" &&
+        parsed.rootCitationInsights &&
+        typeof parsed.rootCitationInsights.overview === "string"
+      ) {
+        data._rootCitationInsightsFromCache = parsed.rootCitationInsights
+      }
+      return data
+    } catch (err) {
+      console.warn("Failed to read cached citation tree:", err?.message || err)
+      return null
+    }
+  }, [CITATION_TREE_CACHE_TTL_MS, getCacheKey])
 
   const drawDotPattern = () => {
     if (!canvasRef.current || !containerRef.current) return;
@@ -382,16 +514,59 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   }, [citationId])
 
   useEffect(() => {
+    kbSupplementAttemptedKeyRef.current = ""
+  }, [citationId, jobId])
+
+  useEffect(() => {
     if (citationData) {
       setRawTreeData(citationData)
       processData(citationData)
     }
-  }, [citationData, refreshKey])
+  }, [citationData])
+
+  /**
+   * Embedded `citation_tree` (e.g. saved papers) omits `paperKnowledgeBase` — it lives on the job row.
+   * Merge snapshot KB from GET /api/citations/semantic?id=<job UUID>.
+   */
+  useEffect(() => {
+    if (!citationData || !resolvedKbFetchId) return
+    if (hasValidPaperKnowledgeBase(citationData)) return
+    const attemptKey = `${resolvedKbFetchId}::${citationData.id ?? ""}`
+    if (kbSupplementAttemptedKeyRef.current === attemptKey) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(
+          `/api/citations/semantic?id=${encodeURIComponent(resolvedKbFetchId)}`
+        )
+        if (cancelled) return
+        if (!res.ok) {
+          kbSupplementAttemptedKeyRef.current = attemptKey
+          return
+        }
+        const fresh = await res.json()
+        if (cancelled) return
+        kbSupplementAttemptedKeyRef.current = attemptKey
+        if (!fresh?.paperKnowledgeBase) return
+        const base = citationDataRef.current || citationData
+        const merged = { ...base, paperKnowledgeBase: fresh.paperKnowledgeBase }
+        delete merged._rootCitationInsightsFromCache
+        setRawTreeData(merged)
+        processData(merged)
+      } catch (e) {
+        console.warn("paper KB supplement failed:", e?.message || e)
+        kbSupplementAttemptedKeyRef.current = attemptKey
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [citationData, resolvedKbFetchId])
 
   useEffect(() => {
     if (!citationId || citationData) return
     fetchData()
-  }, [citationId, refreshKey])
+  }, [citationId, refreshKey, semanticQueryId])
 
   useEffect(() => {
     if (citationData?.tree) {
@@ -466,13 +641,21 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     const loadPDFStorageUrl = async () => {
       // Use jobId from props, data, or fall back to citationId
       // Also check citationData for jobId in various possible locations
-      const currentJobId = jobId || 
-                          data?.jobId || 
-                          citationData?.jobId || 
-                          citationData?.tree?.jobId ||
-                          citationData?.metadata?.jobId ||
-                          citationData?.storagePath || // Try to extract from storage path
-                          citationId;
+      /** Real citation_jobs.id is a UUID — never use tree id `pdf_…` for /status/:id. */
+      const uuidForStatus = [
+        jobId,
+        citationData?.citationJobUuid,
+        citationData?.jobId,
+        citationId,
+      ].find((id) => id && isCitationJobUuid(id));
+
+      const currentJobId =
+        uuidForStatus ||
+        data?.jobId ||
+        citationData?.tree?.jobId ||
+        citationData?.metadata?.jobId ||
+        citationData?.storagePath ||
+        citationId;
       if (!currentJobId) {
         await logToTerminal('STEP 7 - FRONTEND LOAD', 'No jobId available, skipping PDF storage URL load', {
           propJobId: jobId,
@@ -748,8 +931,13 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       citations: actual.citations ?? 0,
       year: actual.year || "",
       url: actual.url || "#",
+      doi: actual.doi ?? meta.doi ?? null,
+      venue: actual.venue ?? meta.venue ?? null,
+      links: actual.links ?? meta.links ?? null,
+      filename: actual.filename ?? null,
+      uploadType: actual.uploadType ?? meta.uploadType ?? null,
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
-      context: actual.context || null,
+      context: normalizePaperContext(actual.context),
       isParent,
       index,
     }
@@ -757,9 +945,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   const processData = (rawInput) => {
     try {
+      const paperKb = rawInput?.paperKnowledgeBase ?? null
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
-      const parentNode = processNode(tree, true)
+      const parentSource =
+        tree && typeof tree === 'object'
+          ? Object.fromEntries(
+              Object.entries(tree).filter(([k]) => k !== 'paperKnowledgeBase')
+            )
+          : tree
+      const parentNode = processNode(parentSource, true)
       const children = Array.isArray(tree.children) ? tree.children : []
       const childNodes = children.map((c, i) => {
         const nodeWithRelationship = { ...c };
@@ -768,9 +963,24 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         }
         return processNode(nodeWithRelationship, false, i)
       }).filter(Boolean)
-      const uniqueNodes = [parentNode, ...childNodes.filter((n) => n.id !== parentNode.id)]
+      const computedInsights = buildRootPaperInsights(childNodes, {
+        title: parentNode.title,
+        abstract: parentNode.abstract,
+        paperKnowledgeBase: paperKb,
+      })
+      /** Prefer fresh KB-based snapshot; otherwise keep cached Paper snapshot from localStorage. */
+      const citationInsights = hasValidPaperKnowledgeBase({
+        paperKnowledgeBase: paperKb,
+      })
+        ? computedInsights
+        : rawInput._rootCitationInsightsFromCache || computedInsights
+      const parentEnriched =
+        citationInsights != null
+          ? { ...parentNode, citationInsights }
+          : parentNode
+      const uniqueNodes = [parentEnriched, ...childNodes.filter((n) => n.id !== parentEnriched.id)]
       const links = childNodes.map((child) => ({
-        source: parentNode.id,
+        source: parentEnriched.id,
         target: child.id,
         type: child.relationship?.type,
         description: child.relationship?.description,
@@ -778,20 +988,21 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       
       
       const processedData = {
-        id: parentNode.id,
-        title: parentNode.title,
-        year: parentNode.year,
-        abstract: parentNode.abstract,
-        authors: parentNode.authors,
-        citations: parentNode.citations,
-        url: parentNode.url,
+        id: parentEnriched.id,
+        title: parentEnriched.title,
+        year: parentEnriched.year,
+        abstract: parentEnriched.abstract,
+        authors: parentEnriched.authors,
+        citations: parentEnriched.citations,
+        url: parentEnriched.url,
         nodes: uniqueNodes,
         links,
         children: childNodes,
       }
       
       setData(processedData)
-      setSelectedPaper(parentNode)
+      setSelectedPaper(parentEnriched)
+      saveTreeToCache(rawInput, citationInsights)
       setLoading(false)
       
       // Generate AI paper review
@@ -808,11 +1019,114 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setLoading(true)
     setError(null)
     try {
+      if (!forceRefresh) {
+        const cached = loadTreeFromCache()
+        if (cached) {
+          const cacheStaleForKb =
+            Boolean(resolvedKbFetchId) &&
+            !hasValidPaperKnowledgeBase(cached)
+          if (!cacheStaleForKb) {
+            setRawTreeData(cached)
+            processData(cached)
+            setLoading(false)
+            return
+          }
+        }
+      }
+      /** Tree-only ids (`pdf_…`) are not valid for semantic GET — use cache, props, or reprocess local tree. */
+      if (!semanticQueryId) {
+        if (forceRefresh && rawTreeData) {
+          processData(rawTreeData)
+          setLoading(false)
+          return
+        }
+        const cached = loadTreeFromCache()
+        if (cached) {
+          setRawTreeData(cached)
+          processData(cached)
+          setLoading(false)
+          return
+        }
+        if (citationData) {
+          setRawTreeData(citationData)
+          processData(citationData)
+          setLoading(false)
+          return
+        }
+        setError(
+          "This view needs a citation job id (UUID) or arXiv id to load from the server. Open the tree from a completed job, or use cached data."
+        )
+        setLoading(false)
+        return
+      }
       const url = forceRefresh
-        ? `/api/citations/semantic?id=${citationId}&refresh=true`
-        : `/api/citations/semantic?id=${citationId}`
+        ? `/api/citations/semantic?id=${encodeURIComponent(semanticQueryId)}&refresh=true`
+        : `/api/citations/semantic?id=${encodeURIComponent(semanticQueryId)}`
       const res = await fetch(url)
-      if (!res.ok) throw new Error(await res.text())
+      const errText = !res.ok ? await res.text() : ""
+      if (!res.ok) {
+        /** Job row missing (deleted), wrong env, or RLS — still show tree if we have it locally. */
+        const isNotFoundish =
+          res.status === 404 ||
+          res.status === 403 ||
+          /job not found|not found|no citation tree/i.test(errText || "")
+        if (isNotFoundish) {
+          const cachedOnce = loadTreeFromCache()
+          if (rawTreeData) {
+            processData(rawTreeData)
+            setLoading(false)
+            setError(null)
+            console.warn(
+              "[CitationGraph] Semantic GET failed (",
+              res.status,
+              "), using in-memory tree."
+            )
+            return
+          }
+          if (cachedOnce) {
+            setRawTreeData(cachedOnce)
+            processData(cachedOnce)
+            setLoading(false)
+            setError(null)
+            console.warn("[CitationGraph] Semantic GET failed, using localStorage cache.")
+            return
+          }
+          if (citationData) {
+            setRawTreeData(citationData)
+            processData(citationData)
+            setLoading(false)
+            setError(null)
+            console.warn("[CitationGraph] Semantic GET failed, using citationData prop.")
+            return
+          }
+          /** Job UUID stale but arXiv may still work (rebuilds tree from SS — different from upload job). */
+          const arxivFallback =
+            extractArxivFromTreePayload(citationData) ||
+            extractArxivFromTreePayload(rawTreeData) ||
+            extractArxivFromTreePayload(cachedOnce)
+          if (arxivFallback && arxivFallback !== semanticQueryId) {
+            const urlArxiv = forceRefresh
+              ? `/api/citations/semantic?id=${encodeURIComponent(arxivFallback)}&refresh=true`
+              : `/api/citations/semantic?id=${encodeURIComponent(arxivFallback)}`
+            const resArxiv = await fetch(urlArxiv)
+            if (resArxiv.ok) {
+              const rawArxiv = await resArxiv.json()
+              if (rawArxiv.tree || rawArxiv.title || rawArxiv.id) {
+                setRawTreeData(rawArxiv)
+                processData(rawArxiv)
+                setLoading(false)
+                setError(null)
+                console.warn(
+                  "[CitationGraph] Job id not in DB; loaded citation tree by arXiv:",
+                  arxivFallback
+                )
+                return
+              }
+            }
+          }
+        }
+        throw new Error(errText || `HTTP ${res.status}`)
+      }
       const raw = await res.json()
       if (!raw.tree && !raw.title && !raw.id) throw new Error("Invalid response from API")
       setRawTreeData(raw)
@@ -840,28 +1154,13 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
+  // Always refetch from API (skip local cache) so citation-tree children, refs, and
+  // callouts stay in sync with the server job / extractor output — not a stale snapshot.
   const handleRefresh = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(`/api/citations/semantic?id=${citationId}&refresh=true`);
-      if (!response.ok) throw new Error(`API Error: ${response.status} ${await response.text()}`);
-      const newData = await response.json();
-      if (newData) {
-        setRawTreeData(newData);
-        processData(newData);
-        setRefreshKey((prev) => prev + 1);
-        setTimeout(() => drawDotPattern(), 100);
-      } else {
-        setError("No citation data available after refresh.");
-      }
-    } catch (err) {
-      console.error("Failed to refresh citation data:", err);
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+    await fetchData(true)
+    setRefreshKey((prev) => prev + 1)
+    setTimeout(() => drawDotPattern(), 100)
+  }
 
   const closeSidebar = () => {
     setSelectedPaper(null)
@@ -906,6 +1205,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     // Ensure callouts have proper context data mapped
     const referenceWithContext = {
       ...reference,
+      authors: reference.authorsList?.length ? reference.authorsList : reference.authors,
+      context: normalizePaperContext(reference.context),
       callouts: reference.callouts?.map(callout => {
         console.log("🔍 Processing callout:", callout)
         console.log("🔍 Callout rawText:", callout.rawText)
@@ -913,23 +1214,18 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         
         return {
           ...callout,
-          // Ensure context is properly structured for the sidebar - prioritize rawText
-          context: callout.context ? {
-            text: callout.rawText || callout.context.text || callout.context,
-            callout: callout.text || callout.citationMarker || 'No callout text',
+          context: normalizePaperContext({
+            text:
+              callout.rawText ||
+              (typeof callout.context === 'string' ? callout.context : callout.context?.text) ||
+              callout.text ||
+              callout.description,
+            callout: callout.text || callout.citationMarker || '',
             confidence: callout.contextConfidence || callout.confidence || 0,
             type: callout.contextType || 'extracted',
             position: callout.position || null,
             rawText: callout.rawText || null
-          } : {
-            // If no context object, create one with rawText
-            text: callout.rawText || callout.text || callout.description || 'No context available',
-            callout: callout.text || callout.citationMarker || 'No callout text',
-            confidence: callout.confidence || 0,
-            type: 'extracted',
-            position: callout.position || null,
-            rawText: callout.rawText || null
-          }
+          })
         }
       }) || []
     }
@@ -950,22 +1246,21 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       title: callout.title || parentReference.title,
       authors: callout.authors || parentReference.authors,
       year: callout.year || parentReference.year,
-      abstract: callout.abstract || callout.text || callout.context || callout.description,
+      abstract: callout.abstract || parentReference.abstract,
       url: callout.url || parentReference.url,
       doi: callout.doi || parentReference.doi,
       relationship: callout.relationship || parentReference.relationship,
       callouts: [callout], // Show this specific callout
       isCallout: true,
       parentReference: parentReference,
-      // Map context data for the context section - prioritize rawText
-      context: {
-        text: callout.rawText || callout.context?.text || callout.text || callout.description || 'No context available',
-        callout: callout.text || callout.citationMarker || 'No callout text',
+      context: normalizePaperContext({
+        text: callout.rawText || callout.context?.text || callout.text || callout.description,
+        callout: callout.text || callout.citationMarker || '',
         confidence: callout.contextConfidence || callout.confidence || 0,
         type: callout.contextType || 'extracted',
         position: callout.position || null,
         rawText: callout.rawText || null
-      }
+      })
     }
     
     console.log("🔍 Callout paper with context:", calloutPaper)
@@ -1010,8 +1305,14 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           id: child.id || `ref-${index}`,
           title: child.title || 'Untitled',
           authors: authorsString,
+          authorsList: Array.isArray(child.authors) ? child.authors : (child.authors ? [child.authors] : []),
           year: child.year || '',
+          abstract: child.abstract,
+          url: child.url,
+          doi: child.doi,
+          rawText: child.rawText,
           relationship: child.relationship,
+          context: child.context,
           callouts: callouts,
           calloutCount: callouts.length
         }
@@ -1026,11 +1327,23 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           id: ref.id,
           title: ref.title,
           authors: ref.authors,
+          authorsList: ref.authorsList,
           year: ref.year,
+          abstract: ref.abstract,
+          url: ref.url,
+          doi: ref.doi,
+          rawText: ref.rawText,
           relationship: ref.relationship,
+          context: ref.context,
           references: [],
           totalCallouts: 0,
           callouts: []
+        }
+      } else {
+        const prevLen = groups[normalizedTitle].context?.text?.length || 0
+        const nextLen = ref.context?.text?.length || 0
+        if (nextLen > prevLen) {
+          groups[normalizedTitle].context = ref.context
         }
       }
       

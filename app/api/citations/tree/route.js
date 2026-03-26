@@ -6,40 +6,126 @@ import { analyzeCitationRelationshipBatch } from '@/lib/paper_search/geminiRelat
 import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
 import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
 import { uploadPDFToStorage } from '@/lib/storage'
+import { resolveCitationMarker } from '@/lib/citationTreePayload.js'
 
 // Cloud Run Integration - Check if we should use Cloud Run service
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
 const CLOUD_RUN_URL = process.env.CITATION_TREE_SERVICE_URL || 'https://citation-tree-service-gow2jtdvnq-uc.a.run.app';
 
-// Helper function to extract text from PDF (full implementation)
+/**
+ * Dual-track PDF text: `linear` for in-text / UI (single-line friendly);
+ * `withNewlines` preserves structure for reference-section detection and parsing.
+ */
 async function extractTextFromPDF(pdfBuffer) {
   console.log(`📃 Extracting text from PDF buffer (${pdfBuffer.byteLength} bytes)`);
 
   try {
-    // Use pdf-parse to extract text from the PDF buffer
     const data = await pdf(pdfBuffer);
     const extractedText = data.text;
+    const pdfInfo = data.info && typeof data.info === 'object' ? data.info : {};
 
     console.log(`✅ Successfully extracted ${extractedText.length} characters of text from PDF`);
 
-    // Basic text cleaning
-    const cleanText = extractedText
-      .replace(/\s+/g, ' ')  // Normalize whitespace
-      .replace(/\n\s*\n/g, '\n')  // Remove extra blank lines
+    const withNewlines = extractedText
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{4,}/g, '\n\n\n')
       .trim();
 
-    console.log(`📄 Cleaned text: ${cleanText.length} characters`);
-    return cleanText;
+    const linear = withNewlines
+      .replace(/\s+/g, ' ')
+      .replace(/\n\s*\n/g, '\n')
+      .trim();
+
+    console.log(`📄 Linear text: ${linear.length} chars; newline-preserving: ${withNewlines.length} chars`);
+    return { linear, withNewlines, info: pdfInfo };
 
   } catch (error) {
     console.error(`❌ Error extracting text from PDF: ${error.message}`);
-    // Fallback to empty string if extraction fails
-    return '';
+    return { linear: '', withNewlines: '', info: {} };
+  }
+}
+
+/** Flatten extract-metadata link array into sidebar-friendly shape */
+export function normalizePdfLinksForFrontend(metaLinks) {
+  const urls = [];
+  const dois = [];
+  const arxivIds = [];
+  if (!Array.isArray(metaLinks)) return { urls, dois, arxivIds };
+  for (const item of metaLinks) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.type === 'url' && item.value) urls.push(item.value);
+    if (item.type === 'doi' && item.value) dois.push(item.value);
+    if (item.type === 'arxiv' && item.value) arxivIds.push(item.value);
+  }
+  return { urls, dois, arxivIds };
+}
+
+function extractArxivIdFromFilename(filename) {
+  if (!filename || typeof filename !== 'string') return null;
+  const base = filename.replace(/\.pdf$/i, '').trim();
+  const m = base.match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Same arXiv API path as non-upload papers — canonical title, authors, abstract, year.
+ * @returns {Promise<{ title: string, authors: string[], abstract: string, year: number|null } | null>}
+ */
+async function fetchArxivApiMetadata(arxivIdRaw) {
+  if (!arxivIdRaw || typeof arxivIdRaw !== 'string') return null;
+  const arxivId = arxivIdRaw.replace(/^arxiv:/i, '').trim();
+  if (!/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(arxivId)) return null;
+  const metadataUrl = `http://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`;
+  try {
+    const metadataResponse = await fetch(metadataUrl, {
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!metadataResponse.ok) return null;
+    const metadataXml = await metadataResponse.text();
+    let title = '';
+    const titleMatches = metadataXml.match(/<title[^>]*>(.*?)<\/title>/gs);
+    if (titleMatches && titleMatches.length > 0) {
+      const paperTitleMatch = titleMatches.length > 1 ? titleMatches[1] : titleMatches[0];
+      if (paperTitleMatch) {
+        title = paperTitleMatch
+          .replace(/<\/?title[^>]*>/g, '')
+          .replace(/^\s*arXiv:\d+\.\d+\s*/, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+    }
+    let abstract = '';
+    const abstractMatch = metadataXml.match(/<summary[^>]*>(.*?)<\/summary>/s);
+    if (abstractMatch) {
+      abstract = abstractMatch[1].replace(/\s+/g, ' ').trim();
+    }
+    const authors = [];
+    const authorMatches = metadataXml.match(/<name[^>]*>(.*?)<\/name>/g);
+    if (authorMatches) {
+      authorMatches.forEach((match) => {
+        const name = match
+          .replace(/<\/?name[^>]*>/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (name) authors.push(name);
+      });
+    }
+    let year = null;
+    const publishedMatch = metadataXml.match(/<published>(.*?)<\/published>/);
+    if (publishedMatch) {
+      year = new Date(publishedMatch[1]).getFullYear();
+    }
+    if (!title && authors.length === 0) return null;
+    return { title, authors, abstract, year };
+  } catch (e) {
+    console.warn(`⚠️ fetchArxivApiMetadata failed: ${e.message}`);
+    return null;
   }
 }
 
 // NEW: Extract metadata from PDF text
-export function extractMetadataFromPDFText(text, filename) {
+/** @param {{ pdfInfo?: Record<string, string> }} [options] */
+export function extractMetadataFromPDFText(text, filename, options = {}) {
   console.log(`🔍 Extracting metadata from PDF text...`);
 
   const metadata = {
@@ -54,6 +140,28 @@ export function extractMetadataFromPDFText(text, filename) {
   };
 
   try {
+    const pdfInfo = options.pdfInfo || {};
+    if (pdfInfo.Title) {
+      const t = String(pdfInfo.Title).replace(/\s+/g, ' ').trim();
+      const looksLikeId = /^[\d.]+v?\d*$/i.test(t) || /^\d{4}\.\d{4,5}/.test(t);
+      if (t.length > 8 && t.length < 500 && !looksLikeId) {
+        metadata.title = t;
+        console.log(`📝 Title from PDF document metadata (info): ${metadata.title.substring(0, 80)}...`);
+      }
+    }
+    if (pdfInfo.Author && (!metadata.authors || metadata.authors.length === 0)) {
+      const raw = String(pdfInfo.Author);
+      const parts = raw
+        .split(/\s*(?:;|&| and )\s*/i)
+        .flatMap((p) => p.split(','))
+        .map((s) => s.trim())
+        .filter((s) => s.length > 2 && s.length < 120);
+      if (parts.length > 0) {
+        metadata.authors = parts.slice(0, 20);
+        console.log(`📝 Authors from PDF document metadata: ${metadata.authors.length}`);
+      }
+    }
+
     // Extract title - enhanced patterns for better detection
     const lines = text.split('\n').slice(0, 50); // First 50 lines for better coverage
     console.log(`🔍 Analyzing first ${lines.length} lines for title...`);
@@ -68,7 +176,7 @@ export function extractMetadataFromPDFText(text, filename) {
       /^[A-Z][^.!?\n]{15,}$/
     ];
 
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0; i < lines.length && !metadata.title; i++) {
       const line = lines[i];
       const cleanLine = line.trim();
 
@@ -87,7 +195,8 @@ export function extractMetadataFromPDFText(text, filename) {
         const isEmailPattern = /@/.test(cleanLine);
         const isAuthorPattern = /university|department|college|institute|school|faculty/i.test(cleanLine);
         const isAbstractPattern = /^abstract/i.test(cleanLine);
-        const isNumberPattern = /^\d+\.\d+/.test(cleanLine); // Skip arXiv IDs
+        const isNumberPattern =
+          /^\d+\.\d+/.test(cleanLine) || /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanLine.trim()); // Skip arXiv IDs
         const isPageNumber = /^\d+$/.test(cleanLine);
         const isHeaderFooter = /page\s*\d+|vol\.?\s*\d+|issue\s*\d+/i.test(cleanLine);
 
@@ -4312,7 +4421,10 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 4: Extract Raw Text from PDF with Position-Aware Parser
   console.log(`📃 Extracting raw text from PDF...`);
-  const rawText = await extractTextFromPDF(pdfBuffer);
+  const pdfTextTracks = await extractTextFromPDF(pdfBuffer);
+  const rawText = pdfTextTracks.linear;
+  const referenceLayoutText = pdfTextTracks.withNewlines || rawText;
+  const pdfDocumentInfo = pdfTextTracks.info || {};
 
   if (!rawText || rawText.length === 0) {
     throw new Error('No text could be extracted from the PDF');
@@ -4335,31 +4447,105 @@ export async function buildCitationTreeFromContent(paperInput) {
     console.log(`⚠️ Position-aware parsing failed: ${positionError.message}, using fallback methods`);
   }
 
-  // Step 4.5: Extract metadata from PDF text (for PDF uploads)
+  // Step 4.5: Extract metadata from PDF text (for PDF uploads) — same quality bar as arXiv path when possible
+  let resolvedPdfArxivId = null;
   if (paperMetadata.type === 'pdf_upload') {
     console.log(`🔍 Extracting metadata from PDF text...`);
-    const extractedMetadata = extractMetadataFromPDFText(rawText, paperMetadata.filename);
-    
-    // Merge extracted metadata with existing metadata
+    const extractedMetadata = extractMetadataFromPDFText(rawText, paperMetadata.filename, {
+      pdfInfo: pdfDocumentInfo,
+    });
+
+    const arxivFromFilename = extractArxivIdFromFilename(paperMetadata.filename || '');
+    const arxivFromText = (extractedMetadata.links || [])
+      .filter((l) => l && l.type === 'arxiv' && l.value)
+      .map((l) => l.value)[0];
+    const arxivToResolve = arxivFromFilename || arxivFromText;
+    let arxivEnriched = null;
+    if (arxivToResolve) {
+      resolvedPdfArxivId = arxivToResolve.replace(/v\d+$/i, '') || arxivToResolve;
+      console.log(`📄 Resolving arXiv metadata for upload: ${arxivToResolve}`);
+      arxivEnriched = await fetchArxivApiMetadata(arxivToResolve);
+    }
+
+    const normalizedLinks = normalizePdfLinksForFrontend(extractedMetadata.links);
+
+    const fileStem = (paperMetadata.filename || '').replace(/\.pdf$/i, '');
+    const filenameLooksLikeArxivOnly = /^\d{4}\.\d{4,5}(?:v\d+)?$/i.test(fileStem);
+
+    const extractedTitle = String(extractedMetadata.title || '').trim();
+    const arxivTitle = String(arxivEnriched?.title || '').trim();
+    const titleTokenOverlap = (a, b) => {
+      if (!a || !b) return 0;
+      const norm = (s) =>
+        s
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length > 2);
+      const sa = new Set(norm(a));
+      const sb = new Set(norm(b));
+      if (sa.size === 0 || sb.size === 0) return 0;
+      let inter = 0;
+      for (const w of sa) if (sb.has(w)) inter++;
+      return inter / Math.max(sa.size, sb.size);
+    };
+    const titleMismatch =
+      extractedTitle &&
+      arxivTitle &&
+      titleTokenOverlap(extractedTitle, arxivTitle) < 0.35;
+
+    if (titleMismatch) {
+      console.warn(
+        `⚠️ PDF title mismatch with arXiv metadata; keeping extracted title`,
+        { extractedTitle, arxivTitle }
+      );
+    }
+
+    let mergedTitle =
+      (titleMismatch ? extractedTitle : (arxivTitle || extractedTitle)) ||
+      paperMetadata.title;
+    if (filenameLooksLikeArxivOnly && mergedTitle === paperMetadata.title) {
+      mergedTitle = (arxivEnriched && arxivEnriched.title) || extractedMetadata.title || mergedTitle;
+    }
+
+    let mergedAuthors =
+      (arxivEnriched && arxivEnriched.authors && arxivEnriched.authors.length > 0
+        ? arxivEnriched.authors
+        : null) ||
+      (extractedMetadata.authors.length > 0 ? extractedMetadata.authors : paperMetadata.authors);
+
+    let mergedAbstract =
+      (arxivEnriched && arxivEnriched.abstract) ||
+      extractedMetadata.abstract ||
+      paperMetadata.abstract;
+    let mergedYear =
+      (arxivEnriched && arxivEnriched.year) ||
+      extractedMetadata.year ||
+      paperMetadata.year;
+
     paperMetadata = {
       ...paperMetadata,
-      title: extractedMetadata.title || paperMetadata.title,
-      authors: extractedMetadata.authors.length > 0 ? extractedMetadata.authors : paperMetadata.authors,
-      abstract: extractedMetadata.abstract || paperMetadata.abstract,
-      year: extractedMetadata.year || paperMetadata.year,
-      doi: extractedMetadata.doi,
-      venue: extractedMetadata.venue
+      title: mergedTitle,
+      authors: Array.isArray(mergedAuthors) ? mergedAuthors : [],
+      abstract: mergedAbstract,
+      year: mergedYear,
+      doi: extractedMetadata.doi || paperMetadata.doi,
+      venue: extractedMetadata.venue || paperMetadata.venue,
+      links: normalizedLinks,
     };
-    
-    // Update title if we found a better one
-    if (extractedMetadata.title && extractedMetadata.title !== paperMetadata.title) {
-      title = extractedMetadata.title;
-      paperMetadata.title = extractedMetadata.title; // Also update the metadata object
-      console.log(`📝 Updated title from PDF: ${title}`);
-      console.log(`📝 Original filename title: ${paperInput.title}`);
-      console.log(`📝 Extracted title: ${extractedMetadata.title}`);
-    } else {
-      console.log(`⚠️ No title extracted from PDF, using filename: ${title}`);
+
+    if (
+      (!paperMetadata.title || paperMetadata.title === paperInput.title) &&
+      !filenameLooksLikeArxivOnly &&
+      fileStem.length > 3
+    ) {
+      paperMetadata.title = fileStem;
+      mergedTitle = fileStem;
+    }
+
+    title = paperMetadata.title;
+    if (arxivEnriched?.title) {
+      console.log(`📝 PDF upload: merged metadata from arXiv API where applicable (${arxivToResolve || 'n/a'})`);
     }
   }
 
@@ -4373,7 +4559,10 @@ export async function buildCitationTreeFromContent(paperInput) {
   // Extract citations using the new blueprint
   let allCitations = [];
   try {
-    allCitations = await citationExtractor.extractCitations(rawText, paperMetadata);
+    allCitations = await citationExtractor.extractCitations(rawText, paperMetadata, {
+      referenceLayoutText,
+      footnoteReferenceData: positionAwareFootnotes || undefined,
+    });
     console.log(`✅ Successfully extracted ${allCitations.length} citations using new pipeline`);
     
     // Log the reference list for debugging
@@ -4434,11 +4623,16 @@ export async function buildCitationTreeFromContent(paperInput) {
       url: reference.url || '',
       doi: reference.doi || '',
       rawText: reference.rawText || '',
-      context: citation.context || '',
+      context:
+        typeof citation.context === 'string'
+          ? citation.context
+          : citation.context?.text != null
+            ? String(citation.context.text)
+            : '',
       contextConfidence: citation.contextConfidence || 0,
       confidence: citation.confidence || 0.5,
       source: 'new_pipeline',
-      citationMarker: `[${index + 1}]`,
+      citationMarker: resolveCitationMarker(citation, index),
       relationship: {
         type: 'unknown',
         description: 'Citation extracted using new pipeline',
@@ -4450,19 +4644,50 @@ export async function buildCitationTreeFromContent(paperInput) {
   
   console.log(`✅ Processed ${processedCitations.length} citations`);
 
+  // Step 6.5: Crossref enrichment — canonical title / authors / year for root + each child
+  let citationsForRelationships = processedCitations;
+  try {
+    const { enrichCitationTreeMetadata } = await import(
+      '@/lib/citationMetadataEnrichment.js'
+    );
+    const { enrichedChildren, rootPatch } = await enrichCitationTreeMetadata(
+      processedCitations,
+      paperMetadata,
+      { rawText }
+    );
+    citationsForRelationships = enrichedChildren;
+    if (rootPatch && typeof rootPatch === 'object') {
+      if (rootPatch.title) {
+        title = rootPatch.title;
+        paperMetadata = {
+          ...paperMetadata,
+          title: rootPatch.title,
+          authors: rootPatch.authors ?? paperMetadata.authors,
+          year: rootPatch.year ?? paperMetadata.year,
+          abstract: rootPatch.abstract ?? paperMetadata.abstract,
+          doi: rootPatch.doi ?? paperMetadata.doi,
+        };
+      }
+    }
+  } catch (enrichErr) {
+    console.warn(
+      `⚠️ Metadata enrichment skipped: ${enrichErr.message}`
+    );
+  }
+
   // Step 7: AI Relationship Analysis (Optional)
   console.log(`🧠 Analyzing semantic relationships...`);
   
-  let citationsWithRelationships = processedCitations;
+  let citationsWithRelationships = citationsForRelationships;
   
   // Only run AI analysis if Gemini API key is available and we have citations
-  if (process.env.GEMINI_API_KEY && processedCitations.length > 0) {
+  if (process.env.GEMINI_API_KEY && citationsForRelationships.length > 0) {
     try {
   console.log(`🔑 Using Gemini API key for relationship analysis: ${process.env.GEMINI_API_KEY.substring(0, 10)}...`);
   const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
   
       if (processor && processor.validator && processor.validator.model) {
-        citationsWithRelationships = await processor.processCitationsSequentially(processedCitations, rawText);
+        citationsWithRelationships = await processor.processCitationsSequentially(citationsForRelationships, rawText);
         console.log(`✅ AI relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
       } else {
         console.log('⚠️ SequentialCitationProcessor not properly initialized, skipping AI analysis');
@@ -4501,14 +4726,18 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 11: Create final citation tree structure
   // Generate unique ID for the citation tree
+  const effectiveArxivId = arxivId || resolvedPdfArxivId || null;
   const treeId = arxivId || `pdf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
   
   const citationTree = {
     id: treeId,
     title: title,
-    arxivId: arxivId || null,
-    url: arxivId ? `https://arxiv.org/abs/${arxivId}` : null,
-    pdfUrl: arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : null,
+    arxivId: effectiveArxivId,
+    url: effectiveArxivId ? `https://arxiv.org/abs/${effectiveArxivId}` : (paperMetadata.url || null),
+    pdfUrl: effectiveArxivId ? `https://arxiv.org/pdf/${effectiveArxivId}.pdf` : null,
+    doi: paperMetadata.doi || null,
+    venue: paperMetadata.venue || null,
+    links: paperMetadata.links || null,
     children: citationsWithRelationships,
     recommendation: paperRecommendation, // Include recommendation in the tree
     generatedAt: new Date().toISOString(),
@@ -4533,11 +4762,19 @@ export async function buildCitationTreeFromContent(paperInput) {
         title: paperMetadata.title || title,
         authors: paperMetadata.authors || [],
         abstract: paperMetadata.abstract || '',
-        year: paperMetadata.year || null
+        year: paperMetadata.year || null,
+        doi: paperMetadata.doi || null,
+        venue: paperMetadata.venue || null,
+        links: paperMetadata.links || null,
       },
       processingSteps: {
         pdfDownloaded: true,
         textExtracted: rawText.length > 0,
+        referenceLayoutTextChars: referenceLayoutText?.length || 0,
+        dualTrackPdfText: true,
+        positionAwareFootnotesMerged: Boolean(
+          positionAwareFootnotes?.totalFootnotes > 0
+        ),
         metadataExtracted: !!(paperMetadata.title && paperMetadata.authors && paperMetadata.abstract),
         citationsExtracted: allCitations.length,
         citationsProcessed: processedCitations.length,
@@ -4692,16 +4929,8 @@ export async function POST(request) {
     }
     
   } catch (error) {
-    console.error('❌ PDF upload processing error:', error);
-    return NextResponse.json({
-      error: 'Failed to process PDF upload',
-      details: error.message
-    }, { 
-      status: 500,
-      headers: {
-        'Content-Type': 'application/json'
-      }
-    });
+    const { handleApiError } = await import('@/lib/apiErrorHandler')
+    return handleApiError(error, 'citations-tree-post')
   }
 }
 
@@ -4804,17 +5033,8 @@ export async function GET(request) {
           }
         });
       } catch (searchError) {
-        return NextResponse.json({
-          error: "Invalid arXiv ID format and search returned no results",
-          details: error.message,
-          searchError: searchError.message
-        }, {
-          status: 400,
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store, no-cache'
-          }
-        });
+        const { handleApiError } = await import('@/lib/apiErrorHandler')
+        return handleApiError(searchError, 'citations-tree-get')
       }
     }
 

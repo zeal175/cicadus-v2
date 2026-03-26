@@ -50,8 +50,8 @@ export async function POST(request) {
 		});
 		return NextResponse.json(data, { status: ok ? 200 : 500 });
 	} catch (error) {
-		console.error("Error in cron trigger API:", error);
-		return NextResponse.json({ error: error.message || "Internal server error" }, { status: 500 });
+		const { handleApiError } = await import('@/lib/apiErrorHandler')
+		return handleApiError(error, 'cron-trigger')
 	}
 }
 
