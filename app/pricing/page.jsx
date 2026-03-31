@@ -38,6 +38,10 @@ export default function PricingPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [promoCode, setPromoCode] = useState("")
+  const [promoLoading, setPromoLoading] = useState(false)
+  const [promoError, setPromoError] = useState(null)
+  const [promoSuccess, setPromoSuccess] = useState(null)
   /** Drives Dodo product id: IN → *_IN envs, US → global (explicit so IP doesn’t override). */
   const [currency, setCurrency] = useState("USD")
 
@@ -101,6 +105,44 @@ export default function PricingPage() {
     }
   }
 
+  const redeemPromo = async () => {
+    setPromoError(null)
+    setPromoSuccess(null)
+    setPromoLoading(true)
+    try {
+      const res = await fetch("/api/billing/promo/redeem", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: promoCode }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        try {
+          sessionStorage.setItem("cicadus_after_login", "/pricing")
+        } catch {
+          /* ignore */
+        }
+        router.push("/login?redirect=" + encodeURIComponent("/pricing"))
+        return
+      }
+      if (!res.ok) {
+        setPromoError(data.error || "Could not apply code.")
+        return
+      }
+      setPromoSuccess(data.message || "Promo applied.")
+      try {
+        window.dispatchEvent(new CustomEvent("cicadus-billing-updated"))
+      } catch {
+        /* ignore */
+      }
+    } catch (e) {
+      setPromoError(e?.message || "Something went wrong.")
+    } finally {
+      setPromoLoading(false)
+    }
+  }
+
   const cardBase =
     "flex min-h-[560px] flex-col rounded-2xl bg-[#141414] p-8 md:min-h-[600px] md:p-10"
 
@@ -159,6 +201,49 @@ export default function PricingPage() {
             {error}
           </p>
         )}
+
+        <section
+          className="mx-auto mb-10 max-w-4xl rounded-2xl border border-white/[0.06] bg-[#0c0c0c] px-4 py-4 md:px-5 md:py-5"
+          aria-labelledby="promo-heading"
+        >
+          <h2
+            id="promo-heading"
+            className="font-poppins text-[15px] font-medium tracking-tight text-white"
+          >
+            Promo code
+          </h2>
+          <p className="mt-1 text-[12px] leading-relaxed text-white/40">
+            Unlock temporary Pro access with a launch code.
+          </p>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-stretch">
+            <input
+              type="text"
+              autoComplete="off"
+              placeholder="Enter code"
+              value={promoCode}
+              onChange={(e) => setPromoCode(e.target.value)}
+              className="min-h-[44px] flex-1 rounded-xl border border-white/[0.12] bg-[#0a0a0a] px-4 text-[15px] text-white placeholder:text-white/35 focus:border-[#B7FF77]/50 focus:outline-none focus:ring-1 focus:ring-[#B7FF77]/30"
+            />
+            <button
+              type="button"
+              onClick={redeemPromo}
+              disabled={promoLoading || !promoCode.trim()}
+              className="min-h-[44px] shrink-0 rounded-xl border border-white/[0.15] bg-white/[0.06] px-6 text-[14px] font-medium text-white transition-colors hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {promoLoading ? "Applying…" : "Apply"}
+            </button>
+          </div>
+          {promoError && (
+            <p className="mt-3 text-sm text-red-300/95" role="alert">
+              {promoError}
+            </p>
+          )}
+          {promoSuccess && (
+            <p className="mt-3 text-sm text-[#B7FF77]/95" role="status">
+              {promoSuccess}
+            </p>
+          )}
+        </section>
 
         <div className="mx-auto grid max-w-4xl grid-cols-1 items-stretch gap-6 md:grid-cols-2 md:gap-8">
           {/* Pro */}
