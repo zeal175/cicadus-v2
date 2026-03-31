@@ -13,12 +13,12 @@ function getProPriceLine(currency) {
     return (
       (typeof process !== "undefined" &&
         process.env.NEXT_PUBLIC_PRO_PRICE_LINE_INR) ||
-      "₹199"
+      "₹299"
     )
   }
   return (
     (typeof process !== "undefined" && process.env.NEXT_PUBLIC_PRO_PRICE_LINE) ||
-    "US$7.99"
+    "US$6.99"
   )
 }
 
@@ -252,7 +252,7 @@ export default function PricingPage() {
           >
             <div className="mb-6 min-h-[5.5rem]">
               <h2 className="text-lg font-semibold tracking-tight text-white">
-                cicadus pro
+                pro
               </h2>
               <p className="mt-1 text-sm leading-snug text-white/45">
                 Advanced answers and full throughput for serious research
@@ -303,7 +303,7 @@ export default function PricingPage() {
           <div className={`${cardBase} border border-white/[0.08]`}>
             <div className="mb-6 min-h-[5.5rem]">
               <h2 className="text-lg font-semibold tracking-tight text-white">
-                cicadus free
+                free
               </h2>
               <p className="mt-1 text-sm leading-snug text-white/45">
                 Core tools to explore papers and citations
