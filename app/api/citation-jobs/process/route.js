@@ -3262,6 +3262,10 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       
       // Check if searchQuery is an ArXiv ID, PDF upload, or a paper title
       let citationTree;
+      const forwardTreeProgress = async (progress, message) => {
+        const boundedProgress = Math.max(30, Math.min(95, Number(progress) || 30));
+        await updateJobProgress(jobId, boundedProgress, message || 'Generating citation tree...');
+      };
       if (typeof searchQuery === 'object' && searchQuery.type === 'pdf_upload') {
         // Process PDF upload
         console.log(`📄 [JOB ${jobId}] Processing PDF upload for citation tree: "${searchQuery.title}"`);
@@ -3272,7 +3276,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
           console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with PDF upload`);
           const startTime = Date.now();
           
-          citationTree = await buildCitationTreeFromContent(searchQuery);
+          citationTree = await buildCitationTreeFromContent(searchQuery, {
+            onProgress: forwardTreeProgress,
+          });
           
           const endTime = Date.now();
           console.log(`✅ [JOB ${jobId}] Citation tree generation completed for PDF upload in ${endTime - startTime}ms`);
@@ -3298,7 +3304,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
           console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with ArXiv ID: ${searchQuery}`);
           const startTime = Date.now();
           
-          citationTree = await buildCitationTreeFromContent(searchQuery);
+          citationTree = await buildCitationTreeFromContent(searchQuery, {
+            onProgress: forwardTreeProgress,
+          });
           
           const endTime = Date.now();
           console.log(`✅ [JOB ${jobId}] Citation tree generation completed for ArXiv ID in ${endTime - startTime}ms`);
@@ -3393,7 +3401,9 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
           console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with title: "${selectedPaper.title}"`);
           const startTime = Date.now();
           
-          citationTree = await buildCitationTreeFromContent(selectedPaper.title);
+          citationTree = await buildCitationTreeFromContent(selectedPaper.title, {
+            onProgress: forwardTreeProgress,
+          });
           
           const endTime = Date.now();
           console.log(`✅ [JOB ${jobId}] Citation tree generation completed in ${endTime - startTime}ms`);

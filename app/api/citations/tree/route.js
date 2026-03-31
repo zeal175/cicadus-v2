@@ -4269,7 +4269,17 @@ async function searchForArxivId(title) {
 }
 
 // New proper citation tree building function following the workflow diagrams
-export async function buildCitationTreeFromContent(paperInput) {
+export async function buildCitationTreeFromContent(paperInput, options = {}) {
+  const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : null;
+  const reportProgress = async (progress, message) => {
+    if (!onProgress) return;
+    try {
+      await onProgress(progress, message);
+    } catch (e) {
+      console.warn('⚠️ buildCitationTreeFromContent onProgress callback failed:', e?.message || e);
+    }
+  };
+
   // Handle logging properly for both string and object inputs
   const logTitle = typeof paperInput === 'object' ? paperInput.title : paperInput;
   console.log(`🌳 Building citation tree for: "${logTitle}"`);
@@ -4612,6 +4622,7 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 4.5: NEW CITATION EXTRACTION PIPELINE
   console.log(`🚀 Starting new citation extraction pipeline...`);
+  await reportProgress(45, 'Extracting citations from paper...');
   
   // Import the new citation extractor
   const { CitationExtractor } = await import('@/lib/citationExtractor.js');
@@ -4669,6 +4680,7 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 6: Process citations for final format
   console.log(`🔄 Processing citations for final format...`);
+  await reportProgress(55, 'Processing extracted citations...');
   
   // Convert new citation format to expected format
   const processedCitations = citationsWithContext.map((citation, index) => {
@@ -4707,6 +4719,7 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 6.5: Crossref enrichment — canonical title / authors / year for root + each child
   let citationsForRelationships = processedCitations;
+  await reportProgress(65, 'Enriching citation metadata...');
   try {
     const { enrichCitationTreeMetadata } = await import(
       '@/lib/citationMetadataEnrichment.js'
@@ -4738,6 +4751,7 @@ export async function buildCitationTreeFromContent(paperInput) {
 
   // Step 7: AI Relationship Analysis (Optional)
   console.log(`🧠 Analyzing semantic relationships...`);
+  await reportProgress(75, 'Analyzing semantic relationships...');
   
   let citationsWithRelationships = citationsForRelationships;
   
@@ -4748,21 +4762,27 @@ export async function buildCitationTreeFromContent(paperInput) {
   const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
   
       if (processor && processor.validator && processor.validator.model) {
+        await reportProgress(82, 'Validating citation relationships with Gemini...');
         citationsWithRelationships = await processor.processCitationsSequentially(citationsForRelationships, rawText);
         console.log(`✅ AI relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
+        await reportProgress(90, `AI relationship analysis complete (${citationsWithRelationships.length} citations)`);
       } else {
         console.log('⚠️ SequentialCitationProcessor not properly initialized, skipping AI analysis');
+        await reportProgress(90, 'AI relationship analysis skipped');
       }
     } catch (error) {
       console.error(`❌ AI relationship analysis failed: ${error.message}`);
       console.log('🔄 Continuing without AI analysis...');
+      await reportProgress(90, 'AI relationship analysis failed, continuing...');
     }
   } else {
     console.log('⚠️ No Gemini API key or no citations, skipping AI analysis');
+    await reportProgress(90, 'AI relationship analysis skipped');
   }
 
   // Step 10: Generate paper recommendation
   console.log('🎯 STEP 10: Generating paper recommendation...');
+  await reportProgress(92, 'Generating paper recommendation...');
   let paperRecommendation = null;
   
   try {

@@ -1395,11 +1395,20 @@ const PapersListWithPagination = ({ papers, userQuery, startNumber = 1, isAdditi
 };
 
 const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, isAdditional = false }) => {
+  const TREE_PROGRESS_PHASES = {
+    STARTING: 'Starting...',
+    SUBMITTING: 'Creating job...',
+    PROCESSING: 'Building citation tree...',
+    FINALIZING: 'Finalizing...',
+    COMPLETE: 'Citation tree complete!',
+  };
   const [isOpen, setIsOpen] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [analysis, setAnalysis] = useState('');
   const [isLoadingAnalysis, setIsLoadingAnalysis] = useState(false);
   const [isLoadingTree, setIsLoadingTree] = useState(false);
+  const [treeProgress, setTreeProgress] = useState(0);
+  const [treePhase, setTreePhase] = useState(TREE_PROGRESS_PHASES.STARTING);
   const [citationId, setCitationId] = useState(null);
   const [citationTreeData, setCitationTreeData] = useState(null);
   const contentRef = useRef(null);
@@ -1481,6 +1490,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
     }
 
     setIsLoadingTree(true);
+    setTreeProgress(5);
+    setTreePhase(TREE_PROGRESS_PHASES.SUBMITTING);
     try {
       // Submit the citation tree job
       const response = await fetch('/api/router', {
@@ -1513,6 +1524,9 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
         setCitationId(withJob.id);
         setCitationTreeData(withJob);
         
+        setTreeProgress(100);
+        setTreePhase(TREE_PROGRESS_PHASES.COMPLETE);
+        setIsLoadingTree(false);
         window.dispatchEvent(new CustomEvent('showCitationTree', {
           detail: {
             id: withJob.id,
@@ -1528,6 +1542,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
       // If we have a job ID, start polling
       if (data.jobId) {
         console.log("📊 Citation tree job submitted, starting polling:", data.jobId);
+        setTreeProgress(15);
+        setTreePhase(TREE_PROGRESS_PHASES.PROCESSING);
         await pollCitationJob(data.jobId);
       } else {
         throw new Error('No tree data or job ID received');
@@ -1535,19 +1551,24 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
     } catch (error) {
       console.error('Error generating tree:', error);
       setIsLoadingTree(false);
+      setTreeProgress(0);
+      setTreePhase(TREE_PROGRESS_PHASES.STARTING);
     }
   };
 
   const pollCitationJob = async (jobId) => {
-    const pollInterval = 8000; // 8 seconds (KEEP - magic number)
+    const pollInterval = 5000; // faster UI updates, still gentle on backend
+    const maxPollingMs = 30 * 60 * 1000; // 30 minutes hard cap for long citation jobs
+    const maxStallMs = 12 * 60 * 1000; // allow long flat-progress phases (Gemini batches, Crossref)
+    const startedAt = Date.now();
+    let lastProgressAt = Date.now();
+    let lastProgressValue = -1;
     let pollCount = 0;
-    const maxPolls = 37; // KEEP - sweet spot
-    let isInExtraPolls = false;
 
     const poll = async () => {
       try {
         pollCount++;
-        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}/${maxPolls}${isInExtraPolls ? ' (EXTRA POLL)' : ''}`);
+        console.log(`📊 Polling citation job ${jobId}, attempt ${pollCount}`);
 
         const statusResponse = await fetch(`/api/citation-jobs/status/${jobId}`);
         if (!statusResponse.ok) {
@@ -1558,6 +1579,28 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
         console.log(`📊 Job status:`, jobStatus);
         console.log(`📊 Job status type:`, typeof jobStatus.status);
         console.log(`📊 Job result structure:`, jobStatus.result);
+        const hasServerProgress = Number.isFinite(Number(jobStatus.progress));
+        let normalizedProgress = hasServerProgress
+          ? Math.max(0, Math.min(100, Number(jobStatus.progress)))
+          : Math.max(0, lastProgressValue);
+
+        // If backend doesn't provide progress in some statuses, keep UI moving gently.
+        if (!hasServerProgress && (jobStatus.status === 'pending' || jobStatus.status === 'processing')) {
+          normalizedProgress = Math.min(95, Math.max(10, normalizedProgress + 1));
+        }
+
+        if (normalizedProgress > lastProgressValue) {
+          lastProgressValue = normalizedProgress;
+          lastProgressAt = Date.now();
+        }
+        setTreeProgress(normalizedProgress);
+        if (jobStatus.progressMessage && typeof jobStatus.progressMessage === 'string') {
+          setTreePhase(jobStatus.progressMessage);
+        } else if (jobStatus.status === 'processing') {
+          setTreePhase(TREE_PROGRESS_PHASES.PROCESSING);
+        } else if (jobStatus.status === 'pending') {
+          setTreePhase(TREE_PROGRESS_PHASES.SUBMITTING);
+        }
 
         switch (jobStatus.status) {
           case 'complete':
@@ -1593,6 +1636,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
               console.error("❌ Job completed but no citation tree data found");
               console.error("❌ Result structure:", jobStatus.result);
             }
+            setTreeProgress(100);
+            setTreePhase(TREE_PROGRESS_PHASES.COMPLETE);
             setIsLoadingTree(false);
             return; // Stop polling
 
@@ -1600,67 +1645,48 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
             // Job failed
             console.error("❌ Citation tree job failed:", jobStatus.error || jobStatus.message);
             setIsLoadingTree(false);
+            setTreeProgress(0);
+            setTreePhase(TREE_PROGRESS_PHASES.STARTING);
             return; // Stop polling
 
           case 'pending':
           case 'processing':
-            // Job still in progress, continue polling
-            if (pollCount >= maxPolls && !isInExtraPolls) {
-              // SOFT TIMEOUT: Give it breathing room to finish
-              console.log('⚠️ Max polls reached, giving 5 extra chances to complete...');
-              isInExtraPolls = true;
-              pollCount = 0; // Reset counter for extra polls
-              
-              // Schedule next poll immediately
-              pollingTimeoutRef.current = setTimeout(poll, pollInterval);
-              return;
-            }
-            
-            if (isInExtraPolls && pollCount >= 5) {
-              // Only now give up after extra polls
-              console.log('❌ Giving up after 5 extra polls');
+            // Keep polling while backend is progressing; stop only on real stall or hard cap.
+            if (Date.now() - startedAt > maxPollingMs) {
+              console.error(`❌ Citation tree polling exceeded ${Math.round(maxPollingMs / 60000)} minutes`);
               setIsLoadingTree(false);
+              setTreeProgress(0);
+              setTreePhase(TREE_PROGRESS_PHASES.STARTING);
               return;
             }
-            
+            if (Date.now() - lastProgressAt > maxStallMs) {
+              console.error(`❌ Citation tree polling stalled for ${Math.round(maxStallMs / 60000)} minutes with no progress`);
+              setIsLoadingTree(false);
+              setTreeProgress(0);
+              setTreePhase(TREE_PROGRESS_PHASES.STARTING);
+              return;
+            }
             // Schedule next poll
             pollingTimeoutRef.current = setTimeout(poll, pollInterval);
             break;
 
           default:
             console.warn(`⚠️ Unknown job status: ${jobStatus.status}`);
-            if (pollCount >= maxPolls && !isInExtraPolls) {
-              // Same soft timeout logic for unknown status
-              console.log('⚠️ Max polls reached for unknown status, giving 5 extra chances...');
-              isInExtraPolls = true;
-              pollCount = 0;
-              pollingTimeoutRef.current = setTimeout(poll, pollInterval);
-              return;
-            }
-            
-            if (isInExtraPolls && pollCount >= 5) {
+            if (Date.now() - startedAt > maxPollingMs) {
               setIsLoadingTree(false);
+              setTreeProgress(0);
+              setTreePhase(TREE_PROGRESS_PHASES.STARTING);
               return;
             }
-            
             pollingTimeoutRef.current = setTimeout(poll, pollInterval);
         }
       } catch (error) {
         console.error(`❌ Error polling citation job ${jobId}:`, error);
-        pollCount++;
-        
-        if (pollCount >= maxPolls && !isInExtraPolls) {
-          // Soft timeout for errors too
-          console.log('⚠️ Max polls reached with errors, giving 5 extra chances...');
-          isInExtraPolls = true;
-          pollCount = 0;
-          pollingTimeoutRef.current = setTimeout(poll, pollInterval);
-          return;
-        }
-        
-        if (isInExtraPolls && pollCount >= 5) {
-          console.error("❌ Giving up after 5 extra polls with errors");
+        if (Date.now() - startedAt > maxPollingMs) {
+          console.error(`❌ Citation tree polling exceeded ${Math.round(maxPollingMs / 60000)} minutes after errors`);
           setIsLoadingTree(false);
+          setTreeProgress(0);
+          setTreePhase(TREE_PROGRESS_PHASES.STARTING);
           return;
         }
         
@@ -2063,27 +2089,31 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                   )}
                 </button>
 
-                {/* Build Tree Button (hidden when citation tree disabled) */}
+                {/* Visualize Paper Button (hidden when citation tree disabled) */}
                 {!CITATION_TREE_HIDDEN && (
                 <button
                   onClick={citationTreeData ? handleShowTree : handleBuildTree}
                   disabled={isLoadingTree}
-                  className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-colors flex items-center gap-2 ${
+                  className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-all duration-200 flex items-center gap-2 ${
+                    isLoadingTree ? 'min-w-[220px]' : ''
+                  } ${
                     isLoadingTree ? 'opacity-75 cursor-not-allowed' : ''
                   }`}
                 >
                   {isLoadingTree ? (
                     <>
                       <div className="animate-spin h-4 w-4 border-2 border-black border-t-transparent rounded-full" />
-                      Building...
+                      <span className="truncate max-w-[132px]">
+                        {Math.max(0, Math.min(100, treeProgress))}% {treePhase || TREE_PROGRESS_PHASES.PROCESSING}
+                      </span>
                     </>
                   ) : citationTreeData ? (
                     <>
                       <SearchIcon className="h-4 w-4" />
-                      <span>Show Tree</span>
+                      <span>Visualize paper</span>
                     </>
                   ) : (
-                    'Build Tree'
+                    'Visualize paper'
                   )}
                 </button>
                 )}
