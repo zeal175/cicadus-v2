@@ -13,7 +13,7 @@ function getProPriceLine(currency) {
     return (
       (typeof process !== "undefined" &&
         process.env.NEXT_PUBLIC_PRO_PRICE_LINE_INR) ||
-      "₹599"
+      "₹199"
     )
   }
   return (
