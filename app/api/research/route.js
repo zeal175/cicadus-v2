@@ -25,13 +25,19 @@ export async function POST(request) {
         // Use the citation jobs system for async research processing
         const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
         const cookieHeader = request.headers.get('cookie') || '';
+        const tz =
+          request.headers.get('x-timezone') ||
+          request.headers.get('cf-timezone') ||
+          request.headers.get('CF-Timezone') ||
+          '';
         
         const jobResponse = await fetch(`${baseUrl}/api/citation-jobs`, {
           method: 'POST',
           headers: { 
             'Content-Type': 'application/json',
             'X-Internal-Request': 'true',
-            'Cookie': cookieHeader
+            'Cookie': cookieHeader,
+            ...(tz ? { 'x-timezone': tz } : {}),
           },
           body: JSON.stringify({
             jobType: 'research',

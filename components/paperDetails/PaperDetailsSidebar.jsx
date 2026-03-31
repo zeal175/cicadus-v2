@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
@@ -692,7 +693,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
   }
 
   return (
-    <div className="absolute top-4 left-4 z-30 w-[480px] max-h-[min(100vh-2rem,calc(100%-2rem))] flex flex-col min-h-0 bg-[#2a2a2a]/80 backdrop-blur-sm text-white shadow-2xl rounded-xl border border-gray-700/50">
+    <div className="absolute left-4 top-4 bottom-4 z-30 flex w-[min(480px,calc(100%-2rem))] min-h-0 flex-col overflow-hidden bg-[#2a2a2a]/80 text-white shadow-2xl backdrop-blur-sm rounded-xl border border-gray-700/50">
       <div className="p-6 border-b border-gray-700/50 relative shrink-0">
         {/* Side Bookmark-style Open Button */}
         <Button
@@ -719,7 +720,7 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
         </button>
       </div>
 
-      <ScrollArea className="flex-1 min-h-0 overflow-y-auto pr-1">
+      <ScrollArea className="flex-1 min-h-0 min-w-0 overflow-y-auto pr-1">
         <div className="p-6 space-y-4 pb-8">
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
@@ -940,6 +941,17 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
           </div>
         </div>
       </ScrollArea>
+
+      <div className="shrink-0 border-t border-gray-700/50 px-6 py-3 bg-[#252525]/90">
+        <Link
+          href="/pricing"
+          className="flex items-center justify-center gap-2 text-sm text-gray-300 hover:text-lime-300 transition-colors"
+        >
+          <span className="font-medium">Pricing plans</span>
+          <span className="text-gray-500">·</span>
+          <span className="text-gray-400">Free &amp; Pro</span>
+        </Link>
+      </div>
     </div>
   )
 } 

@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Upload, FileText, X, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { mergeCitationTreeWithJobResult } from "@/lib/citationTreePayload.js"
+import { getBrowserTimeZoneHeader } from "@/lib/billing/clientTimezone"
 
 // Progress phase messages - easily customizable
 const PROGRESS_PHASES = {
@@ -214,6 +215,7 @@ export default function PDFUpload({ onTreeGenerated, className, onClose }) {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              ...getBrowserTimeZoneHeader(),
             },
             body: JSON.stringify({
               jobType: 'citation_tree',

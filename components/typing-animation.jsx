@@ -284,14 +284,11 @@ export const TypingAnimation = ({
           
           {/* Sleek generating UI content */}
           <div className="text-left space-y-2.5 relative z-10">
-            {/* Sleek title */}
+            {/* Sleek title: "% + stage" */}
             <div className="flex items-center justify-between">
               <h3 className="text-base font-medium text-white/95 transition-all duration-500 ease-out">
-                Researching
+                {progressPercentage}% {progressMessage || "Researching"}
               </h3>
-              <div className="text-xs text-[#E3FFA3]/70 font-mono">
-                {progressPercentage}%
-              </div>
             </div>
             
             {/* Sleek progress bar */}

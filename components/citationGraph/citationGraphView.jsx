@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home, X, ChevronDown, FileText, List, Bookmark, BookOpen } from "lucide-react"
+import { RefreshCw, X, ChevronDown, FileText, List, Bookmark, BookOpen } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import PdfViewerWrapper from '@/components/pdfViewer/PdfViewerWrapper'
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
@@ -229,9 +229,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [refreshKey, setRefreshKey] = useState(0)
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
-  const [isFullScreen, setIsFullScreen] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [position, setPosition] = useState({ x: 0, y: 0 })
   const [showReferenceList, setShowReferenceList] = useState(false)
   const [expandedReferences, setExpandedReferences] = useState(new Set())
   const [expandedCallouts, setExpandedCallouts] = useState(new Set())
@@ -500,7 +497,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   useEffect(() => {
     const timer = setTimeout(() => drawDotPattern(), 50);
     return () => clearTimeout(timer);
-  }, [graphWidth, graphHeight, isFullScreen]);
+  }, [graphWidth, graphHeight]);
 
   useEffect(() => {
     if (!citationId) return
@@ -1366,50 +1363,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       }))
   }, [data])
 
-  const toggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      if (containerRef.current.requestFullscreen) {
-        containerRef.current.requestFullscreen().catch(err => {
-          console.error(`Error attempting to enable fullscreen: ${err.message}`)
-        })
-      }
-    } else {
-      if (document.exitFullscreen) document.exitFullscreen()
-    }
-  }
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const isFullScreenNow = !!document.fullscreenElement;
-      setIsFullScreen(isFullScreenNow);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (containerRef.current) {
-            const rect = containerRef.current.getBoundingClientRect();
-            setGraphWidth(rect.width);
-            setGraphHeight(rect.height);
-            drawDotPattern();
-          }
-        });
-      });
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-  }, []);
-
-  const handleZoom = (delta) => {
-    setZoom(prev => {
-      const newZoom = prev + delta;
-      return Math.min(Math.max(0.5, newZoom), 2);
-    });
-  };
-
-  const handleReset = () => {
-    setZoom(1);
-    setPosition({ x: 0, y: 0 });
-    drawDotPattern();
-  };
-
   // Handle saving paper
   const handleSavePaper = useCallback(async () => {
     if (!data || savingPaper) return;
@@ -1510,142 +1463,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }, [showPDFViewer, pdfStorageUrl, logToTerminal]);
 
-  // Test function to set a PDF URL for testing
-  const setTestPDFUrl = useCallback(async () => {
-    // Check if pdfStorageUrl is empty or not
-    if (!pdfStorageUrl || pdfStorageUrl.trim() === '') {
-      console.log('❌ [PDF VIEWER] PDF storage URL is empty, cannot set test URL');
-      setPdfStorageUrl(null);
-      
-      // Log to server terminal
-      try {
-        await fetch('/api/debug/pdf-viewer', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'PDF_URL_EMPTY',
-            pdfStorageUrl: null,
-            message: 'PDF storage URL is empty - cannot set test URL'
-          })
-        });
-      } catch (error) {
-        console.error('Failed to log debug info:', error);
-      }
-      return;
-    }
-    
-    // PDF storage URL is not empty, use it
-    setPdfStorageUrl(pdfStorageUrl);
-    console.log('🧪 [PDF VIEWER] PDF URL set for testing:', pdfStorageUrl);
-    console.log('✅ [PDF VIEWER] PDF viewer toggle should now be visible!');
-    
-    // Log to server terminal
-    try {
-      await fetch('/api/debug/pdf-viewer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'PDF_URL_SET',
-          pdfStorageUrl: pdfStorageUrl,
-          message: 'PDF URL set - PDF viewer toggle should be visible',
-          isActualUrl: true
-        })
-      });
-    } catch (error) {
-      console.error('Failed to log debug info:', error);
-    }
-  }, [pdfStorageUrl]);
-
-  // Function to manually check PDF storage URL for a specific jobId
-  const checkPDFStorageUrl = useCallback(async (jobId) => {
-    if (!jobId) {
-      console.log('❌ [PDF VIEWER] No jobId provided for manual check');
-      return;
-    }
-    
-    try {
-      console.log('🔍 [PDF VIEWER] Manually checking PDF storage URL for jobId:', jobId);
-      
-      // Log to server terminal
-      try {
-        await fetch('/api/debug/pdf-viewer', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'MANUAL_PDF_CHECK_START',
-            jobId: jobId,
-            message: 'Starting manual PDF storage URL check'
-          })
-        });
-      } catch (logError) {
-        console.error('Failed to log debug info:', logError);
-      }
-      
-      const response = await fetch(`/api/citation-jobs/status/${jobId}`);
-      if (response.ok) {
-        const result = await response.json();
-        console.log('🔍 [PDF VIEWER] Manual check response:', {
-          jobId: result.jobId,
-          jobType: result.jobType,
-          status: result.status,
-          hasPdfStorageUrl: !!result.pdfStorageUrl,
-          pdfStorageUrl: result.pdfStorageUrl
-        });
-        
-        // Only process PDF storage URLs for citation_tree jobs
-        if (result.jobType !== 'citation_tree') {
-          console.log('❌ [PDF VIEWER] Manual check skipped - not a citation_tree job:', result.jobType);
-          return;
-        }
-        
-        if (result.pdfStorageUrl && result.pdfStorageUrl !== null && result.pdfStorageUrl !== '') {
-          setPdfStorageUrl(result.pdfStorageUrl);
-          console.log('🎯 [PDF VIEWER] PDF STORAGE URL FOUND - Job UUID:', jobId, '| URL:', result.pdfStorageUrl);
-          console.log('✅ [PDF VIEWER] PDF viewer toggle should now be visible!');
-          
-          // Log success to server terminal
-          try {
-            await fetch('/api/debug/pdf-viewer', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'PDF_STORAGE_URL_FOUND',
-                jobId: jobId,
-                pdfStorageUrl: result.pdfStorageUrl,
-                message: 'PDF storage URL found - PDF viewer toggle should be visible'
-              })
-            });
-          } catch (logError) {
-            console.error('Failed to log debug info:', logError);
-          }
-        } else {
-          console.log('❌ [PDF VIEWER] NO PDF STORAGE URL FOUND - Job UUID:', jobId);
-          console.log('❌ [PDF VIEWER] PDF viewer toggle will NOT be visible');
-          setPdfStorageUrl(null);
-          
-          // Log failure to server terminal
-          try {
-            await fetch('/api/debug/pdf-viewer', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'PDF_STORAGE_URL_NOT_FOUND',
-                jobId: jobId,
-                message: 'No PDF storage URL found - PDF viewer toggle will NOT be visible'
-              })
-            });
-          } catch (logError) {
-            console.error('Failed to log debug info:', logError);
-          }
-        }
-      } else {
-        console.error('❌ [PDF VIEWER] Manual check failed:', response.status, response.statusText);
-      }
-    } catch (error) {
-      console.error('❌ [PDF VIEWER] Error checking PDF storage URL:', error);
-    }
-  }, []);
-
   // Disable virtual scrolling for now due to overlap issues
   const shouldUseVirtualScrolling = false;
 
@@ -1693,13 +1510,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           margin-bottom: 0;
         }
       `}</style>
-    <div 
-      className={`flex relative ${
-        isFullScreen 
-          ? 'fixed inset-0 w-screen h-screen z-50' 
-          : 'h-full w-full'
-      } bg-[#1e1e1e]`}
-    >
+    <div className="relative flex h-full w-full bg-[#1e1e1e]">
       <div className="flex-1 h-full relative" ref={containerRef}>
         <canvas 
           ref={canvasRef} 
@@ -1710,29 +1521,6 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
             {data?.title || "Untitled"}
           </div>
-          
-          {/* Debug info for PDF storage URL */}
-          {process.env.NODE_ENV === 'development' && (
-            <div className="mt-2 bg-[#2a2a2a] rounded-lg px-4 py-2 text-white text-xs shadow-lg">
-              <div>PDF Storage URL: {pdfStorageUrl ? '✅ Found' : '❌ Not found'}</div>
-              <div>Job ID: {data?.jobId || citationId || 'None'}</div>
-              {pdfStorageUrl && <div className="text-green-400">URL: {pdfStorageUrl.substring(0, 50)}...</div>}
-              <div className="mt-2 flex gap-2">
-                <button 
-                  onClick={setTestPDFUrl}
-                  className="px-2 py-1 bg-blue-500 text-white rounded text-xs hover:bg-blue-600"
-                >
-                  Test PDF URL
-                </button>
-                <button 
-                  onClick={() => checkPDFStorageUrl(data?.jobId || citationId)}
-                  className="px-2 py-1 bg-green-500 text-white rounded text-xs hover:bg-green-600"
-                >
-                  Check Job PDF
-                </button>
-              </div>
-            </div>
-          )}
           
           {/* Paper Review Section - Commented out for now */}
           {false && (paperReview || reviewLoading) && (
@@ -1797,48 +1585,22 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </div>
           )} */}
           
-          <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
-            <button 
-              onClick={() => handleZoom(-0.1)}
-              className="p-2 text-white hover:bg-[#404040] rounded-l-lg transition-colors"
+          <div className="flex items-center gap-2 rounded-lg bg-[#2a2a2a] shadow-lg">
+            <button
+              onClick={handleRefresh}
+              className="rounded-l-lg p-2 text-white transition-colors hover:bg-[#404040]"
+              title="Refresh"
             >
-              <ZoomOut className="h-5 w-5" />
-            </button>
-            <span className="text-sm text-white px-2">{Math.round(zoom * 100)}%</span>
-            <button 
-              onClick={() => handleZoom(0.1)}
-              className="p-2 text-white hover:bg-[#404040] transition-colors"
-            >
-              <ZoomIn className="h-5 w-5" />
-            </button>
-            <button onClick={handleRefresh} className="p-2 text-white hover:bg-[#404040] transition-colors">
               <RefreshCw className="h-5 w-5" />
             </button>
-            <button onClick={toggleFullScreen} className="p-2 text-white hover:bg-[#404040] transition-colors">
-              {isFullScreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
-            </button>
-            <button 
-              onClick={onClose || (backButton?.onClick)} 
-              className="p-2 text-white hover:bg-[#404040] rounded-r-lg transition-colors"
+            <button
+              onClick={onClose || backButton?.onClick}
+              className="rounded-r-lg p-2 text-white transition-colors hover:bg-[#404040]"
+              title="Close"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
-          
-          {/* Reference List Toggle Button */}
-          {data && data.children && data.children.length > 0 && (
-            <div className="bg-[#2a2a2a] rounded-lg flex items-center shadow-lg">
-              <button 
-                onClick={toggleReferenceList}
-                className={`p-2 text-white hover:bg-[#404040] rounded-lg transition-colors ${
-                  showReferenceList ? 'bg-[#7AB627] hover:bg-[#6BA622]' : ''
-                }`}
-                title="Toggle Reference List"
-              >
-                <List className="h-5 w-5" />
-              </button>
-            </div>
-          )}
         </div>
         <div className="relative flex-1 z-10 w-full h-full">
           {showPDFViewer && pdfStorageUrl ? (
@@ -1928,48 +1690,36 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         </div>
         <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
           <Dock>
-            <DockIcon onClick={() => handleZoom(-0.1)}><ZoomOut className="w-5 h-5 text-white/80" /></DockIcon>
-            <DockIcon onClick={() => handleZoom(0.1)}><ZoomIn className="w-5 h-5 text-white/80" /></DockIcon>
-            <DockIcon onClick={handleReset}><Home className="w-5 h-5 text-white/80" /></DockIcon>
-            <DockIcon onClick={handleRefresh}><RefreshCw className="w-5 h-5 text-white/80" /></DockIcon>
+            <DockIcon onClick={handleRefresh} title="Refresh">
+              <RefreshCw className="h-5 w-5 text-white/80" />
+            </DockIcon>
             {data && data.children && data.children.length > 0 && (
-              <DockIcon 
+              <DockIcon
                 onClick={toggleReferenceList}
-                className={showReferenceList ? 'bg-[#7AB627]/20' : ''}
+                className={showReferenceList ? "bg-[#7AB627]/20" : ""}
+                title="Toggle Reference List"
               >
-                <List className="w-5 h-5 text-white/80" />
+                <List className="h-5 w-5 text-white/80" />
               </DockIcon>
             )}
-            <DockIcon 
+            <DockIcon
               onClick={handleSavePaper}
-              className={savedPapers.has(data?.id) ? 'bg-[#7AB627]/20' : ''}
-              title={savingPaper ? 'Saving...' : savedPapers.has(data?.id) ? 'Paper Saved' : 'Save Paper'}
+              className={savedPapers.has(data?.id) ? "bg-[#7AB627]/20" : ""}
+              title={savingPaper ? "Saving..." : savedPapers.has(data?.id) ? "Paper Saved" : "Save Paper"}
               disabled={savingPaper}
             >
               {savingPaper ? (
-                <CircularProgress className="w-5 h-5 text-white/80" />
+                <CircularProgress className="h-5 w-5 text-white/80" />
               ) : (
-                <Bookmark className={`w-5 h-5 ${savedPapers.has(data?.id) ? 'text-[#7AB627]' : 'text-white/80'}`} />
+                <Bookmark className={`h-5 w-5 ${savedPapers.has(data?.id) ? "text-[#7AB627]" : "text-white/80"}`} />
               )}
             </DockIcon>
-            {/* PDF Viewer Toggle - Temporarily hidden while feature is in development */}
-            {/* {pdfStorageUrl && (
-              <DockIcon 
-                onClick={handlePDFViewerToggle}
-                className={showPDFViewer ? 'bg-[#7AB627]/20' : ''}
-                title="PDF Viewer"
-              >
-                <BookOpen className="w-5 h-5 text-white/80" />
-              </DockIcon>
-            )} */}
-            <DockIcon onClick={toggleFullScreen}>{isFullScreen ? <Minimize2 className="w-5 h-5 text-white/80" /> : <Maximize2 className="w-5 h-5 text-white/80" />}</DockIcon>
-            <DockIcon onClick={onClose || (backButton?.onClick)}><X className="w-5 h-5 text-white/80" /></DockIcon>
           </Dock>
         </div>
       </div>
       {/* Reference List Sidebar */}
       {showReferenceList && (
-        <div className="absolute top-4 left-4 z-30 w-[420px] max-h-[calc(100%-2rem)] bg-[#2a2a2a]/90 backdrop-blur-md text-white flex flex-col shadow-2xl rounded-xl border border-gray-700/30">
+        <div className="absolute top-16 right-4 z-30 flex max-h-[calc(100%-4.5rem)] w-[min(420px,calc(100%-2rem))] flex-col rounded-xl border border-gray-700/30 bg-[#2a2a2a]/90 text-white shadow-2xl backdrop-blur-md">
           <div className="p-4 border-b border-gray-700/30 relative">
             <h2 className="text-lg font-medium pr-8 text-white">References</h2>
             <p className="text-xs text-white/60 mt-1">

@@ -1,5 +1,17 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/authGuard";
+import { consumeGenerationCredit } from "@/lib/billing/billingCore.js";
+import {
+  nextRequestToBillingReq,
+  attachBearerFromCookieSession,
+  createBillingRes,
+  applyBillingCookiesToNextResponse,
+} from "@/lib/billing/requestAdapter.js";
+
+export const runtime = "nodejs";
+
+/** Research / citation tree / PDF jobs consume one generation credit (see billingCore.consumeGenerationCredit). */
+const BILLABLE_JOB_TYPES = new Set(["research", "citation_tree", "pdfUpload"]);
 
 export async function POST(request) {
   try {
@@ -87,6 +99,38 @@ export async function POST(request) {
         message: `Job already exists with status: ${existingJob.status}`,
         isExisting: true
       });
+    }
+
+    if (BILLABLE_JOB_TYPES.has(jobType)) {
+      const billingRes = createBillingRes();
+      const billingReq = await attachBearerFromCookieSession(nextRequestToBillingReq(request));
+      const usageKind =
+        jobType === "research"
+          ? "research"
+          : jobType === "citation_tree" || jobType === "pdfUpload"
+            ? "citation_tree"
+            : null;
+      try {
+        const { decision } = await consumeGenerationCredit(billingReq, billingRes, 1, usageKind);
+        if (!decision.allowed) {
+          const res = NextResponse.json(
+            {
+              error: "Generation limit reached. Upgrade or try again after reset.",
+              resetAt: decision.resetAt ?? null,
+              resetAtLocal: decision.resetAtLocal ?? null,
+            },
+            { status: 403 }
+          );
+          applyBillingCookiesToNextResponse(res, billingRes);
+          return res;
+        }
+      } catch (billErr) {
+        console.error("citation-jobs billing check:", billErr);
+        return NextResponse.json(
+          { error: billErr?.message || "Billing check failed" },
+          { status: 503 }
+        );
+      }
     }
 
     // Create new job

@@ -12,6 +12,48 @@ import { resolvePaperPdf } from "@/lib/paper_search/pdfResolver";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
+/** Exclusion-reason calls are many per job; use Flash by default to avoid 503 from hammering Pro. Override with GEMINI_EXCLUSION_MODEL. */
+const GEMINI_EXCLUSION_MODEL =
+  process.env.GEMINI_EXCLUSION_MODEL || "gemini-2.0-flash";
+/** Max parallel exclusion LLM calls (default 4). */
+const EXCLUSION_LLM_CONCURRENCY = Math.max(
+  1,
+  Math.min(12, Number.parseInt(process.env.GEMINI_EXCLUSION_CONCURRENCY || "4", 10) || 4)
+);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Retry transient Gemini failures (503 high demand, 429, overload).
+ * @param {() => Promise<import("@google/generative-ai").GenerateContentResult>} fn
+ */
+async function withGeminiRetry(fn, { maxAttempts = 4, baseDelayMs = 600 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      const msg = String(e?.message || e || "");
+      const retryable = /503|429|UNAVAILABLE|overloaded|high demand|Resource exhausted|try again later/i.test(
+        msg
+      );
+      if (!retryable || attempt === maxAttempts - 1) throw e;
+      const delay = baseDelayMs * 2 ** attempt + Math.random() * 250;
+      await sleep(delay);
+    }
+  }
+  throw lastErr;
+}
+
+function chunkArray(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
 // Helper function to check if job is cancelled
 async function isJobCancelled(jobId) {
   try {
@@ -552,7 +594,7 @@ async function processResearchJobInBackground(jobId, title) {
     // Get top relevant papers (direct connections with high scores)
     const topRelevantPapers = sortedPapers
       .filter(p => p.networkRelevance.connectionDistance === 1 && p.valueScore > 50)
-      .slice(0, 10); // Top 10 most relevant papers
+      .slice(0, 3); // Match discoverPapersFromCitationNetworks seed cap (fewer API + LLM calls)
     
     if (topRelevantPapers.length > 0) {
       console.log(`🔍 Analyzing citation networks of ${topRelevantPapers.length} top relevant papers...`);
@@ -879,14 +921,74 @@ async function processResearchJobInBackground(jobId, title) {
       })
     );
 
+    // Tier A: persist partial result_json while status stays processing so the UI can show essentials
+    // before exclusion reasons, reading reasons, action items, and full summary (slow steps).
+    try {
+      const totalPapers = deduplicatedPapers.length;
+      const partialResult = {
+        essentialPapers: papersWithExcerpts,
+        additionalPapers: [],
+        query: title,
+        processingTime: Date.now() - startTime,
+        completedAt: null,
+        searchMetadata,
+        summary: {
+          title: `Your ${papersWithExcerpts.length} essential papers (preliminary)`,
+          declaration:
+            'Core papers are ready with excerpts where available. We are still adding reading notes, the full paper list with exclusions, and the complete summary.',
+          authority: 'Start with these papers while we finish the rest.',
+          essentialCount: papersWithExcerpts.length,
+          additionalCount: 0,
+          totalPapers,
+          keyTerms: intentSignature.keyTerms || []
+        },
+        intentSignature: {
+          keyTerms: intentSignature.keyTerms,
+          intentType: intentSignature.intentType
+        },
+        metadata: {
+          paperCount: totalPapers,
+          sources: [...new Set(deduplicatedPapers.map((p) => p.source || (p.isArxiv ? 'arxiv' : 'other')))],
+          searchType: searchMetadata.searchType,
+          essentialCount: papersWithExcerpts.length,
+          additionalCount: 0,
+          isPartial: true,
+          ...(searchMetadata.insights && { insights: searchMetadata.insights })
+        }
+      };
+      const sanitizedPartial = sanitizeUnicodeForJSON(partialResult);
+      const { error: partialErr } = await supabaseAdmin
+        .from('citation_jobs')
+        .update({
+          result_json: sanitizedPartial,
+          progress: 91,
+          progress_message: 'Core papers ready — finishing reading notes and full list…',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', jobId)
+        .eq('status', 'processing');
+
+      if (partialErr) {
+        console.warn(`⚠️ Failed to save partial research snapshot for ${jobId}:`, partialErr.message);
+      } else {
+        console.log(`📤 Partial research snapshot saved for job ${jobId}`);
+      }
+    } catch (e) {
+      console.warn(`⚠️ Partial research snapshot error for ${jobId}:`, e?.message || e);
+    }
+
     // REVAMPED: Process additional papers with basic info and generate exclusion reasons
     // Ensure all papers have relevanceScore for UI display (0-1 range for percentage display)
     await updateJobProgress(jobId, 94, 'Generating exclusion reasons for additional papers...');
     
-    console.log(`📋 Generating exclusion reasons for ${additionalPapers.length} additional papers...`);
-    
-    const additionalPapersProcessed = await Promise.all(
-      additionalPapers.map(async (paper) => {
+    console.log(
+      `📋 Generating exclusion reasons for ${additionalPapers.length} additional papers (model=${GEMINI_EXCLUSION_MODEL}, concurrency=${EXCLUSION_LLM_CONCURRENCY})...`
+    );
+
+    const exclusionGenAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const exclusionModel = exclusionGenAI.getGenerativeModel({ model: GEMINI_EXCLUSION_MODEL });
+
+    const processAdditionalPaperForExclusion = async (paper) => {
         // Calculate relevance score properly - use existing normalized score if available
         let relevanceScore = paper.relevanceScore;
         
@@ -919,8 +1021,6 @@ async function processResearchJobInBackground(jobId, title) {
         let exclusionDimension = null;
         let exclusionUsefulFor = null;
         try {
-          const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-          const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
           const essentialTitles = essentialPapers.slice(0, 6).map(p => `"${p.title}"`).join(', ');
           const exclusionPrompt = `You must explain why this paper was NOT selected as essential using exactly ONE dimension from this list, plus one short "useful for instead" phrase.
 
@@ -949,7 +1049,9 @@ TASK:
 
 Respond with valid JSON only, no markdown or extra text:
 { "dimension": "<exactly one dimension from the list>", "usefulFor": "<short phrase under 10 words>" }`;
-          const exclusionResult = await model.generateContent(exclusionPrompt);
+          const exclusionResult = await withGeminiRetry(() =>
+            exclusionModel.generateContent(exclusionPrompt)
+          );
           const exclusionText = exclusionResult.response.text().trim().replace(/^```json?\s*|\s*```$/g, '').trim();
           const parsed = JSON.parse(exclusionText);
           const dim = (parsed.dimension || '').toLowerCase().trim();
@@ -973,8 +1075,13 @@ Respond with valid JSON only, no markdown or extra text:
           exclusionDimension,
           exclusionUsefulFor
         };
-      })
-    );
+    };
+
+    const additionalPapersProcessed = [];
+    for (const batch of chunkArray(additionalPapers, EXCLUSION_LLM_CONCURRENCY)) {
+      const batchResults = await Promise.all(batch.map((p) => processAdditionalPaperForExclusion(p)));
+      additionalPapersProcessed.push(...batchResults);
+    }
     
     console.log(`✅ Exclusion reasons generated for additional papers`);
 

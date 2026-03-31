@@ -4318,7 +4318,68 @@ export async function buildCitationTreeFromContent(paperInput) {
       if (arxivId) {
         console.log(`✅ Found arXiv ID from search: ${arxivId}`);
       } else {
-        throw new Error(`Could not find an arXiv ID for "${paperInput}". Please provide a paper title that exists on arXiv or include the arXiv ID directly (format: YYYY.NNNNN).`);
+        console.warn(
+          `⚠️ Could not resolve arXiv ID for "${paperInput}". Falling back to Semantic Scholar citation graph (no arXiv required).`
+        );
+
+        try {
+          const { SemanticCitationsByTitle } = await import('@/lib/paper_search/semanticCitations.js');
+          const refs = await SemanticCitationsByTitle(paperInput, {
+            fields: 'paperId,title,abstract,authors,year,url,doi,venue,citationCount',
+          });
+
+          const children = (refs || [])
+            .map((ref) => ref?.citedPaper || ref?.paper || ref)
+            .filter(Boolean)
+            .slice(0, 50)
+            .map((p, idx) => ({
+              id: p.paperId || p.doi || p.arxivId || p.id || `ref_${idx}_${Date.now()}`,
+              title: p.title || 'Untitled reference',
+              authors: Array.isArray(p.authors)
+                ? p.authors.map((a) => a?.name || a).filter(Boolean).join(', ')
+                : p.authors || '',
+              year: p.year || null,
+              abstract: p.abstract || '',
+              venue: p.venue || null,
+              doi: p.doi || null,
+              arxivId: p.arxivId || null,
+              url: p.url || (p.arxivId ? `https://arxiv.org/abs/${p.arxivId}` : null),
+              citations: '[]',
+              relationship: { type: 'reference', confidence: 0.6 },
+              children: [],
+            }));
+
+          return {
+            id: `s2_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+            title: paperInput,
+            arxivId: null,
+            url: null,
+            pdfUrl: null,
+            doi: null,
+            venue: null,
+            links: null,
+            children,
+            recommendation: null,
+            generatedAt: new Date().toISOString(),
+            type: 'citation_tree',
+            authors: [],
+            abstract: '',
+            year: null,
+            filename: null,
+            uploadType: 'semantic_scholar_fallback',
+            pdfContent: '',
+            metadata: {
+              totalCitations: children.length,
+              extractionMethod: 'semantic_scholar_fallback',
+              arxivResolutionFailed: true,
+            },
+          };
+        } catch (fallbackErr) {
+          console.error('❌ Semantic Scholar fallback failed:', fallbackErr);
+          throw new Error(
+            `Could not find an arXiv ID for "${paperInput}", and fallback lookup failed. Try again later or provide an arXiv ID (YYYY.NNNNN).`
+          );
+        }
       }
     }
     }

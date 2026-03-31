@@ -47,6 +47,16 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 30000, retries = 
   }
 };
 
+/** Preserve client/edge timezone for billing display (`resetAtLocal`) on internal job posts. */
+function forwardBillingTimezoneHeaders(request) {
+  const tz =
+    request.headers.get("x-timezone") ||
+    request.headers.get("cf-timezone") ||
+    request.headers.get("CF-Timezone") ||
+    "";
+  return tz ? { "x-timezone": tz } : {};
+}
+
 // Note: Using centralized getApiBaseUrl from config
 
 export async function POST(request) {
@@ -338,7 +348,8 @@ export async function POST(request) {
           headers: { 
             "Content-Type": "application/json",
             "X-Internal-Request": "true",
-            "Cookie": cookieHeader
+            "Cookie": cookieHeader,
+            ...forwardBillingTimezoneHeaders(request),
           },
           body: JSON.stringify({
             jobType: "citation_tree",
@@ -350,6 +361,16 @@ export async function POST(request) {
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));
           console.error("❌ Citation tree job submission failed:", errBody);
+          if (triggerRes.status === 403) {
+            return NextResponse.json(
+              {
+                error: errBody?.error || "Generation limit reached.",
+                resetAt: errBody?.resetAt ?? null,
+                resetAtLocal: errBody?.resetAtLocal ?? null,
+              },
+              { status: 403 }
+            );
+          }
           return NextResponse.json({
             role: "assistant",
             content: "I'm having trouble processing your citation tree request right now. Please try again in a moment.",
@@ -398,7 +419,8 @@ export async function POST(request) {
           headers: { 
             "Content-Type": "application/json",
             "X-Internal-Request": "true", // Mark as internal request
-            "Cookie": cookieHeader // Forward user's session cookies
+            "Cookie": cookieHeader, // Forward user's session cookies
+            ...forwardBillingTimezoneHeaders(request),
           },
           body: JSON.stringify({
             jobType: "research",
@@ -409,6 +431,16 @@ export async function POST(request) {
         if (!triggerRes.ok) {
           const errBody = await triggerRes.json().catch(() => ({}));
           console.error("❌ Research job submission failed:", errBody);
+          if (triggerRes.status === 403) {
+            return NextResponse.json(
+              {
+                error: errBody?.error || "Generation limit reached.",
+                resetAt: errBody?.resetAt ?? null,
+                resetAtLocal: errBody?.resetAtLocal ?? null,
+              },
+              { status: 403 }
+            );
+          }
           return NextResponse.json({
             role: "assistant",
             content: errBody?.error || "I'm having trouble processing your research request right now.",
@@ -550,7 +582,8 @@ export async function POST(request) {
         headers: { 
           "Content-Type": "application/json",
           "X-Internal-Request": "true", // Mark as internal request
-          "Cookie": cookieHeader // Forward user's session cookies
+          "Cookie": cookieHeader, // Forward user's session cookies
+          ...forwardBillingTimezoneHeaders(request),
         },
         body: JSON.stringify({
           jobType: "chat",

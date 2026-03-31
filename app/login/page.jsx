@@ -19,6 +19,18 @@ export default function LoginPage() {
   const router = useRouter()
 
   useEffect(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search)
+      const redirect = urlParams.get("redirect")
+      if (redirect && redirect.startsWith("/") && !redirect.startsWith("//")) {
+        sessionStorage.setItem("cicadus_after_login", redirect)
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search)
     const urlError = urlParams.get("error")
     if (urlError) {
@@ -38,7 +50,15 @@ export default function LoginPage() {
       setLoading(true)
       const { error } = await signIn({ email, password, rememberMe })
       if (error) throw error
-      router.push("/")
+      let dest = "/"
+      try {
+        const next = sessionStorage.getItem("cicadus_after_login")
+        if (next && next.startsWith("/") && !next.startsWith("//")) dest = next
+        sessionStorage.removeItem("cicadus_after_login")
+      } catch {
+        /* ignore */
+      }
+      router.push(dest)
     } catch (err) {
       setError(err.message)
     } finally {

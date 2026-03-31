@@ -79,6 +79,17 @@ export async function GET(request, { params }) {
           response.progress = 0;
           response.progressMessage = 'Starting research...';
         }
+
+        // Research: expose partial result_json so clients can render essentials before job completes
+        if (
+          job.job_type === 'research' &&
+          job.result_json &&
+          job.result_json.metadata &&
+          job.result_json.metadata.isPartial === true
+        ) {
+          response.partial = true;
+          response.result = job.result_json;
+        }
         break;
         
       case 'complete':

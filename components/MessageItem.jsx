@@ -746,7 +746,7 @@ const ExportSection = ({ jobId, allPapers, summaryData, essentialPapers, onCopyS
   if (!jobId || !allPapers || allPapers.length === 0) return null;
   
   return (
-    <div className="mt-4 mb-4 flex items-center gap-2 flex-wrap">
+    <div className="mt-4 mb-10 flex items-center gap-2 flex-wrap">
       <span className="text-sm text-gray-400 mr-1">Export:</span>
       <button
         onClick={async () => {
@@ -2490,12 +2490,17 @@ const MessageItem = memo(({
           <div className="w-full max-w-2xl mx-auto">
             {/* No border/background: minimal loading UI + chain of thoughts */}
             <div className="text-left space-y-4 relative">
-              {/* Progress row: phase + percentage */}
+              {/* Progress row: "% + stage" (explicit progress text) */}
               <div className="flex items-center justify-between">
                 <span className="text-sm text-white/70 font-medium transition-all duration-500 ease-out">
-                  {queryType === 'research' ? 'Researching' : queryType === 'citation_tree' && !CITATION_TREE_HIDDEN ? 'Building Citation Tree' : 'Processing'}
+                  {progress}%{" "}
+                  {message.progressMessage ||
+                    (queryType === 'research'
+                      ? 'Researching'
+                      : queryType === 'citation_tree' && !CITATION_TREE_HIDDEN
+                        ? 'Building Citation Tree'
+                        : 'Processing')}
                 </span>
-                <span className="text-xs text-[#E3FFA3]/80 font-mono">{progress}%</span>
               </div>
               {/* Progress bar - minimal */}
               <div className="w-full bg-white/5 rounded-full h-1.5 overflow-hidden">

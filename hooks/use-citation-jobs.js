@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { getBrowserTimeZoneHeader } from '@/lib/billing/clientTimezone';
 
 /**
  * Custom hook for managing citation jobs with polling
@@ -27,6 +28,7 @@ export function useCitationJobs({ pollInterval = 2000, autoStart = false } = {})
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...getBrowserTimeZoneHeader(),
         },
         body: JSON.stringify({ 
           jobType: 'research',
@@ -88,6 +90,7 @@ export function useCitationJobs({ pollInterval = 2000, autoStart = false } = {})
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...getBrowserTimeZoneHeader(),
         },
         body: JSON.stringify({ 
           jobType: 'citation_tree',

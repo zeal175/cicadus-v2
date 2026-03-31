@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/lib/chatService";
 import {
@@ -23,7 +24,6 @@ import MessageList from "@/components/MessageList";
 import {
   ArrowUp,
   Square,
-  Search as SearchIcon,
   MoreHorizontal as MoreHorizontalIcon,
   Trash2 as Trash2Icon,
   LogOut as LogOutIcon,
@@ -39,20 +39,29 @@ import {
   FileText,
   Clock,
   Upload,
-  Search,
+  Download,
+  ChevronsUpDown,
+  CircleArrowUp,
+  Info,
+  ChevronRight,
   TrendingUp,
   GitCompare,
   FolderOpen,
-  ChevronDown,
-  ChevronRight,
   Pin,
   PinOff,
   MessageSquare,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { CircularProgress } from "@/components/ui/circular-progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -73,8 +82,12 @@ import ProjectFileUpload from "@/components/ProjectFileUpload";
 import InlineOnboarding from "@/components/InlineOnboarding";
 import ShareDialog from "@/components/ShareDialog";
 import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
+import { readDevBillingMode } from "@/lib/devBillingMode";
+import { getBrowserTimeZoneHeader } from "@/lib/billing/clientTimezone";
 
+/** Project chat page wraps us in flex-1 min-h-0 below a header — must use h-full, not h-screen, or scrolling breaks. */
 export function ChatForm({ projectId: propProjectId = null, conversationId: propConversationId = null }) {
+  const isEmbeddedProjectChat = Boolean(propProjectId && propConversationId);
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [currentConversationId, setCurrentConversationId] = useState(propConversationId);
@@ -82,8 +95,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const prevIsGeneratingRef = useRef(false);
   const [currentMessageId, setCurrentMessageId] = useState(null);
   const [error, setError] = useState(null);
+  const [usageLimitInfo, setUsageLimitInfo] = useState(null);
   const [uploadedFile, setUploadedFile] = useState(null);
   const [fileContent, setFileContent] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -137,7 +152,16 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [userProfile, setUserProfile] = useState(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
-  
+  /** From GET /api/billing/entitlement (live mode only for label). */
+  const [billingEntitlement, setBillingEntitlement] = useState(null);
+  /** Dev UI: see `lib/devBillingMode.js` — "live" uses real entitlement; "free"|"pro" only override sidebar label. */
+  const [devBillingMode, setDevBillingMode] = useState("live");
+  /** Shown on each server 403 generation-limit (dismissible; opens again on next exhaustion). */
+  const [quotaExhaustionModalOpen, setQuotaExhaustionModalOpen] = useState(false);
+
+  const hasActiveResearchJobRef = useRef(false);
+  const prevHasActiveResearchJobRef = useRef(false);
+
   // Use propProjectId if provided, otherwise use selectedProjectId state
   const activeProjectId = propProjectId || selectedProjectId;
 
@@ -161,6 +185,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       setMessages([]);
     }
   }, [propConversationId, propProjectId]);
+
+  useEffect(() => {
+    if (mode === "zen") setMode("research");
+  }, [mode]);
 
   const { user, loading: authLoading, signOut } = useAuth();
 
@@ -242,6 +270,152 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
     
     fetchUserProfile();
   }, [user, authLoading]);
+
+  useEffect(() => {
+    setDevBillingMode(readDevBillingMode());
+  }, []);
+
+  useEffect(() => {
+    if (!user || authLoading) {
+      setBillingEntitlement(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/billing/entitlement", {
+          credentials: "include",
+          headers: { ...getBrowserTimeZoneHeader() },
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled || !data || data.error) return;
+        setBillingEntitlement(data);
+        if (typeof data.freeResearchRemaining === "number" && data.freeResearchRemaining > 0) {
+          setUsageLimitInfo(null);
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    const onBillingUpdated = () => {
+      if (!user || authLoading) return;
+      (async () => {
+        try {
+          const res = await fetch("/api/billing/entitlement", {
+            credentials: "include",
+            headers: { ...getBrowserTimeZoneHeader() },
+          });
+          const data = await res.json().catch(() => null);
+          if (data && !data.error) {
+            setBillingEntitlement(data);
+            if (typeof data.freeResearchRemaining === "number" && data.freeResearchRemaining > 0) {
+              setUsageLimitInfo(null);
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      })();
+    };
+    window.addEventListener("cicadus-billing-updated", onBillingUpdated);
+    return () => window.removeEventListener("cicadus-billing-updated", onBillingUpdated);
+  }, [user, authLoading]);
+
+  // Refresh billing entitlement after a generation finishes so free-tier counts stay accurate
+  useEffect(() => {
+    if (prevIsGeneratingRef.current && !isGenerating && user && !authLoading) {
+      (async () => {
+        try {
+          const res = await fetch("/api/billing/entitlement", {
+            credentials: "include",
+            headers: { ...getBrowserTimeZoneHeader() },
+          });
+          const data = await res.json().catch(() => null);
+          if (data && !data.error) {
+            setBillingEntitlement(data);
+            if (typeof data.freeResearchRemaining === "number" && data.freeResearchRemaining > 0) {
+              setUsageLimitInfo(null);
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      })();
+    }
+    prevIsGeneratingRef.current = isGenerating;
+  }, [isGenerating, user, authLoading]);
+
+  useEffect(() => {
+    if (!usageLimitInfo?.resetAt) {
+      setQuotaExhaustionModalOpen(false);
+    }
+  }, [usageLimitInfo?.resetAt]);
+
+  const isResearchQuotaExhaustedRaw = useMemo(() => {
+    if (mode !== "research") return false;
+    const ent = billingEntitlement;
+    if (!ent || ent.isGuest || ent.subscribed) return false;
+    if (devBillingMode !== "live") return false;
+    const exhaustedFromEnt = (Number(ent.freeResearchRemaining) || 0) <= 0;
+    const exhaustedFromApi = Boolean(usageLimitInfo?.resetAt);
+    return exhaustedFromEnt || exhaustedFromApi;
+  }, [mode, devBillingMode, billingEntitlement, usageLimitInfo?.resetAt]);
+
+  const hasActiveResearchJob = useMemo(() => {
+    const activeFromMessages = messages.some((m) => {
+      if (m.jobType !== "research") return false;
+      const st = m.jobStatus;
+      if (st === "complete" || st === "failed" || st === "cancelled") return false;
+      return true;
+    });
+    if (activeFromMessages) return true;
+    const pendingPlaceholder = messages.some(
+      (m) =>
+        m.isPlaceholder &&
+        m.isThinking &&
+        m.jobType !== "citation_tree" &&
+        m.jobType !== "chat" &&
+        (m.jobType === "research" || m.jobType == null) &&
+        m.jobStatus !== "complete" &&
+        m.jobStatus !== "failed" &&
+        m.jobStatus !== "cancelled"
+    );
+    if (pendingPlaceholder) return true;
+    if (isGenerating && isResearch) return true;
+    return false;
+  }, [messages, isGenerating, isResearch]);
+
+  const researchComposerQuotaLocked = useMemo(
+    () => isResearchQuotaExhaustedRaw && !hasActiveResearchJob,
+    [isResearchQuotaExhaustedRaw, hasActiveResearchJob]
+  );
+
+  useEffect(() => {
+    hasActiveResearchJobRef.current = hasActiveResearchJob;
+  }, [hasActiveResearchJob]);
+
+  useEffect(() => {
+    const prev = prevHasActiveResearchJobRef.current;
+    prevHasActiveResearchJobRef.current = hasActiveResearchJob;
+    if (mode !== "research" || devBillingMode !== "live") return;
+    const ent = billingEntitlement;
+    if (!ent || ent.isGuest || ent.subscribed) return;
+    if (prev && !hasActiveResearchJob && isResearchQuotaExhaustedRaw) {
+      setQuotaExhaustionModalOpen(true);
+    }
+  }, [
+    hasActiveResearchJob,
+    isResearchQuotaExhaustedRaw,
+    mode,
+    devBillingMode,
+    billingEntitlement,
+  ]);
 
   // Check onboarding status
   useEffect(() => {
@@ -1073,6 +1247,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
     const pollUntilComplete = async () => {
       let polls = 0;
+      let partialResearchRendered = false;
       const startTime = Date.now();
       const maxPollTime = 5 * 60 * 1000; // 5 minutes max
       
@@ -1103,6 +1278,37 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           if (!res.ok) throw new Error(`Status HTTP ${res.status}`);
           const job = await res.json();
 
+          if (
+            !partialResearchRendered &&
+            job.status === 'processing' &&
+            job.partial &&
+            job.jobType === 'research' &&
+            job.result?.metadata?.isPartial &&
+            Array.isArray(job.result?.essentialPapers) &&
+            job.result.essentialPapers.length > 0
+          ) {
+            partialResearchRendered = true;
+            const partialMsg = await processResearchResponse(job.result, userQuery, jobId);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === placeholderId
+                  ? {
+                      ...partialMsg,
+                      id: placeholderId,
+                      isThinking: false,
+                      researchPartial: true,
+                      jobStatus: job.status,
+                      jobType: job.jobType,
+                      progress: job.progress,
+                      progressMessage: job.progressMessage,
+                      processingTime: job.processingTimeMs
+                    }
+                  : m
+              )
+            );
+            setIsResearch(true);
+          }
+
           // Update the thinking message with job status for progress tracking
           console.log(`📊 Updating job status: ${job.status}, processingTime: ${job.processingTimeMs}ms, jobType: ${job.jobType}, progress: ${job.progress}% (type: ${typeof job.progress}), progressMessage: ${job.progressMessage}`);
           console.log(`📊 Job result structure:`, {
@@ -1116,12 +1322,22 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
             resultKeys: job.result ? Object.keys(job.result) : []
           });
           
-          // Always ensure thinking state is maintained during polling
-          setMessages(prev => prev.map(m =>
-            m.id === placeholderId
-              ? { ...m, jobStatus: job.status, processingTime: job.processingTimeMs, jobType: job.jobType, progress: job.progress, progressMessage: job.progressMessage, isThinking: true }
-              : m
-          ));
+          // Keep spinner until partial research renders or job finishes; after partial, keep showing content with progress
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === placeholderId
+                ? {
+                    ...m,
+                    jobStatus: job.status,
+                    processingTime: job.processingTimeMs,
+                    jobType: job.jobType,
+                    progress: job.progress,
+                    progressMessage: job.progressMessage,
+                    isThinking: partialResearchRendered ? false : true
+                  }
+                : m
+            )
+          );
           
           // Ensure loading states remain active during polling
           if (job.status !== 'complete' && job.status !== 'error') {
@@ -1330,7 +1546,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
             
             if (finalJob.status === 'complete' && finalJob.jobType === 'research' && (hasNewStructure || hasLegacyStructure)) {
               console.log('📊 Job completed during final check, processing results:', finalJob.result);
-              const finalMsg = await processResearchResponse(finalJob.result, userQuery, data.jobId);
+              const finalMsg = await processResearchResponse(finalJob.result, userQuery, jobId);
               setMessages(prev => prev.map(m => m.id === placeholderId ? { ...finalMsg, isThinking: false } : m));
               setCurrentMessageId(finalMsg.id);
               setIsGenerating(false);
@@ -1776,6 +1992,16 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
+    if (isGenerating) return;
+
+    // Client-side guard: server still enforces 403 (cannot bypass by tampering).
+    if (mode === "research") {
+      if (devBillingMode === "live") {
+        const ent = billingEntitlement;
+        if (ent && !ent.isGuest && !ent.subscribed && (Number(ent.freeResearchRemaining) || 0) <= 0) return;
+      }
+      if (usageLimitInfo?.resetAt) return;
+    }
 
     let conversationId = currentConversationId;
 
@@ -1871,9 +2097,6 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           }
         }
 
-        // Save user message to DB
-        await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
-
         // Route based on selected mode
         let endpoint = "/api/router";
         
@@ -1918,7 +2141,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
         const response = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...getBrowserTimeZoneHeader() },
           body: JSON.stringify(payload),
           signal: controller.signal, // Add abort signal for timeout
         });
@@ -1927,15 +2150,69 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           const errorData = await response.json().catch(() => ({}));
           console.error("❌ API Error:", response.status, errorData);
 
+          if (response.status === 403) {
+            const resetAt =
+              errorData?.resetAt ||
+              errorData?.reset_at ||
+              errorData?.nextResetAt ||
+              billingEntitlement?.freeTierResetsAtUtc ||
+              null;
+            const resetAtLocal =
+              errorData?.resetAtLocal ||
+              errorData?.reset_at_local ||
+              billingEntitlement?.freeTierResetsAtLocal ||
+              null;
+            setMessages((prev) =>
+              prev.filter((m) => m.id !== userMessage.id && m.id !== placeholderId)
+            );
+            setInput(userMessage.content);
+            setIsGenerating(false);
+            setIsLoading(false);
+            clearTimeout(timeout);
+            let citRem = Number(billingEntitlement?.freeCitationTreeRemaining) || 0;
+            let finalResetAt = resetAt;
+            let finalResetLocal = resetAtLocal || null;
+            try {
+              const er = await fetch("/api/billing/entitlement", {
+                credentials: "include",
+                headers: { ...getBrowserTimeZoneHeader() },
+              });
+              const ed = await er.json();
+              if (ed && !ed.error) {
+                setBillingEntitlement(ed);
+                citRem = Number(ed.freeCitationTreeRemaining) || 0;
+                if (ed.freeTierResetsAtUtc) finalResetAt = ed.freeTierResetsAtUtc;
+                if (ed.freeTierResetsAtLocal) finalResetLocal = ed.freeTierResetsAtLocal;
+              }
+            } catch {
+              /* keep last known balance */
+            }
+            setUsageLimitInfo({
+              resetAt: finalResetAt,
+              resetAtLocal: finalResetLocal,
+              citationTreeRemaining: citRem,
+            });
+            if (!hasActiveResearchJobRef.current) {
+              setQuotaExhaustionModalOpen(true);
+            }
+            return;
+          }
+
           // Handle specific error types
           if (response.status === 504) {
             throw new Error("Request timed out. The server is taking too long to respond. Please try a simpler query or try again later.");
           } else if (response.status >= 500) {
             throw new Error("Server error. Please try again in a moment.");
           } else {
-            throw new Error(errorData.message || `Request failed with status ${response.status}`);
+            throw new Error(
+              errorData.error ||
+              errorData.message ||
+              `Request failed with status ${response.status}`
+            );
           }
         }
+
+        await chatService.saveMessage(conversationId, userMessage.content, userMessage.role);
 
         const data = await response.json();
         let assistantMessage;
@@ -1984,19 +2261,61 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
           const pollUntilComplete = async () => {
             let polls = 0;
+            let partialResearchRendered = false;
             while (polls < maxPolls) {
               try {
                 const res = await fetch(`/api/citation-jobs/status/${data.jobId}`);
                 if (!res.ok) throw new Error(`Status HTTP ${res.status}`);
                 const job = await res.json();
 
+                if (
+                  !partialResearchRendered &&
+                  job.status === 'processing' &&
+                  job.partial &&
+                  job.jobType === 'research' &&
+                  job.result?.metadata?.isPartial &&
+                  Array.isArray(job.result?.essentialPapers) &&
+                  job.result.essentialPapers.length > 0
+                ) {
+                  partialResearchRendered = true;
+                  const partialMsg = await processResearchResponse(job.result, userMessage.content, data.jobId);
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === placeholderId
+                        ? {
+                            ...partialMsg,
+                            id: placeholderId,
+                            isThinking: false,
+                            researchPartial: true,
+                            jobStatus: job.status,
+                            jobType: job.jobType,
+                            progress: job.progress,
+                            progressMessage: job.progressMessage,
+                            processingTime: job.processingTimeMs
+                          }
+                        : m
+                    )
+                  );
+                  setIsResearch(true);
+                }
+
                 // Update the thinking message with job status for progress tracking
                 console.log(`📊 Updating job status: ${job.status}, processingTime: ${job.processingTimeMs}ms, jobType: ${job.jobType}, progress: ${job.progress}%, progressMessage: ${job.progressMessage}`);
-                setMessages(prev => prev.map(m =>
-                  m.id === placeholderId
-                    ? { ...m, jobStatus: job.status, processingTime: job.processingTimeMs, jobType: job.jobType, progress: job.progress, progressMessage: job.progressMessage, isThinking: true }
-                    : m
-                ));
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === placeholderId
+                      ? {
+                          ...m,
+                          jobStatus: job.status,
+                          processingTime: job.processingTimeMs,
+                          jobType: job.jobType,
+                          progress: job.progress,
+                          progressMessage: job.progressMessage,
+                          isThinking: partialResearchRendered ? false : true
+                        }
+                      : m
+                  )
+                );
 
           // Set isResearch to true if this is a research job
           console.log(`🔍 Polling job type detection: jobType=${job.jobType}, isResearch=${isResearch}`);
@@ -2896,18 +3215,149 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const displayName = useMemo(() => {
     if (!user) return "Scholar";
 
-    if (user.user_metadata?.full_name) {
-      return user.user_metadata.full_name.split(' ')[0];
-    }
+    const full = user.user_metadata?.full_name?.trim();
+    if (full) return full;
 
     if (user.email) {
-      const namePart = user.email.split('@')[0];
+      const namePart = user.email.split("@")[0];
       const firstName = namePart.split(/[._-]/)[0];
       return firstName.charAt(0).toUpperCase() + firstName.slice(1);
     }
 
     return "Scholar";
   }, [user]);
+
+  /** One-line plan under the name in the sidebar profile row (subscription-aware). */
+  const sidebarPlanLabel = useMemo(() => {
+    const ent = billingEntitlement;
+    if (ent && !ent.isGuest && ent.subscribed) {
+      const tier = String(ent.subscriptionTier || "").toLowerCase();
+      if (tier === "solo") return "Solo plan";
+      if (tier === "pro") return "Pro plan";
+      return "Pro plan";
+    }
+    if (devBillingMode === "free") return "Free plan";
+    if (devBillingMode === "pro") return "Pro plan";
+    return "Free plan";
+  }, [devBillingMode, billingEntitlement]);
+
+  const showSidebarUpgradeDot = useMemo(() => {
+    const ent = billingEntitlement;
+    if (ent && !ent.isGuest && ent.subscribed) return false;
+    return true;
+  }, [billingEntitlement]);
+
+  /** Research mode: show callout + lock submit when free research quota is exhausted (server enforces 403). */
+  const researchQuotaBanner = useMemo(() => {
+    if (mode !== "research") return null;
+    const ent = billingEntitlement;
+    if (!ent || ent.isGuest || ent.subscribed) return null;
+    let exhaustedFromEnt = false;
+    if (devBillingMode === "live" && ent) {
+      exhaustedFromEnt = (Number(ent.freeResearchRemaining) || 0) <= 0;
+    }
+    const exhaustedFromApi = Boolean(usageLimitInfo?.resetAt);
+    if (!exhaustedFromEnt && !exhaustedFromApi) return null;
+    if (hasActiveResearchJob) return null;
+    const resetAt = usageLimitInfo?.resetAt || ent.freeTierResetsAtUtc || null;
+    const resetAtLocal =
+      usageLimitInfo?.resetAtLocal || ent.freeTierResetsAtLocal || null;
+    const ct =
+      usageLimitInfo?.citationTreeRemaining !== undefined && usageLimitInfo.citationTreeRemaining !== null
+        ? Number(usageLimitInfo.citationTreeRemaining) || 0
+        : Number(ent.freeCitationTreeRemaining) || 0;
+    const fullyExhausted = ct <= 0;
+    return { resetAt, resetAtLocal, citationTreeRemaining: ct, fullyExhausted };
+  }, [mode, devBillingMode, billingEntitlement, usageLimitInfo, hasActiveResearchJob]);
+
+  /** Claude-style composer bar: chat 403 (messages) or research limit (research / usage). */
+  const showComposerQuotaBar = useMemo(
+    () =>
+      Boolean(
+        researchQuotaBanner ||
+          (Boolean(usageLimitInfo?.resetAt) && !hasActiveResearchJob)
+      ),
+    [researchQuotaBanner, usageLimitInfo?.resetAt, hasActiveResearchJob]
+  );
+
+  const quotaUntilDisplay = useMemo(() => {
+    if (researchQuotaBanner?.resetAtLocal) return researchQuotaBanner.resetAtLocal;
+    if (researchQuotaBanner?.resetAt) {
+      const dt = new Date(researchQuotaBanner.resetAt);
+      if (!Number.isNaN(dt.getTime())) {
+        return dt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      }
+    }
+    if (usageLimitInfo?.resetAtLocal) return usageLimitInfo.resetAtLocal;
+    if (usageLimitInfo?.resetAt) {
+      const dt = new Date(usageLimitInfo.resetAt);
+      if (!Number.isNaN(dt.getTime())) {
+        return dt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      }
+    }
+    return "";
+  }, [researchQuotaBanner, usageLimitInfo]);
+
+  const quotaBarKeyword = useMemo(() => {
+    if (researchQuotaBanner) {
+      return researchQuotaBanner.fullyExhausted ? "usage" : "research";
+    }
+    return "messages";
+  }, [researchQuotaBanner]);
+
+  const quotaBarSubline = useMemo(() => {
+    if (!researchQuotaBanner || researchQuotaBanner.fullyExhausted) return null;
+    const n = researchQuotaBanner.citationTreeRemaining;
+    return `You can still visualize ${n} paper${n === 1 ? "" : "s"} with citation tree runs.`;
+  }, [researchQuotaBanner]);
+
+  const profileMenuDropdownContent = useMemo(
+    () => (
+      <>
+        <div className="border-b border-white/10 px-3 py-2.5 pt-3">
+          <p className="line-clamp-3 text-[13px] font-medium leading-snug text-[#ececec]">{displayName}</p>
+        </div>
+        <DropdownMenuItem
+          asChild
+          className="mt-0.5 cursor-pointer rounded-md px-2 py-2 text-[13px] text-[#ececec] focus:bg-white/[0.08]"
+        >
+          <Link href="/pricing" className="flex w-full items-center gap-3">
+            <CircleArrowUp className="h-[15px] w-[15px] shrink-0 text-[#ececec]/90" strokeWidth={1.5} />
+            <span>Upgrade plan</span>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          asChild
+          className="cursor-pointer rounded-md px-2 py-2 text-[13px] text-[#ececec] focus:bg-white/[0.08]"
+        >
+          <a
+            href="https://cicadus.com/blog"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex w-full items-center gap-3"
+          >
+            <Info className="h-[15px] w-[15px] shrink-0 text-[#ececec]/90" strokeWidth={1.5} />
+            <span className="min-w-0 flex-1">Learn more</span>
+            <ChevronRight className="h-[15px] w-[15px] shrink-0 text-white/40" strokeWidth={1.5} />
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator className="bg-white/10" />
+        <DropdownMenuItem
+          className="cursor-pointer rounded-md px-2 py-2 text-[13px] text-[#ececec] focus:bg-white/[0.08]"
+          onClick={() => void handleSignOut()}
+        >
+          <span className="flex w-full items-center gap-3">
+            <LogOutIcon className="h-[15px] w-[15px] shrink-0 text-[#ececec]/90" strokeWidth={1.5} />
+            <span>Log out</span>
+          </span>
+        </DropdownMenuItem>
+      </>
+    ),
+    [displayName, handleSignOut]
+  );
+
+  const profileMenuContentClassName =
+    "min-w-[260px] rounded-xl border border-white/10 bg-[#2c2c2c] p-1.5 text-[#ececec] shadow-xl";
 
   if (authLoading) {
     return (
@@ -2918,6 +3368,39 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   }
 
   if (!user) return null;
+
+  const composerQuotaBarNode = showComposerQuotaBar ? (
+    <div
+      className="flex items-start justify-between gap-3 rounded-t-2xl border-0 border-b border-white/10 bg-[#191919] px-4 py-2.5"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-normal leading-snug text-white/[0.92]">
+          You are out of free{" "}
+          <span className="underline decoration-white/45 underline-offset-[3px]">{quotaBarKeyword}</span>
+          {quotaUntilDisplay ? (
+            <>
+              {" "}
+              until <span className="font-medium text-white">{quotaUntilDisplay}</span>
+            </>
+          ) : (
+            " for this window"
+          )}
+          .
+        </p>
+        {quotaBarSubline ? (
+          <p className="mt-1 text-[11px] leading-relaxed text-white/45">{quotaBarSubline}</p>
+        ) : null}
+      </div>
+      <Link
+        href="/pricing"
+        className="shrink-0 text-[13px] text-white/[0.92] underline decoration-white/40 underline-offset-4 hover:text-white"
+      >
+        Upgrade
+      </Link>
+    </div>
+  ) : null;
 
   // Helper function to handle query selection from onboarding
   const handleOnboardingQuerySelect = (query) => {
@@ -2942,7 +3425,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
   return (
     <TooltipProvider>
-      <div className="h-screen min-h-0 flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B] overflow-hidden">
+      <div
+        className={cn(
+          "min-h-0 flex flex-col font-poppins sm:flex-row relative bg-[#1B1B1B] overflow-hidden",
+          isEmbeddedProjectChat ? "h-full" : "h-screen"
+        )}
+      >
 
         {/* Sidebar Container */}
         <div
@@ -2964,17 +3452,14 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
             />
           )}
 
-          <div className="flex flex-col h-full p-3 lg:p-3 p-4  relative z-30 bg-[#121212]">
+          <div className="relative z-30 flex h-full min-h-0 flex-col overflow-hidden bg-[#121212] p-3 p-4 lg:p-3">
             {/* Sidebar Header */}
-            <div className="flex justify-between items-center mb-6 lg:mb-6 mb-8">
+            <div className="flex items-center mb-6 lg:mb-6 mb-8">
               <button
                 onClick={() => setSidebarCollapsed(prev => !prev)}
                 className="p-3 hover:bg-[#3A3A3A] rounded-full transition-colors"
               >
                 <Menu className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 text-gray-300" />
-              </button>
-              <button className={`p-2 hover:bg-[#3A3A3A] rounded-full transition-opacity duration-150 ease-out ${sidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-                <SearchIcon className="h-4 w-4 lg:h-4 lg:w-4 h-5 w-5 text-gray-300" />
               </button>
             </div>
 
@@ -2994,63 +3479,61 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
             </div>
 
-            {/* Projects Section - Only show when sidebar is expanded */}
-            {!sidebarCollapsed && (
-              <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
-                {/* New Project Button - Hidden for now */}
-                {/* Rename Conversation Dialog */}
-                <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
-                  <DialogContent className="bg-[#1E1E1E] border-[#DDD]/20 text-white">
-                    <DialogHeader>
-                      <DialogTitle>Rename Conversation</DialogTitle>
-                      <DialogDescription className="text-white/60">
-                        Enter a new name for this conversation
-                      </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="rename-title">Title</Label>
-                        <Input
-                          id="rename-title"
-                          value={renameTitle}
-                          onChange={(e) => setRenameTitle(e.target.value)}
-                          placeholder="Enter conversation title"
-                          className="bg-[#2A2A2A] border-[#3A3A3A] text-white placeholder:text-gray-500"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              handleRenameSubmit();
-                            }
-                            if (e.key === 'Escape') {
-                              setRenameDialogOpen(false);
-                            }
-                          }}
-                          autoFocus
-                        />
-                      </div>
-                    </div>
-                    <DialogFooter>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
+            <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+              <DialogContent className="bg-[#1E1E1E] border-[#DDD]/20 text-white">
+                <DialogHeader>
+                  <DialogTitle>Rename Conversation</DialogTitle>
+                  <DialogDescription className="text-white/60">
+                    Enter a new name for this conversation
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="rename-title">Title</Label>
+                    <Input
+                      id="rename-title"
+                      value={renameTitle}
+                      onChange={(e) => setRenameTitle(e.target.value)}
+                      placeholder="Enter conversation title"
+                      className="bg-[#2A2A2A] border-[#3A3A3A] text-white placeholder:text-gray-500"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          handleRenameSubmit();
+                        }
+                        if (e.key === 'Escape') {
                           setRenameDialogOpen(false);
-                          setRenameConversationId(null);
-                          setRenameTitle("");
-                        }}
-                        className="bg-transparent border-[#3A3A3A] text-gray-300 hover:bg-[#3A3A3A]"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        onClick={handleRenameSubmit}
-                        className="bg-[#B7FF77] text-black hover:bg-[#9BE62A]"
-                        disabled={!renameTitle.trim()}
-                      >
-                        Rename
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
+                        }
+                      }}
+                      autoFocus
+                    />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setRenameDialogOpen(false);
+                      setRenameConversationId(null);
+                      setRenameTitle("");
+                    }}
+                    className="bg-transparent border-[#3A3A3A] text-gray-300 hover:bg-[#3A3A3A]"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={handleRenameSubmit}
+                    className="bg-[#B7FF77] text-black hover:bg-[#9BE62A]"
+                    disabled={!renameTitle.trim()}
+                  >
+                    Rename
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
 
+            {/* Projects section hidden */}
+            {false && !sidebarCollapsed && (
+              <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
                 {/* New Project Dialog - Hidden for now */}
                 {/* <Dialog open={createProjectDialogOpen} onOpenChange={setCreateProjectDialogOpen}>
                   <DialogTrigger asChild>
@@ -3260,6 +3743,71 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 );
               })()}
             </div>
+
+            {sidebarCollapsed ? (
+              <div className="hidden w-full shrink-0 flex-col items-center border-t border-[#2a2a2a] bg-[#121212] py-3 md:flex">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/25"
+                      title="Account"
+                    >
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#d4d0c8] text-xs font-semibold text-[#2d2d2d]">
+                        {(displayName?.[0] || "U").toUpperCase()}
+                      </div>
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="right"
+                    align="end"
+                    className={cn(profileMenuContentClassName, "z-[100]")}
+                  >
+                    {profileMenuDropdownContent}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            ) : (
+              <div className="relative -mx-4 w-[calc(100%+2rem)] shrink-0 border-t border-[#2a2a2a] bg-[#121212] lg:-mx-3 lg:w-[calc(100%+1.5rem)]">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-2 py-2 text-left outline-none transition-colors hover:bg-white/[0.04] focus-visible:bg-white/[0.06] focus-visible:outline-none"
+                    >
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#d4d0c8] text-xs font-semibold text-[#2d2d2d]">
+                        {(displayName?.[0] || "U").toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-xs font-medium leading-tight text-white/95">
+                          {displayName}
+                        </p>
+                        <p className="mt-0.5 text-[10px] leading-tight text-white/45">{sidebarPlanLabel}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <div className="relative pointer-events-none" aria-hidden>
+                          <span className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/10 text-white/80">
+                            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </span>
+                          {showSidebarUpgradeDot ? (
+                            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#3b82f6] ring-2 ring-[#121212]" />
+                          ) : null}
+                        </div>
+                        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-white/40" strokeWidth={1.75} />
+                      </div>
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="top"
+                    align="start"
+                    sideOffset={6}
+                    className={cn(profileMenuContentClassName, "z-[100]")}
+                  >
+                    {profileMenuDropdownContent}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
 
             {/* Settings Button - Hidden for now (can be implemented later) */}
             {/* Settings UI can be implemented with:
@@ -3607,15 +4155,33 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     </h1>
                   </div>
                 )}
-                <div className="w-full max-w-3xl  lg:max-w-2xl max-w-3xl relative">
-                  <form
-                    onSubmit={handleSubmit}
-                    className={`relative flex flex-col py-4 rounded-xl transition-all duration-300 ${
-                      activeProjectId 
-                        ? 'border border-lime-500/20 bg-white/[0.02] shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm' 
-                        : 'border-2 border-[#2F2F2F] bg-[#191919] shadow-lg'
-                    }`}
+                <div className="relative w-full min-w-0 max-w-3xl lg:max-w-2xl">
+                  <div
+                    className={cn(
+                      "min-w-0 w-full",
+                      showComposerQuotaBar &&
+                        cn(
+                          "overflow-hidden rounded-2xl shadow-lg",
+                          activeProjectId
+                            ? "border border-lime-500/25 shadow-[0_0_24px_rgba(132,204,22,0.08)]"
+                            : "border-2 border-[#2F2F2F] bg-[#191919]"
+                        )
+                    )}
                   >
+                    {composerQuotaBarNode}
+                    <form
+                      onSubmit={handleSubmit}
+                      className={cn(
+                        "relative flex min-w-0 flex-col transition-all duration-300",
+                        activeProjectId
+                          ? showComposerQuotaBar
+                            ? "rounded-none rounded-b-xl border-0 border-t border-lime-500/15 bg-white/[0.02] py-4 shadow-none backdrop-blur-sm"
+                            : "rounded-xl border border-lime-500/20 bg-white/[0.02] py-4 shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm"
+                          : showComposerQuotaBar
+                            ? "rounded-none rounded-b-xl border-0 bg-[#191919] py-4 shadow-none"
+                            : "rounded-xl border-2 border-[#2F2F2F] bg-[#191919] py-4 shadow-lg"
+                      )}
+                    >
                     {uploadedFile && (
                       <div className="px-4 pt-2">
                         <div
@@ -3640,7 +4206,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder={activeProjectId ? "Query knowledge base..." : "Ask Cicadus"}
-                      className={`min-h-[32px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-1 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
+                      className={`box-border min-h-[32px] min-w-0 w-full max-w-full lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] resize-none bg-transparent px-6 lg:px-4 pt-1 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
                         activeProjectId 
                           ? 'placeholder:text-lime-400/30 placeholder:font-light' 
                           : 'placeholder:text-white/50'
@@ -3650,6 +4216,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
+                          if (mode === "research" && researchComposerQuotaLocked) return;
                           handleSubmit(e);
                         }
                       }}
@@ -3683,11 +4250,15 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                           }`}
                           title="Upload PDF for Citation Tree"
                         >
-                          <Upload className="h-4 w-4" />
+                          {showComposerQuotaBar && !activeProjectId ? (
+                            <Plus className="h-4 w-4" strokeWidth={1.75} />
+                          ) : (
+                            <Upload className="h-4 w-4" />
+                          )}
                         </button>
                         )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
-                        <div className="flex items-center gap-0.5 ml-1">
+                        <div className="flex min-w-0 items-center gap-0.5 ml-1">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <button
@@ -3711,131 +4282,44 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                               <p className="text-xs">Search for papers across multiple academic databases</p>
                             </TooltipContent>
                           </Tooltip>
-                          {mode === 'zen' ? (
-                            <HoverCard>
-                              <HoverCardTrigger asChild>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      className={cn(
-                                        "p-2 rounded-lg transition-all duration-200 text-xs font-medium flex items-center gap-1",
-                                        zenModeProjectId
-                                          ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
-                                          : 'text-lime-500 bg-white/5'
-                                      )}
-                                    >
-                                      Zen
-                                      <ChevronDown className="h-3 w-3" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                    <p className="text-xs">Deep Q&A using your project's knowledge base</p>
-                                  </TooltipContent>
-                                </Tooltip>
-                              </HoverCardTrigger>
-                              <HoverCardContent className="w-80 bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                <div className="space-y-2">
-                                  <div className="text-sm font-semibold text-[#67FFAA] mb-3">Select Project</div>
-                                  {projects.length === 0 ? (
-                                    <div className="text-sm text-white/60 py-4 text-center">
-                                      No projects available. Create one first.
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-1 max-h-64 overflow-y-auto">
-                                      {projects.map((project) => (
-                                        <div key={project.id} className="space-y-2">
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              setZenModeProjectId(project.id);
-                                              await loadProjectPapers(project.id);
-                                            }}
-                                            className={cn(
-                                              "w-full text-left px-3 py-2 rounded-md text-sm transition-colors",
-                                              zenModeProjectId === project.id
-                                                ? 'bg-lime-500/20 text-lime-400 border border-lime-500/30'
-                                                : 'hover:bg-white/5 text-white/80'
-                                            )}
-                                          >
-                                            <div className="flex items-center gap-2">
-                                              <FolderOpen className="h-4 w-4" />
-                                              <span className="font-medium">{project.name}</span>
-                                            </div>
-                                          </button>
-                                          {zenModeProjectId === project.id && projectPapers.length > 0 && (
-                                            <div className="ml-6 space-y-1 border-l border-lime-500/20 pl-3">
-                                              <div className="text-xs text-white/50 mb-1">PDFs in project:</div>
-                                              {projectPapers.map((paper, idx) => (
-                                                <div key={idx} className="text-xs text-white/60 flex items-center gap-2">
-                                                  <FileText className="h-3 w-3" />
-                                                  <span className="truncate">{paper.name || 'Untitled'}</span>
-                                                </div>
-                                              ))}
-                                            </div>
-                                          )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              </HoverCardContent>
-                            </HoverCard>
-                          ) : (
-                            /* Zen Mode Button - Hidden for now */
-                            null
-                            /* <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  type="button"
-                                  onClick={() => setMode('zen')}
-                                  className={cn(
-                                    "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
-                                    activeProjectId
-                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                                  )}
-                                >
-                                  Zen
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                <p className="text-xs">Deep Q&A using your project's knowledge base</p>
-                              </TooltipContent>
-                            </Tooltip> */
-                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className={`p-2 rounded-lg transition-all duration-200 ${
-                            selectedProjectId
-                              ? 'text-white/40 hover:text-white/60 hover:bg-white/5'
-                              : 'text-white/50 hover:bg-white/5'
-                          }`}
-                        >
-                          <MoreHorizontalIcon className="h-4 w-4" />
-                        </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {showComposerQuotaBar && !activeProjectId ? (
+                          <span className="hidden items-center gap-1 text-[11px] text-white/40 sm:inline-flex">
+                            {mode === "research" ? "Research" : "Chat"}
+                            <ChevronDown className="h-3 w-3 opacity-50" aria-hidden />
+                          </span>
+                        ) : null}
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className={`p-2 rounded-lg transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${
-                            selectedProjectId
+                          className={cn(
+                            "p-2.5 transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-30",
+                            showComposerQuotaBar && !activeProjectId
                               ? input.trim()
-                                ? 'bg-lime-500/20 text-lime-400 hover:bg-lime-500/30 border border-lime-500/30'
-                                : 'text-white/30'
-                              : input.trim()
-                                ? 'text-lime-500 hover:bg-white/5'
-                                : 'text-white/30'
-                          }`}
+                                ? "rounded-xl bg-[#ea580c] text-white shadow-md hover:bg-[#c2410c]"
+                                : "rounded-xl bg-white/10 text-white/35"
+                              : activeProjectId
+                                ? input.trim()
+                                  ? "rounded-lg border border-lime-500/30 bg-lime-500/20 text-lime-400 hover:bg-lime-500/30"
+                                  : "rounded-lg text-white/30"
+                                : input.trim()
+                                  ? "rounded-lg text-lime-500 hover:bg-white/5"
+                                  : "rounded-lg text-white/30"
+                          )}
                         >
                           <ArrowUp className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
                   </form>
-
+                  </div>
+                  {!activeProjectId ? (
+                    <p className="mt-3 text-center text-[11px] font-normal leading-relaxed text-white/35">
+                      Cicadus is AI and can make mistakes. Please double-check responses.
+                    </p>
+                  ) : null}
 
                   {/* Research Field Widgets - Only show when not in project mode and no messages */}
                   {!activeProjectId && messages.length === 0 && !isGenerating && (
@@ -4004,7 +4488,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               {/* Message Area */}
               <div
                 ref={scrollContainerRef}
-                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-32 scroll-smooth chat-container relative custom-scrollbar transition-all duration-500"
+                className={cn(
+                  "flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-smooth chat-container relative custom-scrollbar transition-all duration-500",
+                  showComposerQuotaBar
+                    ? "pb-[max(26rem,min(42svh,36rem))] sm:pb-[max(24rem,min(38svh,32rem))]"
+                    : "pb-44 sm:pb-40"
+                )}
                 style={{
                   overscrollBehavior: 'contain',
                   WebkitOverflowScrolling: 'touch'
@@ -4050,7 +4539,14 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
                 {/* Scroll to bottom button */}
                 {showScrollButton && (
-                  <div className="fixed left-1/2 -translate-x-1/2 bottom-[140px] lg:bottom-[130px] z-50">
+                  <div
+                    className={cn(
+                      "fixed left-1/2 -translate-x-1/2 z-50",
+                      showComposerQuotaBar
+                        ? "bottom-[min(42svh,17rem)] sm:bottom-[15rem] lg:bottom-[14rem]"
+                        : "bottom-[140px] lg:bottom-[130px]"
+                    )}
+                  >
                     <button
                       onClick={scrollToBottom}
                       className="p-2 rounded-full bg-[#282928] hover:bg-[#3D3D3D] transition-colors shadow-lg"
@@ -4071,15 +4567,33 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 'md:left-20'
                 } ${!sidebarCollapsed ? 'md:left-[256px]' : ''
                 }`}>
-                <div className="max-w-[800px] lg:max-w-[700px] mx-auto px-8 lg:px-6">
-                  <form
-                    onSubmit={handleSubmit}
-                    className={`relative flex flex-col py-4 rounded-xl transition-all duration-300 ${
-                      selectedProjectId 
-                        ? 'border border-lime-500/20 bg-white/[0.02] shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm' 
-                        : 'border border-white/10 bg-[#191919]'
-                    }`}
+                <div className="mx-auto max-w-[800px] min-w-0 px-8 lg:max-w-[700px] lg:px-6">
+                  <div
+                    className={cn(
+                      "min-w-0 w-full",
+                      showComposerQuotaBar &&
+                        cn(
+                          "overflow-hidden rounded-2xl shadow-lg",
+                          selectedProjectId
+                            ? "border border-lime-500/25 shadow-[0_0_24px_rgba(132,204,22,0.08)]"
+                            : "border border-white/10 bg-[#191919]"
+                        )
+                    )}
                   >
+                    {composerQuotaBarNode}
+                    <form
+                      onSubmit={handleSubmit}
+                      className={cn(
+                        "relative flex min-w-0 flex-col transition-all duration-300",
+                        selectedProjectId
+                          ? showComposerQuotaBar
+                            ? "rounded-none rounded-b-xl border-0 border-t border-lime-500/15 bg-white/[0.02] py-4 shadow-none backdrop-blur-sm"
+                            : "rounded-xl border border-lime-500/20 bg-white/[0.02] py-4 shadow-[0_0_20px_rgba(132,204,22,0.05)] backdrop-blur-sm"
+                          : showComposerQuotaBar
+                            ? "rounded-none rounded-b-xl border-0 bg-[#191919] py-4 shadow-none"
+                            : "rounded-xl border border-white/10 bg-[#191919] py-4"
+                      )}
+                    >
                     {uploadedFile && (
                       <div className="px-4 lg:px-3 pt-3 lg:pt-2">
                         <div
@@ -4104,7 +4618,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder={activeProjectId ? "Query knowledge base..." : "Ask Cicadus"}
-                      className={`min-h-[24px] lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] w-full resize-none bg-transparent px-6 lg:px-4 pt-0 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
+                      className={`box-border min-h-[24px] min-w-0 w-full max-w-full lg:min-h-[20px] max-h-[200px] lg:max-h-[180px] resize-none bg-transparent px-6 lg:px-4 pt-0 pb-14 lg:pb-12 focus:outline-none text-white text-normal lg:text-sm font-poppins transition-colors ${
                         activeProjectId 
                           ? 'placeholder:text-lime-400/30 placeholder:font-light' 
                           : 'placeholder:text-white/30'
@@ -4114,12 +4628,13 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
+                          if (mode === "research" && researchComposerQuotaLocked) return;
                           handleSubmit(e);
                         }
                       }}
                     />
                     <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-4 lg:px-3 py-2.5 lg:py-2 bg-transparent">
-                      <div className="flex items-center gap-0.5">
+                      <div className="flex min-w-0 items-center gap-0.5">
                         <input
                           type="file"
                           ref={fileInputRef}
@@ -4147,7 +4662,11 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                           }`}
                           title="Upload PDF for Citation Tree"
                         >
-                          <Upload className="h-4 w-4" />
+                          {showComposerQuotaBar && !selectedProjectId ? (
+                            <Plus className="h-4 w-4" strokeWidth={1.75} />
+                          ) : (
+                            <Upload className="h-4 w-4" />
+                          )}
                         </button>
                         )}
                         {/* Mode Switcher - Adjacent to upload buttons */}
@@ -4175,138 +4694,49 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                               <p className="text-xs">Search for papers across multiple academic databases</p>
                             </TooltipContent>
                           </Tooltip>
-                          {mode === 'zen' ? (
-                            <HoverCard>
-                              <HoverCardTrigger asChild>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      className={cn(
-                                        "p-2 rounded-lg transition-all duration-200 text-xs font-medium flex items-center gap-1",
-                                        zenModeProjectId
-                                          ? 'text-lime-400 bg-lime-500/20 border border-lime-500/30'
-                                          : 'text-lime-500 bg-white/5'
-                                      )}
-                                    >
-                                      Zen
-                                      <ChevronDown className="h-3 w-3" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                    <p className="text-xs">Deep Q&A using your project's knowledge base</p>
-                                  </TooltipContent>
-                                </Tooltip>
-                              </HoverCardTrigger>
-                              <HoverCardContent className="w-80 bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                <div className="space-y-2">
-                                  <div className="text-sm font-semibold text-[#67FFAA] mb-3">Select Project</div>
-                                  {projects.length === 0 ? (
-                                    <div className="text-sm text-white/60 py-4 text-center">
-                                      No projects available. Create one first.
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-1 max-h-64 overflow-y-auto">
-                                      {projects.map((project) => (
-                                        <div key={project.id} className="space-y-2">
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              setZenModeProjectId(project.id);
-                                              await loadProjectPapers(project.id);
-                                            }}
-                                            className={cn(
-                                              "w-full text-left px-3 py-2 rounded-md text-sm transition-colors",
-                                              zenModeProjectId === project.id
-                                                ? 'bg-lime-500/20 text-lime-400 border border-lime-500/30'
-                                                : 'hover:bg-white/5 text-white/80'
-                                            )}
-                                          >
-                                            <div className="flex items-center gap-2">
-                                              <FolderOpen className="h-4 w-4" />
-                                              <span className="font-medium">{project.name}</span>
-                                            </div>
-                                          </button>
-                                          {zenModeProjectId === project.id && projectPapers.length > 0 && (
-                                            <div className="ml-6 space-y-1 border-l border-lime-500/20 pl-3">
-                                              <div className="text-xs text-white/50 mb-1">PDFs in project:</div>
-                                              {projectPapers.map((paper, idx) => (
-                                                <div key={idx} className="text-xs text-white/60 flex items-center gap-2">
-                                                  <FileText className="h-3 w-3" />
-                                                  <span className="truncate">{paper.name || 'Untitled'}</span>
-                                                </div>
-                                              ))}
-                                            </div>
-                                          )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              </HoverCardContent>
-                            </HoverCard>
-                          ) : (
-                            /* Zen Mode Button - Hidden for now */
-                            null
-                            /* <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  type="button"
-                                  onClick={() => setMode('zen')}
-                                  className={cn(
-                                    "p-2 rounded-lg transition-all duration-200 text-xs font-medium",
-                                    activeProjectId
-                                      ? 'text-white/40 hover:text-lime-400/80 hover:bg-lime-500/10'
-                                      : 'text-white/50 hover:text-lime-500 hover:bg-white/5'
-                                  )}
-                                >
-                                  Zen
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent className="bg-[#1B1B1B] border-[#67FFAA]/40 text-white">
-                                <p className="text-xs">Deep Q&A using your project's knowledge base</p>
-                              </TooltipContent>
-                            </Tooltip> */
-                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className={`p-2 rounded-lg transition-all duration-200 ${
-                            selectedProjectId
-                              ? 'text-white/40 hover:text-white/60 hover:bg-white/5'
-                              : 'text-white/50 hover:bg-white/5'
-                          }`}
-                        >
-                          <MoreHorizontalIcon className="h-4 w-4" />
-                        </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {showComposerQuotaBar && !selectedProjectId ? (
+                          <span className="hidden items-center gap-1 text-[11px] text-white/40 sm:inline-flex">
+                            {mode === "research" ? "Research" : "Chat"}
+                            <ChevronDown className="h-3 w-3 opacity-50" aria-hidden />
+                          </span>
+                        ) : null}
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className={`p-2 rounded-lg transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${
-                            selectedProjectId
+                          className={cn(
+                            "p-2.5 transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-30",
+                            showComposerQuotaBar && !selectedProjectId
                               ? input.trim()
-                                ? 'bg-lime-500/20 text-lime-400 hover:bg-lime-500/30 border border-lime-500/30'
-                                : 'text-white/30'
-                              : input.trim()
-                                ? 'text-lime-500 hover:bg-white/5'
-                                : 'text-white/30'
-                          }`}
+                                ? "rounded-xl bg-[#ea580c] text-white shadow-md hover:bg-[#c2410c]"
+                                : "rounded-xl bg-white/10 text-white/35"
+                              : selectedProjectId
+                                ? input.trim()
+                                  ? "rounded-lg border border-lime-500/30 bg-lime-500/20 text-lime-400 hover:bg-lime-500/30"
+                                  : "rounded-lg text-white/30"
+                                : input.trim()
+                                  ? "rounded-lg text-lime-500 hover:bg-white/5"
+                                  : "rounded-lg text-white/30"
+                          )}
                         >
                           <ArrowUp className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
                   </form>
-                  <div className={`text-center mt-3 lg:mt-2 text-[10px] font-medium uppercase tracking-wider ${
-                    activeProjectId 
-                      ? 'text-lime-400/30' 
-                      : 'text-white/30'
-                  }`}>
-                    {activeProjectId 
-                      ? 'Powered by RAG • Knowledge Base Active' 
-                      : 'Cicadus can make mistakes. Check important info.'}
+                  </div>
+                  <div
+                    className={`mt-3 text-center lg:mt-2 ${
+                      activeProjectId
+                        ? "text-[10px] font-medium uppercase tracking-wider text-lime-400/30"
+                        : "text-[11px] font-normal leading-relaxed text-white/35"
+                    }`}
+                  >
+                    {activeProjectId
+                      ? "Powered by RAG • Knowledge Base Active"
+                      : "Cicadus is AI and can make mistakes. Please double-check responses."}
                   </div>
                 </div>
               </div>
@@ -4314,7 +4744,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               {/* Scroll-to-bottom arrow - only when chat has >1 user message and content below */}
               {hasMoreContentBelow && messages.filter(m => m.role === 'user').length > 1 && (
                 <div 
-                  className="fixed left-1/2 -translate-x-1/2 bottom-[140px] lg:bottom-[130px] z-[45] transition-opacity duration-300"
+                  className={cn(
+                    "fixed left-1/2 -translate-x-1/2 z-[45] transition-opacity duration-300",
+                    showComposerQuotaBar
+                      ? "bottom-[min(42svh,17rem)] sm:bottom-[15rem] lg:bottom-[14rem]"
+                      : "bottom-[140px] lg:bottom-[130px]"
+                  )}
                 >
                   <button
                     onClick={scrollToAbsoluteBottom}
@@ -4391,6 +4826,44 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
         conversationId={currentConversationId}
         conversationTitle={conversations.find(conv => conv.id === currentConversationId)?.title}
       />
+
+      <Dialog open={quotaExhaustionModalOpen} onOpenChange={setQuotaExhaustionModalOpen}>
+        <DialogContent className="max-w-md border border-[#3a3a3a] bg-[#1e1e1e] text-white sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-semibold text-white">Try Cicadus</DialogTitle>
+            <DialogDescription className="text-left text-sm text-white/70">
+              You&apos;ve used your free research quota for now. Upgrade for more depth, speed, and room to explore papers.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2.5 py-2 text-sm text-white/85">
+            <li className="flex gap-2">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#7AB627]" aria-hidden />
+              <span>Higher limits for research runs and citation tree jobs</span>
+            </li>
+            <li className="flex gap-2">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#7AB627]" aria-hidden />
+              <span>Priority when PDFs and large graphs need extra time</span>
+            </li>
+          </ul>
+          <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full border-white/25 bg-transparent text-white hover:bg-white/10 sm:w-auto"
+              onClick={() => setQuotaExhaustionModalOpen(false)}
+            >
+              Not now
+            </Button>
+            <Button
+              type="button"
+              className="w-full bg-[#7AB627] text-black hover:bg-[#6BA622] sm:w-auto"
+              asChild
+            >
+              <Link href="/pricing">View plans &amp; pricing</Link>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }

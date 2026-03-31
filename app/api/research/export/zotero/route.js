@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/authGuard";
+import { requirePremiumResearchFileExport } from "@/lib/billing/researchExportGate.js";
 
 /**
  * Export research papers to Zotero RIS format
@@ -10,6 +11,9 @@ export async function GET(request) {
     const authResult = await requireAuth();
     if (authResult.error) return authResult.error;
     const { user, supabase } = authResult;
+
+    const exportGate = await requirePremiumResearchFileExport(request);
+    if (exportGate.response) return exportGate.response;
 
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get("jobId");
