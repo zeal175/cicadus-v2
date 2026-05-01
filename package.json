@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "demo:embed-trees": "node scripts/call-demo-embed.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "latest",

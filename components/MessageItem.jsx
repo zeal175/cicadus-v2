@@ -20,6 +20,7 @@ import 'katex/dist/katex.min.css';
 import "@/styles/animations.css";
 import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 import { mergeCitationTreeWithJobResult } from "@/lib/citationTreePayload.js";
+import { useDemoMode } from "@/contexts/DemoModeContext";
 
 // Context for managing paper data
 const PaperContext = createContext(null);
@@ -1164,7 +1165,9 @@ const ResearchResults = ({ data, message, jobId }) => {
                         actionItems: paper.actionItems,
                         accessibility: paper.accessibility,
                         connectionType: paper.connectionType,
-                        extractionStatus: paper.extractionStatus
+                        extractionStatus: paper.extractionStatus,
+                        citation_tree: paper.citation_tree || paper.citationTree,
+                        citationJobUuid: paper.citationJobUuid,
                       }}
                       userQuery={data.query || message?.userQuery || ""}
                       paperNumber={index + 1}
@@ -1364,7 +1367,9 @@ const PapersListWithPagination = ({ papers, userQuery, startNumber = 1, isAdditi
                 accessibility: paper.accessibility,
                 connectionType: paper.connectionType,
                 extractionStatus: paper.extractionStatus,
-                exclusionReason: paper.exclusionReason // Why this paper wasn't chosen as essential
+                exclusionReason: paper.exclusionReason, // Why this paper wasn't chosen as essential
+                citation_tree: paper.citation_tree || paper.citationTree,
+                citationJobUuid: paper.citationJobUuid,
               }}
               userQuery={userQuery}
               paperNumber={startNumber + index}
@@ -1395,6 +1400,7 @@ const PapersListWithPagination = ({ papers, userQuery, startNumber = 1, isAdditi
 };
 
 const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, isAdditional = false }) => {
+  const { isReadOnlyDemo } = useDemoMode();
   const TREE_PROGRESS_PHASES = {
     STARTING: 'Starting...',
     SUBMITTING: 'Creating job...',
@@ -1421,6 +1427,21 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
   const [citationJobUuid, setCitationJobUuid] = useState(null);
   const [savedPapers, setSavedPapers] = useState(new Set());
   const [savingPaper, setSavingPaper] = useState(false);
+
+  // Pre-seeded citation tree (e.g. public demo snapshots) — no job polling required
+  useEffect(() => {
+    const embedded = paper.citation_tree || paper.citationTree;
+    if (!embedded || typeof embedded !== "object") return;
+    const rootId = embedded.id || embedded.arxivId;
+    if (!rootId) return;
+    const withJob =
+      paper.citationJobUuid && typeof paper.citationJobUuid === "string"
+        ? { ...embedded, citationJobUuid: paper.citationJobUuid }
+        : { ...embedded };
+    setCitationTreeData(withJob);
+    setCitationId(withJob.id || withJob.arxivId);
+    if (paper.citationJobUuid) setCitationJobUuid(paper.citationJobUuid);
+  }, [paper.citation_tree, paper.citationTree, paper.citationJobUuid]);
 
   // Ensure paper data is properly formatted with type checking
   const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
@@ -1486,6 +1507,15 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
           type: 'tree'
         }
       }));
+      return;
+    }
+
+    if (isReadOnlyDemo) {
+      toast({
+        title: "Sign in to run Cicadus",
+        description: "This demo includes pre-built graphs for the featured papers. Sign in to generate trees for any paper.",
+        duration: 5000,
+      });
       return;
     }
 
@@ -1733,6 +1763,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
   const [hasLoadedSavedPapers, setHasLoadedSavedPapers] = useState(false);
   
   useEffect(() => {
+    if (isReadOnlyDemo) return;
     // Only load saved papers when accordion is opened and we haven't loaded them yet
     if (isOpen && !hasLoadedSavedPapers) {
       const loadSavedPapers = async () => {
@@ -1773,7 +1804,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
 
       loadSavedPapers();
     }
-  }, [isOpen, hasLoadedSavedPapers]);
+  }, [isOpen, hasLoadedSavedPapers, isReadOnlyDemo]);
 
   // Check if this paper is saved
   const getPaperId = () => {
@@ -2066,6 +2097,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
             {isOpen && (
               <>
                 {/* Save Paper Button */}
+                {!isReadOnlyDemo && (
                 <button
                   onClick={handleSavePaper}
                   disabled={savingPaper || isPaperSaved}
@@ -2088,6 +2120,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                     </>
                   )}
                 </button>
+                )}
 
                 {/* Visualize Paper Button (hidden when citation tree disabled) */}
                 {!CITATION_TREE_HIDDEN && (

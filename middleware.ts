@@ -127,6 +127,8 @@ export async function middleware(req: NextRequest) {
       pathname.startsWith('/auth/') ||
       pathname.startsWith('/api/debug/') ||
       pathname.startsWith('/api/citations') ||
+      pathname.startsWith('/demo/') ||
+      pathname.startsWith('/api/demo/') ||
       pathname.startsWith('/api/citation-jobs/process') ||
       pathname.startsWith('/api/cron/') ||
       isInternalRequest

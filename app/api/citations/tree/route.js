@@ -4324,7 +4324,15 @@ export async function buildCitationTreeFromContent(paperInput, options = {}) {
       console.log(`✅ Extracted arXiv ID from input: ${arxivId}`);
     } else {
       console.log(`🔍 No arXiv ID found, searching for paper: "${paperInput}"`);
-      arxivId = await searchForArxivId(paperInput);
+      const skipArxivResolution = Boolean(options?.skipArxivResolution);
+      if (!skipArxivResolution) {
+        arxivId = await searchForArxivId(paperInput);
+      } else {
+        console.log(
+          `ℹ️ Skipping arXiv title resolution (journal / DOI / PMID path) — using Semantic Scholar graph`
+        );
+        arxivId = null;
+      }
       if (arxivId) {
         console.log(`✅ Found arXiv ID from search: ${arxivId}`);
       } else {
@@ -4333,10 +4341,24 @@ export async function buildCitationTreeFromContent(paperInput, options = {}) {
         );
 
         try {
-          const { SemanticCitationsByTitle } = await import('@/lib/paper_search/semanticCitations.js');
-          const refs = await SemanticCitationsByTitle(paperInput, {
-            fields: 'paperId,title,abstract,authors,year,url,doi,venue,citationCount',
-          });
+          const { SemanticCitationsByTitle, SemanticCitationsByDoi } = await import(
+            '@/lib/paper_search/semanticCitations.js'
+          );
+          const fields =
+            'paperId,title,abstract,authors,year,url,doi,venue,citationCount';
+          let refs = [];
+          if (options?.citationGraphDoi) {
+            refs = await SemanticCitationsByDoi(options.citationGraphDoi, { fields });
+          }
+          if ((!refs || refs.length === 0) && options?.citationGraphPmid) {
+            refs = await SemanticCitationsByTitle(paperInput, {
+              fields,
+              pmid: options.citationGraphPmid,
+            });
+          }
+          if (!refs || refs.length === 0) {
+            refs = await SemanticCitationsByTitle(paperInput, { fields });
+          }
 
           const children = (refs || [])
             .map((ref) => ref?.citedPaper || ref?.paper || ref)
