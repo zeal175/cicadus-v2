@@ -22,7 +22,7 @@ export async function GET(request, { params }) {
     }
 
     // Get papers in project
-    const { data: projectPapers, error: papersError } = await supabase
+    let { data: projectPapers, error: papersError } = await supabase
       .from('project_papers')
       .select(`
         id,
@@ -34,12 +34,42 @@ export async function GET(request, { params }) {
           name,
           description,
           root_paper_id,
+          ingestion_status,
+          ingestion_error,
           created_at
         )
       `)
       .eq('project_id', projectId)
       .eq('user_id', user.id)
       .order('added_at', { ascending: false });
+
+    if (papersError) {
+      const missingOptionalColumn =
+        papersError.message?.includes('ingestion_status') ||
+        papersError.message?.includes('ingestion_error');
+      if (missingOptionalColumn) {
+        const retry = await supabase
+          .from('project_papers')
+          .select(`
+            id,
+            saved_paper_id,
+            relevance_score,
+            added_at,
+            saved_papers (
+              id,
+              name,
+              description,
+              root_paper_id,
+              created_at
+            )
+          `)
+          .eq('project_id', projectId)
+          .eq('user_id', user.id)
+          .order('added_at', { ascending: false });
+        projectPapers = retry.data;
+        papersError = retry.error;
+      }
+    }
 
     if (papersError) {
       console.error('Error fetching project papers:', papersError);

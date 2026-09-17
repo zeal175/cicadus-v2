@@ -3,6 +3,7 @@ import { useRef, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { ExternalLink, Download, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { displayAuthors, displayRelationshipLabel, displayText } from "@/lib/utils/displayText"
 
 export default function PaperDetailsPopover({ paper, position, onClose }) {
   const popoverRef = useRef(null)
@@ -25,22 +26,15 @@ export default function PaperDetailsPopover({ paper, position, onClose }) {
     return null
   }
 
-  const formatAuthors = (authors) => {
-    if (!authors) return "Unknown"
-    if (typeof authors === "string") return authors
-    if (Array.isArray(authors)) {
-      return authors
-        .map((author) => (typeof author === "string" ? author : author.name || author.author || ""))
-        .filter(Boolean)
-        .join(", ")
-    }
-    return "Unknown"
-  }
+  const formatAuthors = (authors) => displayAuthors(authors, "Unknown")
 
-  const displayTitle = (paper.title && paper.title.trim()) || paper.id || "Untitled"
-  const displayAbstract = paper.abstract?.trim() || "No abstract available"
-  const displayAuthors = formatAuthors(paper.authors)
-  const displayYear = paper.year || "Unknown year"
+  const displayTitle = displayText(paper.title, displayText(paper.id, "Untitled"))
+  const displayAbstract = displayText(paper.abstract, "No abstract available")
+  const displayAuthorsLine = formatAuthors(paper.authors)
+  const displayYear = displayText(paper.year, "Unknown year")
+  const relationshipLabel = displayRelationshipLabel(
+    paper.relationship?.type || paper.relationship?.relationshipType
+  )
 
   // Calculate position to ensure popover stays within viewport
   const popoverWidth = 320
@@ -84,7 +78,7 @@ export default function PaperDetailsPopover({ paper, position, onClose }) {
       </div>
 
       <div className="mb-4">
-        <div className="text-sm text-gray-400 mb-1">{displayAuthors}</div>
+        <div className="text-sm text-gray-400 mb-1">{displayAuthorsLine}</div>
         <div className="flex items-center space-x-2">
           <span className="text-sm text-gray-500">{displayYear}</span>
           {!!paper.citations && (
@@ -128,12 +122,12 @@ export default function PaperDetailsPopover({ paper, position, onClose }) {
             <h3 className="text-sm font-medium text-gray-400 mb-1">Relationship</h3>
             <div className="text-sm p-2 rounded-md bg-[#84ff00]/10 border-l-2 border-[#84ff00]">
               <span className="capitalize font-semibold text-[#84ff00]">
-                {paper.relationship.type || paper.relationship.relationshipType}
+                {relationshipLabel}
               </span>
-              {paper.relationship.reason ? (
-                <span className="text-white/80">{`: ${paper.relationship.reason}`}</span>
-              ) : paper.relationship.explanation ? (
-                <span className="text-white/80">{`: ${paper.relationship.explanation}`}</span>
+              {displayText(paper.relationship.reason) ? (
+                <span className="text-white/80">{`: ${displayText(paper.relationship.reason)}`}</span>
+              ) : displayText(paper.relationship.explanation) ? (
+                <span className="text-white/80">{`: ${displayText(paper.relationship.explanation)}`}</span>
               ) : (
                 ""
               )}

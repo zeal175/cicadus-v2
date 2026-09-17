@@ -4,12 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "dev": "NODE_OPTIONS='--max-http-header-size=65536' next dev -p 3000",
     "build": "next build",
-    "start": "next start",
+    "start": "NODE_OPTIONS='--max-http-header-size=65536' next start",
     "lint": "next lint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "extension:build": "cd extension && npm install && npm run build",
+    "sjr:refresh": "node scripts/refresh-sjr-journals.mjs",
     "demo:embed-trees": "node scripts/call-demo-embed.mjs"
   },
   "dependencies": {

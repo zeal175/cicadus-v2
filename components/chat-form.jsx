@@ -32,6 +32,7 @@ import {
   ThumbsUp,
   ThumbsDown,
   Check,
+  Brain,
   DiamondPlus,
   Layout,
   Mic,
@@ -77,6 +78,8 @@ import ReactMarkdown from "react-markdown";
 import { TypingAnimation } from "@/components/typing-animation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import CitationTreePopup from "@/components/citationTree/citationTreePopup";
+import CitationGraphView from "@/components/citationGraph/citationGraphView";
+import { LogosBetaTag } from "@/components/logos/LogosMark";
 import PDFUpload from "@/components/PDFUpload";
 import ProjectFileUpload from "@/components/ProjectFileUpload";
 import InlineOnboarding from "@/components/InlineOnboarding";
@@ -139,6 +142,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const [mode, setMode] = useState('research'); // Mode switcher state: 'chat' | 'research' | 'zen'
   const [zenModeProjectId, setZenModeProjectId] = useState(null); // Selected project for zen mode
   const [projectPapers, setProjectPapers] = useState([]); // Papers in selected project
+  const [projectOverviewTab, setProjectOverviewTab] = useState('discovery');
+  const [selectedLogosPaperIds, setSelectedLogosPaperIds] = useState(new Set());
+  const [logosNetworkGraph, setLogosNetworkGraph] = useState(null);
+  const [buildingLogosNetwork, setBuildingLogosNetwork] = useState(false);
   const [showAddSavedPapersDialog, setShowAddSavedPapersDialog] = useState(false);
   const [availableSavedPapers, setAvailableSavedPapers] = useState([]);
   const [loadingSavedPapers, setLoadingSavedPapers] = useState(false);
@@ -161,6 +168,11 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
   const hasActiveResearchJobRef = useRef(false);
   const prevHasActiveResearchJobRef = useRef(false);
+  /** True from Enter until the user/assistant thread is safe to reload from the DB. */
+  const inFlightSubmitRef = useRef(false);
+  const isGeneratingRef = useRef(false);
+  const skipNextConversationLoadRef = useRef(false);
+  const inFlightConversationIdRef = useRef(null);
 
   // Use propProjectId if provided, otherwise use selectedProjectId state
   const activeProjectId = propProjectId || selectedProjectId;
@@ -173,6 +185,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   // Sync propConversationId with state
   // Only sync if we're actually on a conversation page (not just project overview)
   useEffect(() => {
+    if (inFlightSubmitRef.current || isGeneratingRef.current) return;
     if (propConversationId && propConversationId !== currentConversationId) {
       // Only set if we're in a conversation route, not just project overview
       if (propConversationId) {
@@ -186,9 +199,21 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
     }
   }, [propConversationId, propProjectId]);
 
+  // Ensure project overview is visible when a project is selected from sidebar/navigation
+  // without an explicit conversation route.
   useEffect(() => {
-    if (mode === "zen") setMode("research");
-  }, [mode]);
+    if (inFlightSubmitRef.current || isGeneratingRef.current) return;
+    if (activeProjectId && !propConversationId) {
+      setCurrentConversationId(null);
+      setMessages([]);
+    }
+  }, [activeProjectId, propConversationId]);
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+    setMode("zen");
+    setZenModeProjectId(activeProjectId);
+  }, [activeProjectId]);
 
   const { user, loading: authLoading, signOut } = useAuth();
 
@@ -482,6 +507,13 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 }
               }
               
+              if (inFlightSubmitRef.current || isGeneratingRef.current) {
+                setConversationWasNew(false);
+                const convs = await loadConversations();
+                setConversations(convs || []);
+                return;
+              }
+
               setMessages(msgs || []);
               setCurrentConversationId(propConversationId);
               setConversationWasNew(false);
@@ -498,6 +530,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           
           console.log("🔄 Loading initial conversations...");
           const convs = await loadConversations();
+
+          if (inFlightSubmitRef.current || isGeneratingRef.current) {
+            setConversations(convs || []);
+            setConversationWasNew(false);
+            return;
+          }
 
           // If we're in a project context but no conversationId is provided, just show the list
           // Don't auto-create or auto-load any conversation
@@ -543,6 +581,11 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
             try {
               const msgs = await chatService.getConversation(conversationId);
+
+              if (inFlightSubmitRef.current || isGeneratingRef.current) {
+                setConversationWasNew(false);
+                return;
+              }
 
               // Restore thinking state from localStorage for this conversation
               const thinkingStateKey = `thinking_state_${conversationId}`;
@@ -605,12 +648,17 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     });
                   }
 
-                  setMessages(restoredMsgs);
+                  setMessages((prev) => {
+                    if (prev.some((m) => m.isThinking || m.isPlaceholder)) return prev;
+                    return restoredMsgs;
+                  });
                   
                   // Set loading states to ensure UI shows thinking animation
                   if (thinkingData.isThinking) {
                     setIsGenerating(true);
+                    isGeneratingRef.current = true;
                     setIsLoading(true);
+                    setConversationWasNew(false);
                     console.log('🔄 Set loading states for thinking animation');
                   }
 
@@ -631,15 +679,25 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                   }
                 } catch (parseError) {
                   console.error('❌ Error parsing thinking state:', parseError);
-                  setMessages(msgs);
+                  setMessages((prev) => {
+                    if (prev.some((m) => m.isThinking || m.isPlaceholder)) return prev;
+                    return msgs;
+                  });
                 }
               } else {
-                setMessages(msgs);
+                setMessages((prev) => {
+                  if (prev.some((m) => m.isThinking || m.isPlaceholder)) return prev;
+                  return msgs;
+                });
               }
 
-              setConversationWasNew(msgs.length === 0);
+              setConversationWasNew(msgs.length === 0 && !savedThinkingState);
             } catch (msgError) {
               console.error("❌ Error loading messages:", msgError);
+              if (inFlightSubmitRef.current || isGeneratingRef.current) {
+                setConversationWasNew(false);
+                return;
+              }
               setError("Failed to load conversation messages. Please try refreshing the page.");
               setMessages([]);
               setConversationWasNew(true);
@@ -647,6 +705,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           }
         } catch (error) {
           console.error("❌ Error in initial data load:", error);
+          if (inFlightSubmitRef.current || isGeneratingRef.current) {
+            setConversationWasNew(false);
+            return;
+          }
           setError("Failed to load conversations. Please try refreshing the page.");
           // Create a new conversation as fallback
           try {
@@ -665,7 +727,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
       loadInitialData();
     }
-  }, [user, authLoading, propProjectId, propConversationId]);
+  }, [user?.id, authLoading, propProjectId, propConversationId]);
 
   // Load projects
   useEffect(() => {
@@ -745,6 +807,70 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       return newSet;
     });
   };
+
+  const handleToggleLogosPaper = (paperId) => {
+    setSelectedLogosPaperIds(prev => {
+      const next = new Set(prev);
+      if (next.has(paperId)) {
+        next.delete(paperId);
+      } else {
+        next.add(paperId);
+      }
+      return next;
+    });
+  };
+
+  const handleBuildLogosNetwork = async () => {
+    if (!activeProjectId || selectedLogosPaperIds.size < 2) {
+      toast({
+        title: "Select at least two papers",
+        description: "Logos needs two or more papers to build a shared-citation canvas.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setBuildingLogosNetwork(true);
+    try {
+      const response = await fetch(`/api/projects/${activeProjectId}/logos-canvas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectedPaperIds: Array.from(selectedLogosPaperIds) }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to build Logos canvas');
+      }
+      const result = await response.json();
+      setLogosNetworkGraph(result.graph);
+      toast({
+        title: "Logos canvas ready",
+        description: "Shared citations now bridge your selected papers.",
+      });
+    } catch (err) {
+      console.error('Error building Logos canvas:', err);
+      toast({
+        title: "Canvas Failed",
+        description: err.message || "Failed to build Logos canvas",
+        variant: "destructive",
+      });
+    } finally {
+      setBuildingLogosNetwork(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeProjectId || projectPapers.length === 0) {
+      setSelectedLogosPaperIds(new Set());
+      return;
+    }
+    setSelectedLogosPaperIds((prev) => {
+      const currentIds = new Set(projectPapers.map((paper) => paper.id).filter(Boolean));
+      const kept = new Set([...prev].filter((id) => currentIds.has(id)));
+      if (kept.size === 0) return currentIds;
+      return kept;
+    });
+  }, [activeProjectId, projectPapers]);
 
   // Add selected saved papers to project
   const handleAddSelectedSavedPapers = async () => {
@@ -932,11 +1058,50 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   }, [showAddSavedPapersDialog, activeProjectId, projectDetails]);
 
   useEffect(() => {
+    if (projectOverviewTab === 'library' && activeProjectId) {
+      loadAvailableSavedPapers();
+    }
+  }, [projectOverviewTab, activeProjectId, projectDetails]);
+
+  useEffect(() => {
     if (currentConversationId && user) {
+      if (skipNextConversationLoadRef.current) {
+        skipNextConversationLoadRef.current = false;
+        return;
+      }
+
       const loadConversationMessages = async () => {
         try {
           console.log(`🔄 Loading messages for conversation: ${currentConversationId}`);
           const msgs = await chatService.getConversation(currentConversationId);
+
+          const keepOptimisticThread = () => {
+            const inFlightForThisConversation =
+              (inFlightSubmitRef.current || isGeneratingRef.current) &&
+              (!inFlightConversationIdRef.current ||
+                inFlightConversationIdRef.current === currentConversationId);
+            if (inFlightForThisConversation) {
+              setConversationWasNew(false);
+              return true;
+            }
+            return false;
+          };
+
+          if (keepOptimisticThread()) {
+            return;
+          }
+
+          const replaceUnlessInFlight = (nextMessages) => {
+            setMessages((prev) => {
+              if (
+                inFlightConversationIdRef.current === currentConversationId &&
+                prev.some((m) => m.isThinking || m.isPlaceholder)
+              ) {
+                return prev;
+              }
+              return nextMessages;
+            });
+          };
           
           // Restore thinking state from localStorage for this conversation
           const thinkingStateKey = `thinking_state_${currentConversationId}`;
@@ -972,27 +1137,45 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 );
               }
 
-              setMessages(restoredMsgs);
+              if (
+                thinkingData.isThinking &&
+                thinkingData.userQuery &&
+                !restoredMsgs.some((m) => m.role === "user" && m.content === thinkingData.userQuery)
+              ) {
+                restoredMsgs = [
+                  {
+                    id: `user-restored-${currentConversationId}`,
+                    role: "user",
+                    content: thinkingData.userQuery,
+                    conversation_id: currentConversationId,
+                  },
+                  ...restoredMsgs,
+                ];
+              }
+
+              replaceUnlessInFlight(restoredMsgs);
               
               // Restore loading states if thinking
               if (thinkingData.isThinking) {
                 setIsGenerating(true);
+                isGeneratingRef.current = true;
                 setIsLoading(true);
                 setCurrentMessageId(thinkingData.placeholderId);
+                setConversationWasNew(false);
               } else {
-                setMessages(msgs);
+                replaceUnlessInFlight(msgs);
                 setIsGenerating(false);
+                isGeneratingRef.current = false;
                 setIsLoading(false);
+                setConversationWasNew(msgs.length === 0);
               }
-              
-              setConversationWasNew(restoredMsgs.length === 0 || (restoredMsgs.length === 1 && restoredMsgs[0].isThinking));
             } catch (parseError) {
               console.error('❌ Error parsing thinking state:', parseError);
-              setMessages(msgs);
+              replaceUnlessInFlight(msgs);
               setConversationWasNew(msgs.length === 0);
             }
           } else {
-            setMessages(msgs);
+            replaceUnlessInFlight(msgs);
             setConversationWasNew(msgs.length === 0);
           }
 
@@ -1002,6 +1185,10 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           }, 100);
         } catch (error) {
           console.error("❌ Error loading conversation messages:", error);
+          if (inFlightSubmitRef.current || isGeneratingRef.current) {
+            setConversationWasNew(false);
+            return;
+          }
           setError("Failed to load messages. Please try refreshing the page.");
           setMessages([]);
           setConversationWasNew(true);
@@ -1010,10 +1197,12 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
       loadConversationMessages();
     }
-  }, [currentConversationId, user]);
+  }, [currentConversationId, user?.id]);
 
   useEffect(() => {
-    if (!currentConversationId) setConversationWasNew(true);
+    if (!currentConversationId && !inFlightSubmitRef.current && !isGeneratingRef.current) {
+      setConversationWasNew(true);
+    }
   }, [currentConversationId]);
 
   // Clear completed jobs when starting a new conversation
@@ -1022,6 +1211,14 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       clearCompletedJobs();
     }
   }, [conversationWasNew]);
+
+  useEffect(() => {
+    isGeneratingRef.current = isGenerating;
+    if (!isGenerating) {
+      inFlightSubmitRef.current = false;
+      inFlightConversationIdRef.current = null;
+    }
+  }, [isGenerating]);
 
   useEffect(() => {
     let phaseTimer;
@@ -1894,7 +2091,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
       conversation_id: currentConversationId,
       contentType: "chat",
       papersUsed: data.papersUsed || null, // Include papersUsed for Zen mode citations
-      mode: data.mode || null
+      mode: data.mode || null,
+      conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+      projectId: data.projectId || null,
     };
   };
 
@@ -1938,12 +2137,21 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
         citation: ensureString(paper.citationCount || paper.citation) || "",
         link: ensureString(paper.url || paper.link) || "#",
         source: paper.source,
+        publisher: paper.publisher || null,
+        publisherFamily: paper.publisherFamily || null,
+        quartile: paper.quartile || null,
+        scopusIndexed: paper.scopusIndexed || false,
+        issn: paper.issn || null,
+        venue: paper.venue || paper.journal || paper.containerTitle || null,
+        journal: paper.journal || paper.venue || paper.containerTitle || null,
         relevanceScore: paper.valueScore || paper.relevanceScore || 0,
         readingReasons: paper.readingReasons || [],
         actionItems: paper.actionItems || [],
         excerpt: paper.excerpt || null,
         doi: paper.doi || null,
         url: paper.url || paper.link || null,
+        arxivId: paper.arxivId || null,
+        paperId: paper.paperId || paper.id || null,
         accessibility: paper.accessibility || 'abstract-only',
         position: paper.position || 0,
         connectionType: paper.networkRelevance?.connectionType || 'distant',
@@ -1974,6 +2182,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
         additionalCount: processedAdditionalPapers.length
       },
       intentSignature: data.intentSignature || {},
+      querySignals: data.querySignals || data.metadata?.querySignals || data.searchMetadata?.querySignals,
       searchMetadata: data.searchMetadata,
       metadata: data.metadata,
       jobId: jobId || null
@@ -1992,7 +2201,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
   const handleSubmit = async (e) => {
     e.preventDefault();
     if ((!input.trim() && !fileContent) || isLoading || !user) return;
-    if (isGenerating) return;
+    if (isGenerating || inFlightSubmitRef.current) return;
 
     // Client-side guard: server still enforces 403 (cannot bypass by tampering).
     if (mode === "research") {
@@ -2005,6 +2214,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
     let conversationId = currentConversationId;
 
+    inFlightSubmitRef.current = true;
+    isGeneratingRef.current = true;
+    inFlightConversationIdRef.current = currentConversationId || null;
     // 1) Immediately switch layout out of "new chat"
     setConversationWasNew(false);
 
@@ -2042,6 +2254,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
     // Use an async IIFE to handle the request logic
     (async () => {
+      let handedOffToBackgroundJob = false;
       try {
         // Scroll to the bottom to make room for the response
         setTimeout(() => {
@@ -2082,6 +2295,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
         if (!conversationId) {
           const newConversation = await chatService.createConversation('New Chat', activeProjectId);
           conversationId = newConversation.id;
+          userMessage.conversation_id = conversationId;
+          inFlightConversationIdRef.current = conversationId;
+          skipNextConversationLoadRef.current = true;
           setCurrentConversationId(newConversation.id);
           setConversations((prev) => [newConversation, ...prev]);
           
@@ -2097,12 +2313,28 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           }
         }
 
+        if (conversationId) {
+          try {
+            localStorage.setItem(`thinking_state_${conversationId}`, JSON.stringify({
+              isThinking: true,
+              placeholderId,
+              userQuery: userMessage.content,
+              jobStatus: 'pending',
+            }));
+          } catch {
+            /* ignore private-mode / quota */
+          }
+        }
+
         // Route based on selected mode
         let endpoint = "/api/router";
         
         // Determine projectId and endpoint based on mode
         let projectIdForRequest = null;
-        if (mode === 'zen') {
+        if (activeProjectId) {
+          // Project chats are Logos/Zen-aware by default and can be scoped to selected papers.
+          projectIdForRequest = activeProjectId;
+        } else if (mode === 'zen') {
           // Zen mode uses projectId from zen mode selector (not sidebar)
           projectIdForRequest = zenModeProjectId;
           if (!zenModeProjectId) {
@@ -2130,8 +2362,9 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
           fileContent,
           fileName: uploadedFile?.name,
           projectId: projectIdForRequest,
+          selectedPaperIds: activeProjectId ? Array.from(selectedLogosPaperIds) : [],
           // Add mode hint for router to respect user's choice
-          mode: mode
+          mode: activeProjectId ? 'zen' : mode
         };
 
         const controller = new AbortController();
@@ -2167,6 +2400,8 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
             );
             setInput(userMessage.content);
             setIsGenerating(false);
+            isGeneratingRef.current = false;
+            inFlightSubmitRef.current = false;
             setIsLoading(false);
             clearTimeout(timeout);
             let citRem = Number(billingEntitlement?.freeCitationTreeRemaining) || 0;
@@ -2255,6 +2490,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
 
           // Add job to active tracking
           addActiveJob(data.jobId);
+          handedOffToBackgroundJob = true;
 
           const pollIntervalMs = 2000;
           const maxPolls = 450; // ~15 minutes for research jobs
@@ -2592,8 +2828,14 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
         setCurrentMessageId(placeholderId);
         setError(friendlyError.message);
       } finally {
-        setIsLoading(false);
-        setIsGenerating(false);
+        if (!handedOffToBackgroundJob) {
+          inFlightSubmitRef.current = false;
+          isGeneratingRef.current = false;
+          setIsLoading(false);
+          setIsGenerating(false);
+        } else {
+          setIsLoading(false);
+        }
         clearTimeout(timeout);
       }
     })();
@@ -3463,7 +3705,7 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               </button>
             </div>
 
-            {/* New Chat and Saved Papers */}
+            {/* New Chat and Cicadus Logos */}
             <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
               <button onClick={createNewChat} className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md">
                 <FilePenLine className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
@@ -3473,8 +3715,11 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                 onClick={() => router.push('/saved-papers')}
                 className="flex items-center gap-3 w-full px-3 py-2 text-sm text-gray-300 hover:bg-[#1B1B1B] rounded-md"
               >
-                <DiamondPlus className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
-                <span className={`whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>Saved Papers</span>
+                <Brain className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
+                <span className={`inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${sidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-full opacity-100'}`}>
+                  Cicadus Logos
+                  <LogosBetaTag />
+                </span>
               </button>
 
             </div>
@@ -3531,9 +3776,21 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
               </DialogContent>
             </Dialog>
 
-            {/* Projects section hidden */}
-            {false && !sidebarCollapsed && (
+            {/* Projects section */}
+            {!sidebarCollapsed && (
               <div className="space-y-1.5 lg:space-y-1.5 space-y-2 mb-6 lg:mb-6 mb-8">
+                <div className="flex items-center justify-between px-2.5">
+                  <h2 className="text-[#84CC16]/90 text-[13px] lg:text-[13px] xl:text-[14px] font-poppins font-medium">
+                    Projects
+                  </h2>
+                  <button
+                    onClick={() => router.push('/projects')}
+                    className="text-[11px] text-white/55 hover:text-white transition-colors"
+                    title="Open Projects"
+                  >
+                    Manage
+                  </button>
+                </div>
                 {/* New Project Dialog - Hidden for now */}
                 {/* <Dialog open={createProjectDialogOpen} onOpenChange={setCreateProjectDialogOpen}>
                   <DialogTrigger asChild>
@@ -3617,6 +3874,14 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                       );
                     })}
                   </div>
+                )}
+                {projects.length === 0 && (
+                  <button
+                    onClick={() => router.push('/projects')}
+                    className="w-full text-left px-3 py-2 rounded-md text-sm text-white/55 hover:bg-[#1B1B1B] hover:text-white transition-colors"
+                  >
+                    No projects yet. Create one in Projects.
+                  </button>
                 )}
               </div>
             )}
@@ -3922,12 +4187,165 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                     </div>
                   </div>
 
-                  {/* Papers List */}
+                  {/* Papers / Library Tabs */}
                   <div className="flex-1 overflow-y-auto">
                     <div className="max-w-4xl mx-auto px-6 py-5">
+                      <div className="mb-4 rounded-xl border border-white/10 bg-black/20 p-3">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="inline-flex w-fit rounded-lg border border-white/10 bg-[#1B1B1B]/80 p-1">
+                            <button
+                              type="button"
+                              onClick={() => setProjectOverviewTab('discovery')}
+                              className={cn(
+                                "rounded-md px-3 py-1.5 text-sm transition-colors",
+                                projectOverviewTab === 'discovery'
+                                  ? "bg-lime-500/20 text-lime-300"
+                                  : "text-white/50 hover:text-white"
+                              )}
+                            >
+                              Discovery
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setProjectOverviewTab('library')}
+                              className={cn(
+                                "rounded-md px-3 py-1.5 text-sm transition-colors",
+                                projectOverviewTab === 'library'
+                                  ? "bg-lime-500/20 text-lime-300"
+                                  : "text-white/50 hover:text-white"
+                              )}
+                            >
+                              My Library
+                            </button>
+                          </div>
+                          {projectOverviewTab === 'discovery' && projectPapers.length > 0 && !logosNetworkGraph && (
+                            <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-3">
+                              <span className="text-xs text-white/45 sm:text-right">
+                                {selectedLogosPaperIds.size} selected for Logos
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleBuildLogosNetwork}
+                                disabled={buildingLogosNetwork || selectedLogosPaperIds.size < 2}
+                                className="h-8 bg-lime-500 text-black hover:bg-lime-400"
+                              >
+                                {buildingLogosNetwork ? "Building..." : "Build Logos canvas"}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        {projectOverviewTab === 'discovery' && !logosNetworkGraph && (
+                          <p className="mt-3 border-t border-white/5 pt-3 text-xs leading-relaxed text-white/45">
+                            Select two or more project papers, then open the canvas to see shared citations. Project chat
+                            uses the same selection for Logos-style answers.
+                          </p>
+                        )}
+                      </div>
+                      {logosNetworkGraph && projectOverviewTab === 'discovery' && (
+                        <div className="mb-4 overflow-hidden rounded-xl border border-[#DDD]/20 bg-[#050505]/30">
+                          <div className="flex flex-col gap-2 border-b border-white/10 bg-[#1B1B1B]/95 px-4 py-2.5 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <GitCompare className="h-4 w-4 flex-shrink-0 text-lime-400" aria-hidden />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium text-white">Logos canvas</p>
+                                <p className="truncate text-xs text-white/45">Shared citations across your selection</p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setLogosNetworkGraph(null)}
+                              className="flex flex-shrink-0 items-center justify-center gap-2 rounded-md border border-[#DDD]/20 bg-[#DDD]/10 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[#DDD]/20"
+                            >
+                              Back to papers
+                            </button>
+                          </div>
+                          <div className="h-[min(520px,70vh)] min-h-[300px]">
+                            <CitationGraphView
+                              citationId={logosNetworkGraph.id}
+                              citationData={logosNetworkGraph}
+                              onClose={() => setLogosNetworkGraph(null)}
+                            />
+                          </div>
+                        </div>
+                      )}
                       {loadingProject ? (
                         <div className="flex items-center justify-center py-12">
                           <CircularProgress className="w-8 h-8" />
+                        </div>
+                      ) : projectOverviewTab === 'library' ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <p className="text-sm text-white/50">
+                              Add saved papers to this project, then select them in Discovery for Logos analysis.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={loadAvailableSavedPapers}
+                              className="text-xs text-lime-300 hover:text-lime-200"
+                            >
+                              Refresh
+                            </button>
+                          </div>
+                          {loadingSavedPapers ? (
+                            <div className="flex items-center justify-center py-8">
+                              <CircularProgress className="w-6 h-6" />
+                            </div>
+                          ) : availableSavedPapers.length === 0 ? (
+                            <div className="rounded-lg border border-white/10 bg-black/20 p-6 text-center text-sm text-white/45">
+                              All saved papers are already in this project, or your library is empty.
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {availableSavedPapers.map((paper) => (
+                                <Card
+                                  key={paper.id}
+                                  className={`bg-[#050505]/30 border-[#DDD]/20 hover:border-[#DDD]/40 cursor-pointer transition-colors ${
+                                    selectedSavedPaperIds.has(paper.id) ? 'border-lime-500/60 bg-lime-500/5' : ''
+                                  }`}
+                                  onClick={() => handleToggleSavedPaper(paper.id)}
+                                >
+                                  <CardContent className="p-4">
+                                    <div className="flex items-start gap-3">
+                                      <Checkbox
+                                        checked={selectedSavedPaperIds.has(paper.id)}
+                                        onCheckedChange={() => handleToggleSavedPaper(paper.id)}
+                                        className="mt-0.5 flex-shrink-0"
+                                        onClick={(e) => e.stopPropagation()}
+                                      />
+                                      <div className="flex-1 min-w-0">
+                                        <h3 className="text-sm font-light text-white break-words">
+                                          {paper.name}
+                                        </h3>
+                                        {paper.description && (
+                                          <p className="text-xs text-white/40 mt-1 line-clamp-2 break-words">
+                                            {paper.description}
+                                          </p>
+                                        )}
+                                        {paper.ingestion_status && (
+                                          <p className="mt-2 text-[11px] uppercase tracking-wide text-white/35">
+                                            {paper.ingestion_status}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </CardContent>
+                                </Card>
+                              ))}
+                              <div className="sticky bottom-2 flex items-center justify-between rounded-lg border border-white/10 bg-[#1B1B1B]/95 p-3 backdrop-blur">
+                                <span className="text-sm text-white/60">
+                                  {selectedSavedPaperIds.size} paper{selectedSavedPaperIds.size !== 1 ? 's' : ''} selected
+                                </span>
+                                <Button
+                                  onClick={handleAddSelectedSavedPapers}
+                                  disabled={selectedSavedPaperIds.size === 0 || addingSavedPapers}
+                                  className="bg-lime-500 text-black hover:bg-lime-400"
+                                >
+                                  {addingSavedPapers ? "Adding..." : "Add Selected"}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (() => {
                         if (projectPapers.length === 0) {
@@ -3943,10 +4361,21 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                             {projectPapers.map((paper, idx) => (
                               <div
                                 key={paper.id || idx}
-                                className="bg-[#050505]/30 backdrop-blur-sm border border-[#DDD]/20 hover:border-[#DDD]/40 transition-all duration-300 group rounded-lg p-4"
+                                className={cn(
+                                  "bg-[#050505]/30 backdrop-blur-sm border transition-all duration-300 group rounded-lg p-4",
+                                  selectedLogosPaperIds.has(paper.id)
+                                    ? "border-lime-500/35 hover:border-lime-500/50 bg-lime-500/[0.04]"
+                                    : "border-[#DDD]/20 hover:border-[#DDD]/40"
+                                )}
                               >
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-3 flex-1 min-w-0">
+                                    <Checkbox
+                                      checked={selectedLogosPaperIds.has(paper.id)}
+                                      onCheckedChange={() => handleToggleLogosPaper(paper.id)}
+                                      className="flex-shrink-0"
+                                      title="Include in Logos analysis"
+                                    />
                                     <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#DDD]/5 flex items-center justify-center group-hover:bg-[#DDD]/10 transition-all duration-200">
                                       <FileText className="w-4 h-4 text-[#DDD]" />
                                     </div>
@@ -3957,6 +4386,11 @@ export function ChatForm({ projectId: propProjectId = null, conversationId: prop
                                       {paper.description && (
                                         <p className="text-white/40 text-xs mt-1 line-clamp-1 leading-relaxed">
                                           {paper.description}
+                                        </p>
+                                      )}
+                                      {paper.ingestion_status && (
+                                        <p className="mt-1 text-[11px] uppercase tracking-wide text-white/30">
+                                          {paper.ingestion_status}
                                         </p>
                                       )}
                                     </div>

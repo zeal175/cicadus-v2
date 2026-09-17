@@ -5,16 +5,19 @@ import { successiveSearch } from "@/lib/paper_search/successiveSearch";
 import { JOB_CONFIG, getJobTimeout } from "@/lib/jobConfig";
 import { getMemoryConfig, validateMemoryConfig, getMemoryStats } from "@/lib/chatMemoryConfig";
 import { uploadPDFToStorage } from "@/lib/storage";
-import { getCanonicalPaperId } from "@/lib/paperIdResolver";
+import { getCanonicalPaperId, extractDoiFromPaper, extractArxivIdFromPaper, titlesLikelySamePaper } from "@/lib/paperIdResolver";
 import { calculateNetworkRelevanceScore, generateReadingReasonsForEssentialPapers, generateActionItems, discoverPapersFromCitationNetworks, generateFallbackReasons } from "@/lib/enhancedNetworkScoring";
 import { parsePdfToPages, scorePageRelevance, buildExcerptFromPages } from "@/lib/pageIndexingService";
 import { resolvePaperPdf } from "@/lib/paper_search/pdfResolver";
+import { getQuerySignals, getRecencyBiasScore } from "@/lib/paper_search/querySignals";
+import { enrichPaperWithPublisher, getPreferredPublisherScore } from "@/lib/paper_search/publisherUtils";
+import { enrichAndGatePapers } from "@/lib/paper_search/journalQuality";
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
 /** Exclusion-reason calls are many per job; use Flash by default to avoid 503 from hammering Pro. Override with GEMINI_EXCLUSION_MODEL. */
 const GEMINI_EXCLUSION_MODEL =
-  process.env.GEMINI_EXCLUSION_MODEL || "gemini-2.0-flash";
+  process.env.GEMINI_EXCLUSION_MODEL || "gemini-2.5-flash";
 /** Max parallel exclusion LLM calls (default 4). */
 const EXCLUSION_LLM_CONCURRENCY = Math.max(
   1,
@@ -52,6 +55,51 @@ function chunkArray(arr, size) {
   const out = [];
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
   return out;
+}
+
+function normalizeResultText(value) {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value).replace(/\s+/g, " ").trim();
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeResultText).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+  if (typeof value === "object") {
+    if (value._ != null) return normalizeResultText(value._);
+    if (value["#text"] != null) return normalizeResultText(value["#text"]);
+    if (value.text != null) return normalizeResultText(value.text);
+    if (value.value != null) return normalizeResultText(value.value);
+    if (value.title != null) return normalizeResultText(value.title);
+    if (value.name != null) return normalizeResultText(value.name);
+    return Object.entries(value)
+      .filter(([key]) => key !== "$" && key !== "attributes")
+      .map(([, nestedValue]) => normalizeResultText(nestedValue))
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return "";
+}
+
+function normalizePaperResult(paper = {}) {
+  const authors = Array.isArray(paper.authors)
+    ? paper.authors.map(normalizeResultText).filter(Boolean)
+    : normalizeResultText(paper.authors)
+      ? [normalizeResultText(paper.authors)]
+      : [];
+  return {
+    ...paper,
+    title: normalizeResultText(paper.title) || "Untitled",
+    abstract: normalizeResultText(paper.abstract),
+    author: normalizeResultText(paper.author),
+    authors,
+    publisher: normalizeResultText(paper.publisher),
+    venue: normalizeResultText(paper.venue),
+    journal: normalizeResultText(paper.journal),
+    source: normalizeResultText(paper.source),
+  };
 }
 
 // Helper function to check if job is cancelled
@@ -243,6 +291,118 @@ function sanitizeStringForPrompt(str) {
     .trim();
 }
 
+async function enrichShortlistWithPageContext(papers, query, options = {}) {
+  const {
+    shortlistSize = Math.min(24, Math.max(12, papers.length)),
+    concurrency = 3,
+    pdfTimeoutMs = 12000,
+    maxWallMs = 45000,
+  } = options;
+
+  const enrichedPapers = papers.map((paper) => ({ ...paper }));
+  const shortlist = enrichedPapers.slice(0, Math.min(shortlistSize, enrichedPapers.length));
+  const deadline = Date.now() + maxWallMs;
+  const stats = {
+    attempted: 0,
+    extracted: 0,
+    timedOut: 0,
+    failed: 0,
+  };
+
+  const enrichOne = async (paper) => {
+    if (Date.now() >= deadline) {
+      stats.timedOut += 1;
+      return {
+        ...paper,
+        contentScore: paper.contentScore ?? 0,
+        contentScoreDetails: {
+          ...(paper.contentScoreDetails || {}),
+          skipped: 'deadline',
+        },
+      };
+    }
+
+    stats.attempted += 1;
+
+    try {
+      const pdfResult = await resolvePaperPdf(paper, { download: true, timeout: pdfTimeoutMs });
+      if (!pdfResult.buffer) {
+        return {
+          ...paper,
+          contentScore: paper.contentScore ?? 0,
+          contentScoreDetails: {
+            resolvedVia: pdfResult.resolvedVia,
+            pdfUrl: pdfResult.pdfUrl || null,
+            extracted: false,
+          },
+        };
+      }
+
+      const pages = await parsePdfToPages(pdfResult.buffer);
+      if (!pages.length) {
+        stats.failed += 1;
+        return {
+          ...paper,
+          contentScore: paper.contentScore ?? 0,
+          contentScoreDetails: {
+            resolvedVia: pdfResult.resolvedVia,
+            pdfUrl: pdfResult.pdfUrl || null,
+            extracted: false,
+            pageCount: 0,
+          },
+        };
+      }
+
+      const pageScore = scorePageRelevance(pages, query);
+      const excerpt = buildExcerptFromPages(pages, query, 500);
+      stats.extracted += 1;
+
+      return {
+        ...paper,
+        contentScore: Math.max(0, Math.min(1, pageScore.score || 0)),
+        contentScoreDetails: {
+          resolvedVia: pdfResult.resolvedVia,
+          pdfUrl: pdfResult.pdfUrl || null,
+          bestPageIdx: pageScore.bestPageIdx,
+          pageCount: pages.length,
+          extracted: true,
+        },
+        excerpt: excerpt ? sanitizeStringForPrompt(excerpt) : paper.excerpt || null,
+        excerptSource: excerpt ? `page_indexed_prescreen_${pdfResult.resolvedVia}` : paper.excerptSource,
+        extractionStatus: excerpt ? 'full-text' : paper.extractionStatus || 'partial',
+        hasFullText: pages.some((page) => (page.content || '').length > 100) || paper.hasFullText || false,
+      };
+    } catch (error) {
+      stats.failed += 1;
+      console.warn(`⚠️ [CONTEXT PRESCREEN] Failed for "${paper.title}":`, error.message);
+      return {
+        ...paper,
+        contentScore: paper.contentScore ?? 0,
+        contentScoreDetails: {
+          ...(paper.contentScoreDetails || {}),
+          extracted: false,
+          error: error.message,
+        },
+      };
+    }
+  };
+
+  for (let i = 0; i < shortlist.length; i += concurrency) {
+    if (Date.now() >= deadline) {
+      stats.timedOut += shortlist.length - i;
+      break;
+    }
+
+    const batch = shortlist.slice(i, i + concurrency);
+    const batchResults = await Promise.all(batch.map(enrichOne));
+    batchResults.forEach((paper, batchIndex) => {
+      enrichedPapers[i + batchIndex] = paper;
+    });
+  }
+
+  return { papers: enrichedPapers, stats };
+}
+
 // Use service role client for background processing
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -343,6 +503,8 @@ async function processResearchJobInBackground(jobId, title) {
     let researchResults;
     let searchMetadata = {};
     let intentSignature = null; // Initialize outside block scope
+    const querySignals = getQuerySignals(title);
+    console.log(`🎛️ Research query signals:`, querySignals);
     
     if (shouldUseSuccessiveSearch) {
       console.log("🚀 Using successive search for comprehensive results");
@@ -362,7 +524,8 @@ async function processResearchJobInBackground(jobId, title) {
       const successiveResults = await successiveSearch(title, {
         maxResults: 100, // Increased to extract more quality papers
         useAdvancedSources: true,
-        onProgress: progressCallback
+        onProgress: progressCallback,
+        recencyIntent: querySignals.recency
       });
       
       // #region agent log
@@ -376,7 +539,8 @@ async function processResearchJobInBackground(jobId, title) {
         totalResults: successiveResults.totalResults,
         searchHistory: successiveResults.searchHistory,
         finalSummary: successiveResults.finalSummary,
-        insights: successiveResults.insights
+        insights: successiveResults.insights,
+        querySignals
       };
       
       // #region agent log
@@ -419,8 +583,10 @@ async function processResearchJobInBackground(jobId, title) {
           totalResults: 0,
           searchHistory: searchMetadata.searchHistory || [],
           finalSummary: searchMetadata.finalSummary || "No papers found for this query.",
-          insights: searchMetadata.insights || {}
+          insights: searchMetadata.insights || {},
+          querySignals
         },
+        querySignals,
         enhancedSummary: {
           prelude: `I searched extensively for papers related to "${title}" but couldn't find any relevant results.`,
           keyFindings: "This could be due to: 1) Very specific or niche topic, 2) Recent research not yet indexed, 3) Different terminology used in the field, or 4) API rate limits affecting the search.",
@@ -461,8 +627,12 @@ async function processResearchJobInBackground(jobId, title) {
     await updateJobProgress(jobId, 82, 'Deduplicating and scoring papers...');
     
     // Deduplicate papers before scoring
-    const deduplicatedPapers = deduplicatePapers(researchResults);
-    console.log(`🔄 Deduplication: ${researchResults.length} → ${deduplicatedPapers.length} papers`);
+    const normalizedResearchResults = researchResults.map(normalizePaperResult);
+    const publisherEnriched = deduplicatePapers(normalizedResearchResults.map(enrichPaperWithPublisher));
+    console.log(`🔄 Deduplication: ${researchResults.length} → ${publisherEnriched.length} papers`);
+    const qualityGated = await enrichAndGatePapers(publisherEnriched);
+    const deduplicatedPapers = qualityGated.papers;
+    console.log(`🎚️ Journal quality gate: ${publisherEnriched.length} → ${deduplicatedPapers.length} papers${qualityGated.relaxed ? ' (quartile relaxed)' : ''}`);
     
     // Update progress for network-based scoring
     await updateJobProgress(jobId, 85, 'Analyzing paper relevance with network-based scoring...');
@@ -644,7 +814,7 @@ async function processResearchJobInBackground(jobId, title) {
                 const boostedScore = rawScore * 1.1; // 10% boost for being discovered via citation network
                 
                 return {
-                  ...paper,
+                  ...enrichPaperWithPublisher(paper),
                   networkRelevance: {
                     ...networkRelevance,
                     rawScore: boostedScore,
@@ -657,7 +827,7 @@ async function processResearchJobInBackground(jobId, title) {
               } catch (error) {
                 console.error(`Error scoring discovered paper ${paper.title}:`, error);
                 return {
-                  ...paper,
+                  ...enrichPaperWithPublisher(paper),
                   networkRelevance: {
                     score: 0,
                     connectionDistance: 3,
@@ -671,8 +841,8 @@ async function processResearchJobInBackground(jobId, title) {
             })
           );
           
-          // Add discovered papers to the sorted papers list
-          sortedPapers.push(...discoveredWithScores);
+          const gatedDiscovered = await enrichAndGatePapers(discoveredWithScores);
+          sortedPapers.push(...gatedDiscovered.papers);
           
           // Re-sort with discovered papers included
           sortedPapers.sort((a, b) => {
@@ -682,26 +852,48 @@ async function processResearchJobInBackground(jobId, title) {
             return b.valueScore - a.valueScore;
           });
           
-          console.log(`📊 After citation network discovery: ${sortedPapers.length} total papers (${discoveredPapers.length} newly discovered)`);
+          console.log(`📊 After citation network discovery: ${sortedPapers.length} total papers (${gatedDiscovered.papers.length}/${discoveredPapers.length} newly discovered passed quality gate)`);
         }
       } catch (error) {
         console.warn(`⚠️ Citation network discovery failed, continuing with original papers:`, error.message);
       }
     }
     
-    // REVAMPED: Select essential papers with ACCESSIBILITY PRIORITY
-    // Prioritize papers with free full-text access while maintaining quality
-    await updateJobProgress(jobId, 88, 'Selecting essential papers...');
-    
     // Configuration
-    const HIGH_RELEVANCE_THRESHOLD = 0.85; // Slightly lowered to include more accessible papers
-    const MIN_ESSENTIAL_COUNT = 5;
-    const MAX_ESSENTIAL_COUNT = 6;
+    const MIN_ESSENTIAL_COUNT = querySignals.essentialCounts.min;
+    const MAX_ESSENTIAL_COUNT = querySignals.essentialCounts.max;
+    const HIGH_RELEVANCE_THRESHOLD = MAX_ESSENTIAL_COUNT > 6
+      ? 0.80
+      : 0.85; // Slightly lowered to include more accessible papers
+    console.log(`🎛️ Essential paper target:`, {
+      min: MIN_ESSENTIAL_COUNT,
+      max: MAX_ESSENTIAL_COUNT,
+      vagueness: querySignals.vagueness,
+      highRelevanceThreshold: HIGH_RELEVANCE_THRESHOLD
+    });
+
+    await updateJobProgress(jobId, 88, 'Reading candidate paper context...');
+    const { papers: contextEnrichedPapers, stats: contextScoringStats } = await enrichShortlistWithPageContext(
+      sortedPapers,
+      title,
+      {
+        shortlistSize: Math.min(24, Math.max(12, MAX_ESSENTIAL_COUNT * 3)),
+        concurrency: 3,
+        pdfTimeoutMs: 12000,
+        maxWallMs: 45000,
+      }
+    );
+    console.log(`📄 Context pre-screen complete:`, contextScoringStats);
+    querySignals.contextScoring = contextScoringStats;
+
+    // REVAMPED: Select essential papers with verified content context where available
+    // Prioritize papers with query-relevant full-text excerpts while maintaining accessibility and quality.
+    await updateJobProgress(jobId, 89, 'Selecting essential papers...');
     
     // Helper function to calculate accessibility score
     const getAccessibilityScore = (paper) => {
-      // Full text already extracted = highest priority (1.0)
-      if (paper.fullText && paper.hasFullText) return 1.0;
+      // Verified full text/page context extracted = highest priority (1.0)
+      if (paper.hasFullText || paper.contentScoreDetails?.extracted) return 1.0;
       
       // ArXiv papers = very high priority (0.95) - always free
       const isArxiv = paper.isArxiv || 
@@ -725,23 +917,34 @@ async function processResearchJobInBackground(jobId, title) {
       // No accessibility info = low priority (0.2)
       return 0.2;
     };
+
+    const wantsRecent = Boolean(querySignals.recency?.wantsRecent);
+    const getRecencyScore = (paper) =>
+      getRecencyBiasScore(paper.year, { wantsRecent });
     
-    // Calculate combined score: relevance (70%) + accessibility (30%)
-    // This ensures quality isn't sacrificed but free access is preferred
-    const papersWithCombinedScore = sortedPapers.map(paper => {
+    // Calculate combined score: relevance stays dominant; recency is a default nudge
+    // (stronger when the query explicitly asks for recent work).
+    const papersWithCombinedScore = contextEnrichedPapers.map(paper => {
       const relevanceScore = paper.relevanceScore !== undefined 
         ? paper.relevanceScore 
         : Math.min(paper.valueScore / 150, 1.0);
       const accessibilityScore = getAccessibilityScore(paper);
+      const publisherScore = getPreferredPublisherScore(paper);
+      const recencyScore = getRecencyScore(paper);
+      const contentScore = Math.max(0, Math.min(1, paper.contentScore ?? 0));
       
-      // Combined score: 70% relevance + 30% accessibility
-      // This means a 90% relevant free paper beats an 85% relevant paywalled paper
-      const combinedScore = (relevanceScore * 0.7) + (accessibilityScore * 0.3);
+      const combinedScore = wantsRecent
+        ? (relevanceScore * 0.45) + (contentScore * 0.25) + (accessibilityScore * 0.10) + (publisherScore * 0.10) + (recencyScore * 0.10)
+        : (relevanceScore * 0.46) + (contentScore * 0.24) + (accessibilityScore * 0.14) + (publisherScore * 0.08) + (recencyScore * 0.08);
+
       
       return {
         ...paper,
         relevanceScore,
+        contentScore,
         accessibilityScore,
+        publisherScore,
+        recencyScore,
         combinedScore,
         accessibilityType: accessibilityScore >= 0.95 ? 'full-free' :
                           accessibilityScore >= 0.85 ? 'pdf-available' :
@@ -772,9 +975,15 @@ async function processResearchJobInBackground(jobId, title) {
     const veryHighRelevance = papersWithCombinedScore.filter(p => 
       p.relevanceScore >= 0.95
     );
+    const verifiedFullTextCandidates = papersWithCombinedScore.filter(p =>
+      (p.hasFullText || p.contentScoreDetails?.extracted) &&
+      p.accessibilityScore >= 0.5 &&
+      (p.contentScore >= 0.05 || p.relevanceScore >= HIGH_RELEVANCE_THRESHOLD)
+    );
     
     console.log(`📊 High relevance + accessible papers: ${highRelevanceAccessible.length}`);
     console.log(`📊 Very high relevance papers (any access): ${veryHighRelevance.length}`);
+    console.log(`📄 Verified full-text candidates: ${verifiedFullTextCandidates.length}`);
     
     // #region agent log
     // #endregion
@@ -796,6 +1005,39 @@ async function processResearchJobInBackground(jobId, title) {
       }
       return false;
     };
+
+    // Nudge a couple of last-2-year papers into essentials. Explicit "recent"
+    // queries keep the stronger 3-slot newest-year reservation.
+    const recentSlotLimit = wantsRecent
+      ? Math.min(3, Math.ceil(MAX_ESSENTIAL_COUNT / 3))
+      : Math.min(2, Math.max(1, Math.ceil(MAX_ESSENTIAL_COUNT / 5)));
+    const currentYear = new Date().getFullYear();
+    const recentCandidates = papersWithCombinedScore
+      .filter((p) => {
+        const year = Number(p.year);
+        return Number.isFinite(year) && year > 1900 && currentYear - year <= 2;
+      })
+      .filter((p) =>
+        (p.contentScore >= (wantsRecent ? 0.15 : 0.08) || p.relevanceScore >= HIGH_RELEVANCE_THRESHOLD) &&
+        p.accessibilityScore >= 0.5
+      )
+      .slice(0, recentSlotLimit);
+
+    for (const paper of recentCandidates) {
+      addPaper(paper);
+    }
+    if (recentCandidates.length > 0) {
+      console.log(`🆕 Recency nudge: added ${recentCandidates.length} paper(s) from the last 2 years before standard fill`);
+    }
+
+    // Strategy 0: Prefer papers whose PDF/full text was actually downloaded and scanned.
+    // Metadata-only papers can still fill gaps, but they should not outrank a strong
+    // verified full-text match.
+    for (const paper of verifiedFullTextCandidates) {
+      if (essentialPapers.length >= MAX_ESSENTIAL_COUNT) break;
+      addPaper(paper);
+    }
+    console.log(`📄 After verified full-text matches: ${essentialPapers.length} essential papers`);
     
     // Strategy 1: Add all very high relevance papers first (quality guarantee)
     // These are must-haves regardless of accessibility
@@ -813,9 +1055,14 @@ async function processResearchJobInBackground(jobId, title) {
     console.log(`📝 After high relevance + accessible: ${essentialPapers.length} essential papers`);
     
     // Strategy 3: If still need more, add top papers by combined score
+    const SEMANTIC_SIMILARITY_FLOOR = 55;
     if (essentialPapers.length < MIN_ESSENTIAL_COUNT) {
       for (const paper of papersWithCombinedScore) {
         if (essentialPapers.length >= MIN_ESSENTIAL_COUNT) break;
+        const similarity = paper.networkRelevance?.semanticAnalysis?.similarity;
+        if (typeof similarity === 'number' && similarity < SEMANTIC_SIMILARITY_FLOOR) {
+          continue;
+        }
         addPaper(paper);
       }
     }
@@ -827,6 +1074,7 @@ async function processResearchJobInBackground(jobId, title) {
       pdfAvailable: essentialPapers.filter(p => p.accessibilityType === 'pdf-available').length,
       openAccess: essentialPapers.filter(p => p.accessibilityType === 'open-access').length,
       avgRelevance: (essentialPapers.reduce((sum, p) => sum + (p.relevanceScore || 0), 0) / essentialPapers.length * 100).toFixed(1),
+      avgContent: (essentialPapers.reduce((sum, p) => sum + (p.contentScore || 0), 0) / essentialPapers.length * 100).toFixed(1),
       avgAccessibility: (essentialPapers.reduce((sum, p) => sum + (p.accessibilityScore || 0), 0) / essentialPapers.length * 100).toFixed(1)
     };
     console.log(`✅ Selected ${essentialPapers.length} essential papers with accessibility priority:`, selectedStats)
@@ -834,7 +1082,7 @@ async function processResearchJobInBackground(jobId, title) {
     // Filter additional papers: exclude essential papers (include ALL remaining papers)
     // Note: We include ALL non-essential papers here; UI can filter by relevance if needed
     // FIX: Only compare fields that have actual values (not undefined/null)
-    const additionalPapers = sortedPapers.filter(p => {
+    const additionalPapers = contextEnrichedPapers.filter(p => {
       // Exclude if it's an essential paper - must have matching non-empty fields
       return !essentialPapers.find(ep => {
         // Check paperId match (only if both have values)
@@ -862,6 +1110,18 @@ async function processResearchJobInBackground(jobId, title) {
 
     const papersWithExcerpts = await Promise.all(
       essentialPapers.map(async (paper) => {
+        if (paper.excerpt && paper.excerptSource?.startsWith('page_indexed_prescreen')) {
+          return {
+            ...paper,
+            hasFullText: paper.hasFullText || false,
+            extractionStatus: paper.extractionStatus || 'full-text',
+            excerptSource: paper.excerptSource,
+            excerpt: paper.excerpt,
+            contentScore: paper.contentScore ?? 0,
+            contentScoreDetails: paper.contentScoreDetails || null,
+          };
+        }
+
         let excerpt = null;
         let fullText = null;
         let hasFullText = false;
@@ -932,6 +1192,7 @@ async function processResearchJobInBackground(jobId, title) {
         processingTime: Date.now() - startTime,
         completedAt: null,
         searchMetadata,
+        querySignals,
         summary: {
           title: `Your ${papersWithExcerpts.length} essential papers (preliminary)`,
           declaration:
@@ -952,6 +1213,8 @@ async function processResearchJobInBackground(jobId, title) {
           searchType: searchMetadata.searchType,
           essentialCount: papersWithExcerpts.length,
           additionalCount: 0,
+          querySignals,
+          contextScoring: contextScoringStats,
           isPartial: true,
           ...(searchMetadata.insights && { insights: searchMetadata.insights })
         }
@@ -1004,11 +1267,11 @@ async function processResearchJobInBackground(jobId, title) {
           } else {
             // Fallback: use a default based on position in sorted list
             // Papers earlier in sorted list are more relevant
-            const index = sortedPapers.findIndex(p => 
+            const index = contextEnrichedPapers.findIndex(p => 
               (p.paperId === paper.paperId || p.doi === paper.doi || p.title === paper.title)
             );
             // Map position to relevance: top papers get higher scores
-            relevanceScore = Math.max(0.1, Math.min(0.9, 1 - (index / sortedPapers.length) * 0.8));
+            relevanceScore = Math.max(0.1, Math.min(0.9, 1 - (index / contextEnrichedPapers.length) * 0.8));
           }
         }
         
@@ -1437,6 +1700,7 @@ Return ONLY the exclusion sentence(s), nothing else.`;
       processingTime: Date.now() - startTime,
       completedAt: new Date().toISOString(),
       searchMetadata,
+      querySignals,
       summary: enhancedSummary,
       intentSignature: {
         keyTerms: intentSignature.keyTerms,
@@ -1448,6 +1712,8 @@ Return ONLY the exclusion sentence(s), nothing else.`;
         searchType: searchMetadata.searchType,
         essentialCount: finalEssentialCount,
         additionalCount: finalAdditionalCount,
+        querySignals,
+        contextScoring: contextScoringStats,
         ...(searchMetadata.insights && { insights: searchMetadata.insights })
       }
     };
@@ -3069,6 +3335,79 @@ async function resolvePdfTextForKnowledgeBase(jobId, citationTree, pdfData) {
       });
     }
   }
+
+  const doi = citationTree?.doi || null;
+  const arxivId = citationTree?.arxivId || null;
+  if (doi || arxivId || citationTree?.url || citationTree?.pdfUrl) {
+    try {
+      const pdfResult = await resolvePaperPdf(
+        {
+          doi,
+          arxivId,
+          title: citationTree?.title,
+          url: citationTree?.url || (doi ? `https://doi.org/${doi}` : null),
+          openAccessPdfUrl: citationTree?.openAccessPdfUrl || citationTree?.pdfUrl || null,
+          links: citationTree?.links || null,
+        },
+        { download: true, timeout: 25000 }
+      );
+      if (pdfResult?.buffer) {
+        const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default;
+        const data = await pdfParse(pdfResult.buffer);
+        const linear = (data.text || '')
+          .replace(/\s+/g, ' ')
+          .replace(/\n\s*\n/g, '\n')
+          .trim();
+        if (linear.length >= 500) {
+          if (citationTree && typeof citationTree === 'object') {
+            citationTree.pdfContent = linear;
+            if (pdfResult.pdfUrl && !citationTree.pdfUrl) {
+              citationTree.pdfUrl = pdfResult.pdfUrl;
+            }
+          }
+          console.log(
+            `📚 [JOB ${jobId}] KB using downloaded PDF text (${linear.length} chars via ${pdfResult.resolvedVia})`
+          );
+          logPaperSnapshot('pdf_text_resolution', {
+            jobId,
+            source: `resolve_paper_pdf_${pdfResult.resolvedVia}`,
+            treePdfChars: treeLen,
+            resolvedChars: linear.length,
+            pdfUrl: pdfResult.pdfUrl || null,
+          });
+          return linear;
+        }
+        logPaperSnapshot('pdf_text_resolution', {
+          jobId,
+          source: `resolve_paper_pdf_${pdfResult.resolvedVia || 'unknown'}`,
+          treePdfChars: treeLen,
+          resolvedChars: linear.length,
+          ok: false,
+          reason: 'downloaded_pdf_too_short',
+        });
+      } else {
+        logPaperSnapshot('pdf_text_resolution', {
+          jobId,
+          source: 'resolve_paper_pdf',
+          treePdfChars: treeLen,
+          resolvedChars: 0,
+          ok: false,
+          reason: 'pdf_download_empty',
+          resolvedVia: pdfResult?.resolvedVia || 'none',
+        });
+      }
+    } catch (e) {
+      console.warn(`⚠️ [JOB ${jobId}] KB PDF download/parse failed:`, e.message);
+      logPaperSnapshot('pdf_text_resolution', {
+        jobId,
+        source: 'resolve_paper_pdf',
+        ok: false,
+        reason: 'resolve_paper_pdf_error',
+        message: e.message,
+      });
+    }
+  }
+
   const finalLen = text.length;
   if (finalLen) {
     logPaperSnapshot('pdf_text_resolution', {
@@ -3112,6 +3451,25 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
     await updateJobProgress(jobId, 5, 'Starting citation tree generation...');
     
     console.log(`🌳 [JOB ${jobId}] Building citation tree for paper: "${title}" (ID: ${paperId})`);
+
+    let visualizeDoi = extractDoiFromPaper({ doi: paperId, url: paperId });
+    let visualizeArxivId = extractArxivIdFromPaper({ arxivId: paperId, url: paperId });
+    let visualizeS2Id = null;
+    try {
+      const { data: jobRow } = await supabaseAdmin
+        .from("citation_jobs")
+        .select("message_payload")
+        .eq("id", jobId)
+        .single();
+      const payload = jobRow?.message_payload && typeof jobRow.message_payload === "object"
+        ? jobRow.message_payload
+        : {};
+      if (payload.visualizeDoi) visualizeDoi = payload.visualizeDoi;
+      if (payload.visualizeArxivId) visualizeArxivId = payload.visualizeArxivId;
+      if (payload.visualizeSemanticScholarId) visualizeS2Id = payload.visualizeSemanticScholarId;
+    } catch (payloadError) {
+      console.warn(`⚠️ [JOB ${jobId}] Could not read visualize identifiers from job payload:`, payloadError?.message);
+    }
     
     // Update job status to show progress
     await updateJobProgress(jobId, 10, 'Starting citation tree generation...');
@@ -3238,6 +3596,18 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
         filename: pdfData.filename,
         storageUrl: pdfStorageUrl
       };
+    } else if (visualizeArxivId) {
+      searchQuery = visualizeArxivId;
+      console.log(`🔍 [JOB ${jobId}] Using arXiv ID: ${searchQuery}`);
+    } else if (visualizeDoi) {
+      searchQuery = { type: 'doi', doi: visualizeDoi, title };
+      console.log(`🔍 [JOB ${jobId}] Using DOI: ${visualizeDoi}`);
+    } else if (
+      visualizeS2Id ||
+      (/^[a-f0-9]{12,40}$/i.test(String(paperId || "")) && !/^\d{4}\.\d{4,5}/.test(String(paperId || "")))
+    ) {
+      searchQuery = { type: 's2', paperId: visualizeS2Id || paperId, title };
+      console.log(`🔍 [JOB ${jobId}] Using Semantic Scholar ID: ${searchQuery.paperId}`);
     } else {
       // This is a regular ArXiv ID or title search
       searchQuery = paperId || title;
@@ -3294,6 +3664,22 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
           });
           throw new Error(`Citation tree generation failed: ${genError.message}`);
         }
+      } else if (typeof searchQuery === 'object' && searchQuery.type === 'doi') {
+        console.log(`🔗 [JOB ${jobId}] Building citation tree from DOI ${searchQuery.doi}`);
+        citationTree = await buildCitationTreeFromContent(searchQuery.title || title, {
+          onProgress: forwardTreeProgress,
+          citationGraphDoi: searchQuery.doi,
+          skipArxivResolution: true,
+          requestedTitle: searchQuery.title || title,
+        });
+      } else if (typeof searchQuery === 'object' && searchQuery.type === 's2') {
+        console.log(`🔗 [JOB ${jobId}] Building citation tree from Semantic Scholar ID ${searchQuery.paperId}`);
+        citationTree = await buildCitationTreeFromContent(searchQuery.title || title, {
+          onProgress: forwardTreeProgress,
+          citationGraphPaperId: searchQuery.paperId,
+          skipArxivResolution: true,
+          requestedTitle: searchQuery.title || title,
+        });
       } else if (typeof searchQuery === 'string' && searchQuery.match(/^\d{4}\.\d{4,5}$/)) {
         // Force refresh - no cache checks for ArXiv ID
         console.log(`🔍 [JOB ${jobId}] Using ArXiv ID for citation tree: ${searchQuery}`);
@@ -3359,67 +3745,31 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
             author: p.author?.substring(0, 50) + '...'
           })));
           
-          // Find the best match - prioritize exact title matches
-          let selectedPaper = searchResults[0]; // Default to first result
-          
-          // Look for exact title match first
           const exactMatch = searchResults.find(paper => 
             paper.title && paper.title.toLowerCase().trim() === searchTitle.toLowerCase().trim()
           );
-          
-          if (exactMatch) {
-            selectedPaper = exactMatch;
-            console.log(`🎯 [JOB ${jobId}] Found exact title match: "${exactMatch.title}"`);
+          const similarMatch = searchResults.find((paper) => titlesLikelySamePaper(paper.title, searchTitle));
+          const selectedPaper = exactMatch || similarMatch || null;
+
+          if (!selectedPaper) {
+            console.warn(`⚠️ [JOB ${jobId}] No title match for "${searchTitle}"; building from original title without first-result fallback`);
+            citationTree = await buildCitationTreeFromContent(searchTitle, {
+              onProgress: forwardTreeProgress,
+              skipArxivResolution: true,
+              requestedTitle: searchTitle,
+            });
           } else {
-            // Look for high similarity match (contains the search title)
-            const highSimilarityMatch = searchResults.find(paper => 
-              paper.title && paper.title.toLowerCase().includes(searchTitle.toLowerCase())
-            );
-            
-            if (highSimilarityMatch) {
-              selectedPaper = highSimilarityMatch;
-              console.log(`🔍 [JOB ${jobId}] Found high similarity match: "${highSimilarityMatch.title}"`);
-            } else {
-              console.log(`⚠️ [JOB ${jobId}] No exact match found, using first result: "${selectedPaper.title}"`);
-            }
+            console.log(`🎯 [JOB ${jobId}] Matched clicked paper: "${selectedPaper.title}"`);
+            const selectedDoi = extractDoiFromPaper(selectedPaper);
+            const selectedArxiv = extractArxivIdFromPaper(selectedPaper);
+            citationTree = await buildCitationTreeFromContent(selectedArxiv || selectedPaper.title, {
+              onProgress: forwardTreeProgress,
+              citationGraphDoi: selectedDoi,
+              skipArxivResolution: Boolean(selectedDoi && !selectedArxiv),
+              requestedTitle: searchTitle,
+            });
           }
-          
-          console.log(`🔍 [JOB ${jobId}] Using selected paper for citation tree: "${selectedPaper.title}"`);
-          console.log(`🔍 [JOB ${jobId}] Paper details:`, {
-            id: selectedPaper.id,
-            arxivId: selectedPaper.arxivId,
-            title: selectedPaper.title,
-            author: selectedPaper.author,
-            year: selectedPaper.year
-          });
-          
-                  // Force refresh - no cache checks
-        console.log(`🔄 Force refresh requested - bypassing cache for paper: "${selectedPaper.title}"`);
-        console.log(`🚀 Starting citation tree generation...`);
-        
-        try {
-          console.log(`📋 [JOB ${jobId}] Calling buildCitationTreeFromContent with title: "${selectedPaper.title}"`);
-          const startTime = Date.now();
-          
-          citationTree = await buildCitationTreeFromContent(selectedPaper.title, {
-            onProgress: forwardTreeProgress,
-          });
-          
-          const endTime = Date.now();
-          console.log(`✅ [JOB ${jobId}] Citation tree generation completed in ${endTime - startTime}ms`);
-          console.log(`📊 [JOB ${jobId}] Generated tree has ${citationTree?.children?.length || 0} citations`);
-          
-        } catch (genError) {
-          console.error(`❌ [JOB ${jobId}] Failed to generate citation tree for paper: "${selectedPaper.title}":`, genError);
-          console.error(`❌ [JOB ${jobId}] Error details:`, {
-            errorType: genError.constructor.name,
-            errorMessage: genError.message,
-            errorStack: genError.stack,
-            paperTitle: selectedPaper.title
-          });
-          throw new Error(`Citation tree generation failed: ${genError.message}`);
-        }
-          
+
           if (!citationTree) {
             throw new Error('Failed to generate citation tree from search results');
           }
@@ -3445,6 +3795,29 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
       await updateJobProgress(jobId, 95, 'Citation tree generated successfully, finalizing...');
       
       console.log(`✅ [JOB ${jobId}] Citation tree generated with ${citationTree.children?.length || 0} citations`);
+
+      const treeChildren = Array.isArray(citationTree.children) ? citationTree.children : [];
+      if (treeChildren.length > 0) {
+        const { citationsMissingProductReasoning, ensureCitationRelationshipReasoning } =
+          await import('@/lib/citationRelationshipGuarantee.js');
+        const missingReasoning = citationsMissingProductReasoning(treeChildren);
+        if (missingReasoning.length > 0) {
+          await updateJobProgress(
+            jobId,
+            93,
+            `Generating citation relationship reasoning (${missingReasoning.length} references)...`
+          );
+          const textForReasoning =
+            (citationTree.pdfContent && String(citationTree.pdfContent).length >= 400
+              ? String(citationTree.pdfContent)
+              : null) ||
+            (await resolvePdfTextForKnowledgeBase(jobId, citationTree, pdfData));
+          citationTree.children = await ensureCitationRelationshipReasoning(
+            treeChildren,
+            textForReasoning || ''
+          );
+        }
+      }
 
       /** Snapshot KB: two-phase Gemini (cheat sheet in-memory only) → overview + values; stored on job */
       let paperKnowledgeBase = null;
@@ -3547,6 +3920,13 @@ async function processCitationTreeJobInBackground(jobId, title, paperId, pdfData
 
       if (finalUpdateError) {
         throw new Error(`Failed to save citation tree results: ${finalUpdateError.message}`);
+      }
+
+      try {
+        const { syncLogosSavedPaperAfterCitationJob } = await import("@/lib/logosCitationJobSync.js");
+        await syncLogosSavedPaperAfterCitationJob(jobId, sanitizedResult);
+      } catch (syncErr) {
+        console.warn(`⚠️ [JOB ${jobId}] Logos saved_papers sync:`, syncErr?.message || syncErr);
       }
 
       // Final progress update
@@ -3986,6 +4366,13 @@ async function updateJobError(jobId, error, startTime) {
 
   if (errorUpdateError) {
     console.error(`Failed to update job ${jobId} with error status:`, errorUpdateError);
+  }
+
+  try {
+    const { syncLogosSavedPaperJobFailure } = await import("@/lib/logosCitationJobSync.js");
+    await syncLogosSavedPaperJobFailure(jobId);
+  } catch (syncErr) {
+    console.warn(`Logos saved_papers failure sync [${jobId}]:`, syncErr?.message || syncErr);
   }
 }
 

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cicadus</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <img class="brand-logo" src="icons/cicadus-logo.png" alt="Cicadus" />
+        <div class="brand-name">Cicadus</div>
+      </div>
+    </header>
+    <section id="auth-section" class="auth-section hidden">
+      <p class="muted">Sign in to save checked claims.</p>
+      <button id="sign-in-btn" type="button" class="primary">Sign in</button>
+    </section>
+    <section id="signed-in-section" class="signed-in-section hidden">
+      <p id="user-email" class="email"></p>
+      <button id="sign-out-btn" type="button" class="secondary">Sign out</button>
+    </section>
+    <section class="history-section">
+      <h2>Recent claims</h2>
+      <div id="history-list" class="history-list">
+        <p class="muted">No claims yet. Highlight a passage on any page.</p>
+      </div>
+    </section>
+    <footer class="footer">
+      <a id="open-app" href="#" target="_blank" rel="noopener">Open in library</a>
+    </footer>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

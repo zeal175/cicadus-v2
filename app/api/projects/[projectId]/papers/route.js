@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from '@/lib/authGuard';
-import { generatePaperSummary } from '@/lib/paperSummarizationService';
+import { summarizeAndDetectPaperConflicts } from '@/lib/paperIngestionWorkflow';
 import { extractContentFromCitationTree } from '@/lib/paperContentService';
 
 // POST - Add paper to project
@@ -73,13 +73,14 @@ export async function POST(request, { params }) {
     // Generate summary and extract content if auto_summarize is enabled
     if (project.auto_summarize && savedPaper.citation_tree) {
       try {
-        // Generate summary (async, don't wait)
-        generatePaperSummary(savedPaperId, savedPaper.citation_tree, user.id)
-          .catch(err => console.error('Error generating summary:', err));
-
-        // Extract content from citation tree (async, don't wait)
         extractContentFromCitationTree(savedPaperId, savedPaper.citation_tree, user.id)
-          .catch(err => console.error('Error extracting content:', err));
+          .catch(err => console.error('Error extracting content:', err))
+          .then(() => summarizeAndDetectPaperConflicts({
+            savedPaperId,
+            citationTree: savedPaper.citation_tree,
+            userId: user.id,
+          }))
+          .catch(err => console.error('Error enriching paper:', err));
       } catch (err) {
         console.error('Error in background processing:', err);
         // Don't fail the request if background processing fails

@@ -21,6 +21,9 @@ import "@/styles/animations.css";
 import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 import { mergeCitationTreeWithJobResult } from "@/lib/citationTreePayload.js";
 import { useDemoMode } from "@/contexts/DemoModeContext";
+import { getPaperJournalName, getPaperQuartile, isScopusIndexedPaper } from "@/lib/paper_search/publisherUtils";
+import { getVisualizationIdentifiers, titlesLikelySamePaper } from "@/lib/paperIdResolver";
+import { displayAuthors, displayCount, displayText } from "@/lib/utils/displayText";
 
 // Context for managing paper data
 const PaperContext = createContext(null);
@@ -116,12 +119,38 @@ const AnimatedMarkdown = ({ content, markdownComponents, isVisible, isNewRespons
   );
 };
 
+// Normalize XML-parser / API text objects before they reach React.
+// Inline markup can arrive as { _: "title" }, { "#text": "title" }, or nested arrays.
+const normalizeStructuredText = (value) => {
+  if (value == null) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (Array.isArray(value)) {
+    return value.map(normalizeStructuredText).filter(Boolean).join(' ');
+  }
+  if (typeof value === 'object') {
+    if (value._ != null) return normalizeStructuredText(value._);
+    if (value['#text'] != null) return normalizeStructuredText(value['#text']);
+    if (value.text != null) return normalizeStructuredText(value.text);
+    if (value.value != null) return normalizeStructuredText(value.value);
+    if (value.title != null) return normalizeStructuredText(value.title);
+    if (value.name != null) return normalizeStructuredText(value.name);
+
+    return Object.entries(value)
+      .filter(([key]) => key !== '$' && key !== 'attributes')
+      .map(([, nestedValue]) => normalizeStructuredText(nestedValue))
+      .filter(Boolean)
+      .join(' ');
+  }
+  return '';
+};
+
 // Function to clean text content from XML/HTML tags and decode HTML entities
 const cleanText = (text) => {
-  if (!text || typeof text !== 'string') return text;
+  const normalizedText = normalizeStructuredText(text);
+  if (!normalizedText) return '';
   
   // First decode HTML entities (must be done before removing tags)
-  let cleaned = text
+  let cleaned = normalizedText
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
@@ -151,6 +180,24 @@ const cleanText = (text) => {
     .trim();
   
   return cleaned;
+};
+
+const normalizePaperForDisplay = (paper = {}) => {
+  const authorLine = displayAuthors(paper.author || paper.authors, "");
+  const normalizedAuthors = authorLine
+    ? authorLine.split(", ").filter(Boolean)
+    : [];
+
+  return {
+    ...paper,
+    title: displayText(paper.title, "Untitled"),
+    author: authorLine,
+    authors: normalizedAuthors,
+    publisher: cleanText(paper.publisher),
+    venue: cleanText(paper.venue),
+    journal: cleanText(paper.journal),
+    source: cleanText(paper.source),
+  };
 };
 
 /**
@@ -203,29 +250,28 @@ const CitationMarker = ({ number, className = "", paperData = null }) => {
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         onClick={handleClick}
-        title={paper ? `Click to view source: ${paper.title || 'Untitled'}` : 'Citation marker'}
+        title={paper ? `Click to view source: ${displayText(paper.title, 'Untitled')}` : 'Citation marker'}
       >
         {number}
         
-        {/* Hover popup */}
+        {/* Hover popup — spans only so this stays valid inside markdown <p> (no div inside p) */}
         {isHovered && paper && (
-          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 z-50 pointer-events-none">
-            <div className="bg-[#1B1B1B] border border-[#67FFAA]/40 rounded-lg px-3 py-2 shadow-lg max-w-xs">
-              <div className="text-[#67FFAA] text-xs font-semibold mb-1">
+          <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 block -translate-x-1/2 transform">
+            <span className="relative block max-w-xs rounded-lg border border-[#67FFAA]/40 bg-[#1B1B1B] px-3 py-2 shadow-lg">
+              <span className="mb-1 block text-xs font-semibold text-[#67FFAA]">
                 Paper #{number}
-              </div>
-              <div className="text-white text-xs leading-tight">
-                {paper.title || 'Untitled'}
-              </div>
-              <div className="text-[#67FFAA]/70 text-[10px] mt-1">
+              </span>
+              <span className="block text-xs leading-tight text-white">
+                {displayText(paper.title, "Untitled")}
+              </span>
+              <span className="mt-1 block text-[10px] text-[#67FFAA]/70">
                 Click to view source
-              </div>
-              {/* Arrow pointing down */}
-              <div className="absolute top-full left-1/2 transform -translate-x-1/2">
-                <div className="w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-[#67FFAA]/40"></div>
-              </div>
-            </div>
-          </div>
+              </span>
+              <span className="absolute left-1/2 top-full block -translate-x-1/2 transform" aria-hidden>
+                <span className="block h-0 w-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-[#67FFAA]/40" />
+              </span>
+            </span>
+          </span>
         )}
       </span>
       
@@ -246,7 +292,7 @@ const CitationMarker = ({ number, className = "", paperData = null }) => {
               {/* Title */}
               <div>
                 <h3 className="text-lg font-semibold text-white mb-2">
-                  {paper.title || 'Untitled Paper'}
+                  {displayText(paper.title, "Untitled Paper")}
                 </h3>
               </div>
               
@@ -255,7 +301,7 @@ const CitationMarker = ({ number, className = "", paperData = null }) => {
                 <div>
                   <span className="text-[#67FFAA] text-sm font-medium">Authors: </span>
                   <span className="text-gray-300 text-sm">
-                    {Array.isArray(paper.authors) ? paper.authors.join(', ') : (paper.author || 'Unknown')}
+                    {Array.isArray(paper.authors) ? displayAuthors(paper.authors) : displayAuthors(paper.author || paper.authors, "Unknown")}
                   </span>
                 </div>
               ) : null}
@@ -264,7 +310,7 @@ const CitationMarker = ({ number, className = "", paperData = null }) => {
               {paper.year && (
                 <div>
                   <span className="text-[#67FFAA] text-sm font-medium">Year: </span>
-                  <span className="text-gray-300 text-sm">{paper.year}</span>
+                  <span className="text-gray-300 text-sm">{displayText(paper.year)}</span>
                 </div>
               )}
               
@@ -288,7 +334,7 @@ const CitationMarker = ({ number, className = "", paperData = null }) => {
                 <div>
                   <span className="text-[#67FFAA] text-sm font-medium block mb-2">Abstract:</span>
                   <p className="text-gray-300 text-sm leading-relaxed bg-[#0A0A0A] p-3 rounded border border-white/10">
-                    {cleanAbstract(paper.abstract)}
+                    {cleanAbstract(displayText(paper.abstract, ""))}
                   </p>
                 </div>
               )}
@@ -905,42 +951,6 @@ const AdditionalPapersAccordion = ({ additionalPapers, essentialPapersCount, use
     }));
   };
   
-  // Get source name and icon
-  const getSourceInfo = (paper) => {
-    const url = paper.url || paper.link || '';
-    const source = paper.source || '';
-    
-    // Extract domain or use source name
-    let sourceName = source;
-    if (!sourceName && url) {
-      try {
-        const domain = new URL(url).hostname.replace('www.', '');
-        sourceName = domain.split('.')[0];
-      } catch {
-        sourceName = 'Source';
-      }
-    }
-    sourceName = sourceName || 'Source';
-    
-    // Get icon
-    let icon = '📑';
-    if (url.includes('arxiv.org') || source.toLowerCase().includes('arxiv')) {
-      icon = '📄';
-    } else if (url.includes('ieee') || source.toLowerCase().includes('ieee')) {
-      icon = '⚡';
-    } else if (url.includes('springer') || source.toLowerCase().includes('springer')) {
-      icon = '📚';
-    } else if (url.includes('nature') || source.toLowerCase().includes('nature')) {
-      icon = '🧬';
-    } else if (url.includes('ncbi') || url.includes('pubmed') || source.toLowerCase().includes('pubmed')) {
-      icon = '🏥';
-    } else if (source.toLowerCase().includes('semantic') || source.toLowerCase().includes('scholar')) {
-      icon = '🔬';
-    }
-    
-    return { name: sourceName, icon };
-  };
-  
   // Overlay content to be portaled - Centered Perplexity-style modal
   const overlayContent = isOpen && mounted ? (
     <>
@@ -979,7 +989,6 @@ const AdditionalPapersAccordion = ({ additionalPapers, essentialPapersCount, use
                 const rawScore = paper.relevanceScore || 0;
                 const relevancePercent = Math.min(100, Math.round(rawScore > 1 ? rawScore : rawScore * 100));
                 const isExpanded = expandedPapers[index];
-                const sourceInfo = getSourceInfo(paper);
                 
                 return (
                   <div
@@ -1015,17 +1024,22 @@ const AdditionalPapersAccordion = ({ additionalPapers, essentialPapersCount, use
                             </p>
                           )}
                           
-                          {/* Source name and icon */}
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs">{sourceInfo.icon}</span>
-                            <span className="text-xs text-gray-500 lowercase">{sourceInfo.name}</span>
+                          {/* Quality badges only — no discovery-source labels */}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isScopusIndexedPaper(paper) && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded border border-[#B7FF77]/30 bg-[#B7FF77]/10 text-[#B7FF77]">
+                                Scopus indexed
+                              </span>
+                            )}
+                            {getPaperQuartile(paper) && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded border border-[#B7FF77]/30 bg-[#B7FF77]/10 text-[#B7FF77]">
+                                {getPaperQuartile(paper)}
+                              </span>
+                            )}
                             {relevancePercent > 0 && (
-                              <>
-                                <span className="text-gray-600">•</span>
-                                <span className={`text-xs font-medium ${relevancePercent >= 90 ? 'text-[#B7FF77]' : relevancePercent >= 70 ? 'text-yellow-500' : 'text-gray-500'}`}>
-                                  {relevancePercent}%
-                                </span>
-                              </>
+                              <span className={`text-[10px] font-medium ${relevancePercent >= 90 ? 'text-[#B7FF77]' : relevancePercent >= 70 ? 'text-yellow-500' : 'text-gray-500'}`}>
+                                {relevancePercent}%
+                              </span>
                             )}
                           </div>
                         </div>
@@ -1103,8 +1117,12 @@ const ResearchResults = ({ data, message, jobId }) => {
   const [showAdditionalPapers, setShowAdditionalPapers] = useState(false);
   
   // REVAMPED: Support both old and new structure
-  const essentialPapers = Array.isArray(data.essentialPapers) ? data.essentialPapers : [];
-  const additionalPapers = Array.isArray(data.additionalPapers) ? data.additionalPapers : [];
+  const essentialPapers = Array.isArray(data.essentialPapers)
+    ? data.essentialPapers.map(normalizePaperForDisplay)
+    : [];
+  const additionalPapers = Array.isArray(data.additionalPapers)
+    ? data.additionalPapers.map(normalizePaperForDisplay)
+    : [];
   const allPapers = [...essentialPapers, ...additionalPapers];
   
   return (
@@ -1115,7 +1133,7 @@ const ResearchResults = ({ data, message, jobId }) => {
           {/* Title */}
           {data.summary?.title && (
             <h2 className="text-2xl font-medium text-[#B7FF77] mb-4">
-              {data.summary?.title}
+              {cleanText(data.summary?.title)}
             </h2>
           )}
           
@@ -1149,14 +1167,21 @@ const ResearchResults = ({ data, message, jobId }) => {
                     <PaperAccordion 
                       key={`essential-${paper.doi || paper.paperId || paper.title}-${index}`}
                       paper={{
-                        title: paper.title || "Untitled",
-                        author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+                        title: displayText(paper.title, "Untitled"),
+                        author: displayAuthors(paper.author || paper.authors, "Unknown Author"),
                         year: paper.year || "N/A",
                         abstract: "", // Don't show abstract for essential papers
                         citations: paper.citations || paper.citationCount,
                         link: paper.url || paper.link,
                         doi: paper.doi,
                         source: paper.source,
+                        publisher: paper.publisher,
+                        publisherFamily: paper.publisherFamily,
+                        quartile: paper.quartile,
+                        scopusIndexed: paper.scopusIndexed,
+                        issn: paper.issn,
+                        venue: paper.venue || paper.journal,
+                        journal: paper.journal || paper.venue,
                         searchStrategy: paper.searchStrategy,
                         // relevanceScore removed for essential papers
                         relevanceReason: paper.relevanceReason,
@@ -1350,14 +1375,21 @@ const PapersListWithPagination = ({ papers, userQuery, startNumber = 1, isAdditi
             <PaperAccordion 
               key={`${paper.doi || paper.paperId || paper.title}-${index}`}
               paper={{
-                title: paper.title || "Untitled",
-                author: paper.author || paper.authors?.join(', ') || "Unknown Author",
+                title: displayText(paper.title, "Untitled"),
+                author: displayAuthors(paper.author || paper.authors, "Unknown Author"),
                 year: paper.year || "N/A",
                 abstract: paper.abstract || "No abstract available",
                 citations: paper.citations || paper.citationCount,
                 link: paper.url || paper.link,
                 doi: paper.doi,
                 source: paper.source,
+                publisher: paper.publisher,
+                publisherFamily: paper.publisherFamily,
+                quartile: paper.quartile,
+                scopusIndexed: paper.scopusIndexed,
+                issn: paper.issn,
+                venue: paper.venue || paper.journal,
+                journal: paper.journal || paper.venue,
                 searchStrategy: paper.searchStrategy,
                 relevanceScore: paper.relevanceScore,
                 relevanceReason: paper.relevanceReason,
@@ -1444,18 +1476,17 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
   }, [paper.citation_tree, paper.citationTree, paper.citationJobUuid]);
 
   // Ensure paper data is properly formatted with type checking
-  const safeTitle = typeof paper.title === 'string' ? paper.title.trim() : 
-                   typeof paper.title === 'object' ? String(paper.title).trim() : 
-                   "Untitled";
-  const safeAuthors = typeof paper.author === 'string' ? paper.author : 
-                     Array.isArray(paper.author) ? paper.author.join(', ') :
-                     'Unknown Author';
-  const safeYear = paper.year ? String(paper.year) : "N/A";
-  const safeAbstract = typeof paper.abstract === 'string' ? cleanAbstract(paper.abstract) : 
-                      typeof paper.abstract === 'object' ? cleanAbstract(String(paper.abstract)) :
-                      "No abstract available";
+  const safeTitle = displayText(paper.title, "Untitled");
+  const safeAuthors = displayAuthors(paper.author || paper.authors, "Unknown Author");
+  const safeYear = displayText(paper.year, "N/A");
+  const safeAbstract = cleanAbstract(displayText(paper.abstract, "")) || "No abstract available";
   const safeLink = typeof paper.link === 'string' ? paper.link :
                   typeof paper.url === 'string' ? paper.url : "#";
+  const safePublisher = displayText(paper.publisher, "");
+  const citationCountLabel = displayCount(paper.citations || paper.citationCount);
+  const safeJournal = getPaperJournalName(paper);
+  const paperQuartile = getPaperQuartile(paper);
+  const showScopusIndexed = isScopusIndexedPaper(paper);
 
   useEffect(() => {
     if (contentRef.current) {
@@ -1497,8 +1528,15 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
   };
 
   const handleBuildTree = async () => {
-    // If we already have tree data, show it
-    if (citationTreeData) {
+    const identifiers = getVisualizationIdentifiers({
+      ...paper,
+      title: safeTitle,
+      url: safeLink,
+      link: safeLink,
+    });
+
+    // If we already have tree data for THIS paper, show it
+    if (citationTreeData && titlesLikelySamePaper(citationTreeData.title, safeTitle)) {
       window.dispatchEvent(new CustomEvent('showCitationTree', {
         detail: {
           id: citationId || citationTreeData.id,
@@ -1533,7 +1571,12 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
               role: "user",
               content: `generate a citation tree for "${safeTitle}"`
             }
-          ]
+          ],
+          paperTitle: safeTitle,
+          doi: identifiers.doi,
+          arxivId: identifiers.arxivId,
+          semanticScholarId: identifiers.semanticScholarId,
+          paperId: identifiers.paperId,
         })
       });
 
@@ -1906,7 +1949,8 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
       // Listen for global citation tree updates
       const handleGlobalTreeUpdate = (event) => {
         const { tree, title: treeTitle } = event.detail;
-        if (tree && treeTitle && safeTitle.includes(treeTitle.substring(0, 20))) {
+        const incomingTitle = treeTitle || tree?.title;
+        if (tree && incomingTitle && titlesLikelySamePaper(safeTitle, incomingTitle)) {
           console.log('📊 PaperAccordion: Found matching tree for paper:', safeTitle);
           setCitationTreeData(tree);
           setCitationId(tree.id || tree.arxivId);
@@ -1944,36 +1988,20 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                 <div className="text-gray-200 font-medium text-sm leading-tight line-clamp-2">
                   {safeTitle}
                 </div>
-                <div className="text-gray-400 text-xs mt-1">
-                  {/* Show authors only when accordion is open to reduce clutter */}
-                  {isOpen && (
-                    <>
-                      <span className="font-medium">{safeAuthors}</span>
-                      <span className="mx-2">•</span>
-                    </>
-                  )}
-                  <span>{safeYear}</span>
-                  {paper.extractionStatus && (
-                    <>
-                      <span className="mx-2">•</span>
-                      <span className={`text-xs ${
-                        paper.extractionStatus === 'full-text' ? 'text-green-400' :
-                        paper.extractionStatus === 'partial' ? 'text-yellow-400' :
-                        'text-gray-500'
-                      }`}>
-                        {paper.extractionStatus === 'full-text' ? 'Full text' :
-                         paper.extractionStatus === 'partial' ? 'Partial' :
-                         'Abstract-only'}
+                {(showScopusIndexed || paperQuartile) && (
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {showScopusIndexed && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded border border-[#B7FF77]/30 bg-[#B7FF77]/10 text-[#B7FF77]">
+                        Scopus indexed
                       </span>
-                    </>
-                  )}
-                  {paper.source && (
-                    <>
-                      <span className="mx-2">•</span>
-                      <span className="text-[#B7FF77]">{paper.source}</span>
-                    </>
-                  )}
-                </div>
+                    )}
+                    {paperQuartile && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded border border-[#B7FF77]/30 bg-[#B7FF77]/10 text-[#B7FF77]">
+                        {paperQuartile}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </button>
@@ -2037,7 +2065,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                     <div className="text-sm">
                       <div className="font-semibold text-[#B7FF77] mb-1">Relevance Score: {Math.round(Math.max(0, Math.min(1, paper.relevanceScore)) * 100)}%</div>
                       <div className="text-gray-300 text-xs">
-                        {paper.relevanceReason || "No reasoning provided"}
+                        {displayText(paper.relevanceReason, "No reasoning provided")}
                       </div>
                     </div>
                   </TooltipContent>
@@ -2125,7 +2153,13 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                 {/* Visualize Paper Button (hidden when citation tree disabled) */}
                 {!CITATION_TREE_HIDDEN && (
                 <button
-                  onClick={citationTreeData ? handleShowTree : handleBuildTree}
+                  onClick={() => {
+                    if (citationTreeData && titlesLikelySamePaper(citationTreeData.title, safeTitle)) {
+                      handleShowTree();
+                    } else {
+                      handleBuildTree();
+                    }
+                  }}
                   disabled={isLoadingTree}
                   className={`px-3 py-1 text-sm bg-[#B7FF77] font-poppins text-black rounded hover:bg-[#9BE62A] transition-all duration-200 flex items-center gap-2 ${
                     isLoadingTree ? 'min-w-[220px]' : ''
@@ -2152,14 +2186,14 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                 )}
               </>
             )}
-            {(paper.citations || paper.citationCount) && (
+            {citationCountLabel && (
               <span className="text-gray-400 text-sm">
-                {paper.citations || paper.citationCount} citations
+                {citationCountLabel} citations
               </span>
             )}
-            {paper.searchStrategy && (
+            {displayText(paper.searchStrategy) && (
               <span className="text-[#B7FF77] text-xs px-2 py-1 bg-[#B7FF77]/20 rounded">
-                {paper.searchStrategy}
+                {displayText(paper.searchStrategy)}
               </span>
             )}
           </div>
@@ -2182,6 +2216,18 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                 <span className="text-gray-400">Year: </span>
                 <span className="text-gray-200">{safeYear}</span>
               </div>
+              {safeJournal && (
+                <div>
+                  <span className="text-gray-400">Published in: </span>
+                  <span className="text-gray-200">{safeJournal}</span>
+                </div>
+              )}
+              {safePublisher && (
+                <div>
+                  <span className="text-gray-400">Publisher: </span>
+                  <span className="text-gray-200">{safePublisher}</span>
+                </div>
+              )}
               {safeAbstract && !isEssential && (
                 <div>
                   <span className="text-gray-400">Abstract: </span>
@@ -2196,10 +2242,10 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                   </a>
                 </div>
               )}
-              {paper.citations && (
+              {citationCountLabel && (
                 <div>
                   <span className="text-gray-400">Citations: </span>
-                  <span className="text-gray-200">{paper.citations}</span>
+                  <span className="text-gray-200">{citationCountLabel}</span>
                 </div>
               )}
               
@@ -2215,7 +2261,7 @@ const PaperAccordion = ({ paper, userQuery, paperNumber, isEssential = false, is
                       <span className="text-gray-500 text-xs">AI Score</span>
                     </div>
                     <p className="text-gray-300 text-sm leading-relaxed">
-                      {paper.relevanceReason}
+                      {displayText(paper.relevanceReason, "No reasoning provided")}
                     </p>
                   </div>
                 </div>
@@ -2885,7 +2931,8 @@ const MessageItem = memo(({
         // Regular chat message with markdown (including Zen mode)
         // Check if message has papersUsed data (from Zen mode)
         const papers = message.papersUsed || [];
-        
+        const conflictItems = Array.isArray(message.conflicts) ? message.conflicts : [];
+
         return (
           <PaperContext.Provider value={{ papers }}>
             <AnimatedMarkdown 
@@ -2894,6 +2941,35 @@ const MessageItem = memo(({
               isVisible={isVisible}
               isNewResponse={isNewResponse}
             />
+            {conflictItems.length > 0 && (
+              <div className="mt-6 space-y-4 border-t border-white/10 pt-6">
+                <p className="text-sm font-medium text-white/70">Structured comparison</p>
+                {conflictItems.map((c, idx) => (
+                  <div
+                    key={`${c.paperA}-${c.paperB}-${idx}`}
+                    className="rounded-lg border border-red-500/25 bg-red-500/5 px-4 py-3 text-left"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-red-300/90">
+                      Conflict {idx + 1}
+                    </p>
+                    <p className="mt-2 text-sm text-white/95">
+                      <span className="text-white/60">A — </span>
+                      {c.paperA || "Paper A"}
+                    </p>
+                    <p className="mt-1 text-sm text-white/95">
+                      <span className="text-white/60">B — </span>
+                      {c.paperB || "Paper B"}
+                    </p>
+                    {c.intent && c.intent !== "NONE" && (
+                      <p className="mt-2 text-xs text-white/50">Relationship intent: {c.intent}</p>
+                    )}
+                    <p className="mt-3 text-sm leading-relaxed text-white/85 whitespace-pre-wrap">
+                      {c.evidence || "No quoted evidence stored."}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </PaperContext.Provider>
         );
       }

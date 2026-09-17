@@ -15,7 +15,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "User query and response content are required" }, { status: 400 });
     }
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
     // Generate a dynamic, contextual response introduction/conclusion based on the conversation
     const contextualPrompt = `You are Cicadus, a research AI assistant. Based on this conversation context:

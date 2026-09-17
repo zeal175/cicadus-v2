@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/comp
 import { AutoResizeTextarea } from "@/components/autoresize-textarea";
 import { CITATION_TREE_HIDDEN } from "@/lib/featureFlags";
 import { Upload, Plus } from "lucide-react";
+import { LogosBetaTag } from "@/components/logos/LogosMark";
 
 /**
  * Read-only marketing shell matching ChatForm layout: sidebar, top bar, fixed composer.
@@ -85,11 +86,12 @@ export default function DemoChatChrome({
               >
                 <DiamondPlus className="h-4 w-4 lg:h-5 lg:w-5 h-5 w-5 mr-1 flex-shrink-0" />
                 <span
-                  className={`whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${
+                  className={`inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap overflow-hidden transition-all duration-150 ease-out ${
                     sidebarCollapsed ? "max-w-0 opacity-0" : "max-w-full opacity-100"
                   }`}
                 >
-                  Saved Papers
+                  Cicadus Logos
+                  <LogosBetaTag />
                 </span>
               </button>
             </div>

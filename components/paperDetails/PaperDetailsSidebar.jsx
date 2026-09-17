@@ -10,6 +10,7 @@ import { normalizePaperContext, getRelationshipDisplayFields } from "@/lib/utils
 import { ROOT_SNAPSHOT_APPENDIX_SEP } from "@/lib/utils/rootPaperInsights"
 import { truncateWords } from "@/lib/utils/truncateWords"
 import { formatUsefulForYouForDisplay } from "@/lib/utils/usefulForYouProse"
+import { displayAuthors, displayRelationshipLabel, displayText } from "@/lib/utils/displayText"
 
 const getRelationshipColor = (relationshipType) => {
   const colors = {
@@ -21,13 +22,14 @@ const getRelationshipColor = (relationshipType) => {
     application: "bg-lime-500",
     unknown: "bg-gray-500",
   }
-  return colors[relationshipType?.toLowerCase()] || colors.unknown
+  const key = displayText(relationshipType, "unknown").toLowerCase()
+  return colors[key] || colors.unknown
 }
 
 /** Renders job-stored "Useful for you" as foresighter-style prose (sentences), not bullet lists. */
 function SnapshotUsefulContent({ text }) {
-  if (!text || !String(text).trim()) return null
-  const raw = String(text)
+  const raw = displayText(text, "", { collapse: false })
+  if (!raw) return null
   const sep = ROOT_SNAPSHOT_APPENDIX_SEP
   const idx = raw.indexOf(sep)
   const mainRaw = idx >= 0 ? raw.slice(0, idx).trim() : raw.trim()
@@ -457,17 +459,18 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
 
   const citingContext = normalizePaperContext(paper.context)
   const relFields = getRelationshipDisplayFields(paper.relationship)
+  const relationshipLabel = displayRelationshipLabel(paper.relationship?.type || relFields?.type)
+  const snapshotOverview = displayText(paper.citationInsights?.overview, "", { collapse: false })
+  const snapshotValues = displayText(paper.citationInsights?.values, "", { collapse: false })
+  const safeAbstract = displayText(paper.abstract, "No abstract available.")
+  const safeYear = displayText(paper.year, "")
 
   // Use existing author and title data directly, with fallback to utility functions
   
   // Handle authors format - support both array and string
   const formatAuthors = (authors) => {
-    if (Array.isArray(authors)) {
-      return authors.filter(Boolean); // Filter out any null/undefined values
-    } else if (typeof authors === 'string') {
-      return authors.split(', ').filter(Boolean);
-    }
-    return [];
+    const line = displayAuthors(authors, "")
+    return line ? line.split(", ").filter(Boolean) : []
   };
 
   // Prioritize existing authors data, fallback to extraction if needed
@@ -506,6 +509,8 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     }
   }
   
+  authorsArray = formatAuthors(authorsArray)
+
   // Additional check: if we still have "Empathic" or other false positives, try to extract from raw text
   if (authorsArray.length === 1 && authorsArray[0].toLowerCase() === 'empathic') {
     console.log("🔍 Detected false positive 'Empathic', trying to extract from raw text");
@@ -536,18 +541,15 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
     }
   }
   
+  authorsArray = formatAuthors(authorsArray)
   const authorsString = formatAuthorsForDisplay(authorsArray);
 
   // Prioritize existing title data, fallback to extraction if needed
-  let cleanTitle;
-  if (paper.title && paper.title.trim()) {
-    cleanTitle = paper.title.trim();
-    // Only use extraction if title looks like it contains author information
-    if (cleanTitle.match(/^[A-Z][a-z]+,\s*[A-Z]\./)) {
-      cleanTitle = extractCleanTitle(paper);
-    }
-  } else {
-    cleanTitle = extractCleanTitle(paper);
+  let cleanTitle = displayText(paper.title, "");
+  if (cleanTitle.match(/^[A-Z][a-z]+,\s*[A-Z]\./)) {
+    cleanTitle = displayText(extractCleanTitle(paper), cleanTitle);
+  } else if (!cleanTitle) {
+    cleanTitle = displayText(extractCleanTitle(paper), "Untitled");
   }
 
   const citationFormats = ['MLA', 'APA', 'Chicago', 'BibTeX']
@@ -726,8 +728,8 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Authors</h3>
             <p className="text-sm text-gray-300">
               {authorsString && authorsString !== "Unknown Author" && authorsString.length > 0 ? 
-                `${authorsString} ${paper.year ? `(${paper.year})` : "(No year)"}` : 
-                `No authors found ${paper.year ? `(${paper.year})` : "(No year)"}`
+                `${authorsString} ${safeYear ? `(${safeYear})` : "(No year)"}` : 
+                `No authors found ${safeYear ? `(${safeYear})` : "(No year)"}`
               }
             </p>
           </div>
@@ -735,36 +737,35 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
           <div>
             <h3 className="font-semibold text-gray-400 mb-2 text-sm">Abstract</h3>
             <div className="bg-black/20 p-4 rounded-lg text-sm text-gray-300 max-h-60 overflow-y-auto">
-              {paper.abstract && paper.abstract.trim() ? paper.abstract : "No abstract available."}
+              {safeAbstract}
             </div>
           </div>
 
           {paper.isParent && (
             <div>
               <h3 className="font-semibold text-gray-400 mb-2 text-sm">Paper snapshot</h3>
-              {paper.citationInsights?.overview || paper.citationInsights?.values ? (
+              {snapshotOverview || snapshotValues ? (
                 <div className="bg-black/20 p-4 rounded-lg border border-gray-700/30 space-y-4">
-                  {paper.citationInsights.overview ? (
+                  {snapshotOverview ? (
                     <div>
                       <p className="text-xs font-medium text-lime-400/90 mb-1.5">Overview</p>
                       <p className="text-sm text-gray-300 leading-relaxed">
-                        {truncateWords(paper.citationInsights.overview)}
+                        {truncateWords(snapshotOverview)}
                       </p>
                     </div>
                   ) : null}
-                  {paper.citationInsights.values ? (
+                  {snapshotValues ? (
                     <div className="pt-1 border-t border-gray-700/40">
                       <p className="text-xs font-medium text-lime-400/90 mb-1.5">Useful for you</p>
                       <div className="text-sm leading-relaxed space-y-2">
-                        <SnapshotUsefulContent text={paper.citationInsights.values} />
+                        <SnapshotUsefulContent text={snapshotValues} />
                       </div>
                     </div>
                   ) : null}
                 </div>
               ) : (
                 <p className="text-xs text-gray-500 italic bg-black/20 p-3 rounded-lg border border-gray-700/30">
-                  Re-run the citation job after upload to generate notes from the full PDF, or wait for
-                  processing to finish.
+                  A paper snapshot will appear here when reading notes are ready.
                 </p>
               )}
             </div>
@@ -774,9 +775,11 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
             <div>
               <h3 className="font-semibold text-gray-400 mb-2 text-sm">Relationship</h3>
               <div className="flex flex-col items-start gap-2">
+                {relationshipLabel && (
                 <Badge className={`${getRelationshipColor(paper.relationship.type)} text-white text-xs font-semibold px-3 py-1`}>
-                  {paper.relationship.type?.toUpperCase()}
+                  {relationshipLabel}
                 </Badge>
+                )}
                 
                 {/* Toggle between Reason and Context */}
                 <div className="w-full">
@@ -813,11 +816,13 @@ export default function PaperDetailsSidebar({ paper, onClose }) {
                       <div className="space-y-3">
                         <p className="text-xs text-gray-400 mb-1">Why this matters (for your reading):</p>
                         <p className="text-sm text-gray-300 leading-relaxed">
-                          {relFields?.description ||
+                          {displayText(
+                            relFields?.description ||
                             relFields?.reason ||
                             paper.relationship?.description ||
-                            paper.relationship?.reasoning ||
-                            "No reasoning available."}
+                            paper.relationship?.reasoning,
+                            "No reasoning available."
+                          )}
                         </p>
                         {relFields?.reason &&
                           relFields?.description &&

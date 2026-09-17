@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from '@/lib/authGuard';
-import { generatePaperSummary } from '@/lib/paperSummarizationService';
-import { extractContentFromCitationTree } from '@/lib/paperContentService';
+import { summarizeAndDetectPaperConflicts } from '@/lib/paperIngestionWorkflow';
 
 // GET - Retrieve user's saved papers (notes feature removed)
 export async function GET(request) {
@@ -73,11 +72,17 @@ export async function POST(request) {
     // Trigger background summarization and content extraction (async, don't wait)
     if (data.citation_tree) {
       try {
-        generatePaperSummary(data.id, data.citation_tree, user.id)
-          .catch(err => console.error('Error generating summary:', err));
-        
-        extractContentFromCitationTree(data.id, data.citation_tree, user.id)
-          .catch(err => console.error('Error extracting content:', err));
+        import('@/lib/paperContentService')
+          .then(({ extractContentFromCitationTree }) =>
+            extractContentFromCitationTree(data.id, data.citation_tree, user.id)
+          )
+          .catch(err => console.error('Error extracting content:', err))
+          .then(() => summarizeAndDetectPaperConflicts({
+            savedPaperId: data.id,
+            citationTree: data.citation_tree,
+            userId: user.id,
+          }))
+          .catch(err => console.error('Error enriching paper:', err));
       } catch (err) {
         console.error('Error in background processing:', err);
         // Don't fail the request if background processing fails

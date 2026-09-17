@@ -9,6 +9,7 @@ import CitationForceGraph from "./citationForceGraph"
 import PdfViewerWrapper from '@/components/pdfViewer/PdfViewerWrapper'
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { normalizePaperContext } from "@/lib/utils/paperContextShape"
+import { displayAuthors, displayRelationshipLabel, displayText } from "@/lib/utils/displayText"
 import { buildRootPaperInsights } from "@/lib/utils/rootPaperInsights"
 import {
   isCitationJobUuid,
@@ -68,9 +69,9 @@ const ReferenceItem = memo(({
               <span className="text-xs font-medium text-[#7AB627]">
                 #{ref.displayIndex}
               </span>
-              {ref.relationship && (
+              {ref.relationship && displayRelationshipLabel(ref.relationship.type) && (
                 <span className={`text-xs px-2 py-0.5 text-white rounded ${getRelationshipColor(ref.relationship.type)}`}>
-                  {ref.relationship.type?.toUpperCase()}
+                  {displayRelationshipLabel(ref.relationship.type)}
                 </span>
               )}
               {ref.totalCallouts > 0 && (
@@ -92,7 +93,7 @@ const ReferenceItem = memo(({
               }}
               title="Click to view details"
             >
-              {ref.title}
+              {displayText(ref.title, "Untitled")}
             </h3>
             <p 
               className="text-xs text-white/60 hover:text-lime-300 transition-colors cursor-pointer"
@@ -102,7 +103,7 @@ const ReferenceItem = memo(({
               }}
               title="Click to view details"
             >
-              {ref.authors} {ref.year ? `(${ref.year})` : ''}
+              {displayAuthors(ref.authors, "Unknown Authors")}{displayText(ref.year) ? ` (${displayText(ref.year)})` : ''}
             </p>
           </div>
           {(ref.totalCallouts > 0 || ref.isGrouped) && (
@@ -142,7 +143,7 @@ const ReferenceItem = memo(({
                         onClick={() => onReferenceClick(subRef)}
                       >
                         <div className="text-xs text-white/80">
-                          {subIndex + 1}. {subRef.authors} {subRef.year ? `(${subRef.year})` : ''}
+                          {subIndex + 1}. {displayAuthors(subRef.authors, "Unknown Authors")}{displayText(subRef.year) ? ` (${displayText(subRef.year)})` : ''}
                         </div>
                         {subRef.calloutCount > 0 && (
                           <div className="text-xs text-[#7AB627] mt-1">
@@ -161,7 +162,10 @@ const ReferenceItem = memo(({
                   {ref.callouts.slice(0, 2).map((callout, calloutIndex) => {
                     const currentCalloutId = `${calloutId}${calloutIndex}`
                     const isCalloutExpanded = expandedCallouts.has(currentCalloutId)
-                    const calloutText = callout.text || callout.context || callout.description || 'No callout text available'
+                    const calloutText = displayText(
+                      callout.text || callout.context || callout.description,
+                      "No callout text available"
+                    )
                     
                     return (
                       <div key={calloutIndex} className="bg-[#2a2a2a] rounded border border-[#404040]/30 overflow-hidden">
@@ -218,7 +222,21 @@ const ReferenceItem = memo(({
 
 ReferenceItem.displayName = 'ReferenceItem'
 
-export default function CitationGraphView({ citationId, citationData, zoomLevel = 100, onSelectNode, onClose, backButton, jobId }) {
+export default function CitationGraphView({
+  citationId,
+  citationData,
+  zoomLevel = 100,
+  onSelectNode,
+  onGraphNodeFocus,
+  onGraphLinkFocus,
+  onClose,
+  backButton,
+  jobId,
+  focusPaperIds = [],
+  focusClusterNodeId = null,
+  selectedNodeId: selectedNodeIdProp = null,
+  uiMode = "full",
+}) {
   const [data, setData] = useState(null)
   const [rawTreeData, setRawTreeData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -243,6 +261,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const [visibleReferencesCount, setVisibleReferencesCount] = useState(20)
   const { toast } = useToast()
   const CITATION_TREE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+  const isLogosChrome = uiMode === "logos" || data?.metadata?.logosNetwork === true
+  const effectiveSelectedNodeId = selectedNodeIdProp ?? selectedPaper?.id
 
   /** Prefer real citation_jobs UUID (prop or embedded on tree) over tree id (`pdf_…`). */
   const resolvedKbFetchId = useMemo(() => {
@@ -388,6 +408,9 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     setReviewLoading(true)
     try {
       // Prepare comprehensive paper content for AI analysis
+      const citationRefNodes = data.metadata?.logosNetwork
+        ? (data.nodes || []).filter((n) => n.nodeType === "citation")
+        : data.children || [];
       const paperContent = {
         title: data.title || '',
         abstract: data.abstract || '',
@@ -395,8 +418,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         year: data.year || '',
         citations: data.citations || 0,
         // Include citation relationships for context
-        citationTypes: data.children?.map(child => child.relationship?.type).filter(Boolean) || [],
-        citationDescriptions: data.children?.map(child => child.relationship?.description).filter(Boolean) || [],
+        citationTypes: citationRefNodes.map((child) => child.relationship?.type).filter(Boolean) || [],
+        citationDescriptions: citationRefNodes.map((child) => child.relationship?.description).filter(Boolean) || [],
         // Include any additional metadata
         url: data.url || '',
         doi: data.doi || '',
@@ -457,7 +480,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   const generateFallbackReview = useCallback((data) => {
     if (!data) return "Unable to generate paper review."
 
-    const citationTypes = data.children?.map(child => child.relationship?.type).filter(Boolean) || []
+    const citationRefNodes = data.metadata?.logosNetwork
+      ? (data.nodes || []).filter((n) => n.nodeType === "citation")
+      : data.children || [];
+    const citationTypes = citationRefNodes.map((child) => child.relationship?.type).filter(Boolean) || []
     const typeCounts = citationTypes.reduce((acc, type) => {
       acc[type] = (acc[type] || 0) + 1
       return acc
@@ -468,7 +494,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       .slice(0, 3)
       .map(([type]) => type)
 
-    return `**Key Claims:** <span class="text-[#7AB627] font-medium">Research findings in ${data.title?.split(' ').slice(0, 3).join(' ') || 'this field'}</span> | **Topics:** <span class="text-[#7AB627] font-medium">${mainTypes.slice(0, 2).join(', ')}</span> | **Research Headstart:** <span class="text-[#7AB627] font-medium">Review ${data.children?.length || 0} citations for context</span>`
+    return `**Key Claims:** <span class="text-[#7AB627] font-medium">Research findings in ${data.title?.split(' ').slice(0, 3).join(' ') || 'this field'}</span> | **Topics:** <span class="text-[#7AB627] font-medium">${mainTypes.slice(0, 2).join(', ')}</span> | **Research Headstart:** <span class="text-[#7AB627] font-medium">Review ${citationRefNodes.length} citations for context</span>`
   }, [])
 
 
@@ -608,6 +634,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
   
   // Load saved papers when component becomes visible or when save button might be shown
   useEffect(() => {
+    if (isLogosChrome) return;
     // Only load if citation data is available (component is actually being used)
     if (citationData && !hasLoadedSavedPapers) {
       // Use Intersection Observer or delay to avoid blocking initial render
@@ -617,7 +644,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       
       return () => clearTimeout(timer);
     }
-  }, [citationData, hasLoadedSavedPapers, loadSavedPapersIfNeeded]);
+  }, [citationData, hasLoadedSavedPapers, isLogosChrome, loadSavedPapersIfNeeded]);
 
   // Helper function to log to server terminal
   const logToTerminal = async (step, message, data = null, level = 'info') => {
@@ -635,10 +662,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
   // Load PDF storage URL from database field pdf_storage_url using jobId
   useEffect(() => {
+    if (isLogosChrome) {
+      setPdfStorageUrl(null);
+      setShowPDFViewer(false);
+      return;
+    }
+
     const loadPDFStorageUrl = async () => {
       // Use jobId from props, data, or fall back to citationId
       // Also check citationData for jobId in various possible locations
-      /** Real citation_jobs.id is a UUID — never use tree id `pdf_…` for /status/:id. */
+      /** Real citation_jobs.id is a UUID — never use graph root ids (`logos_library_…`) or tree ids (`pdf_…`) for /status/:id. */
       const uuidForStatus = [
         jobId,
         citationData?.citationJobUuid,
@@ -648,11 +681,10 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
 
       const currentJobId =
         uuidForStatus ||
-        data?.jobId ||
-        citationData?.tree?.jobId ||
-        citationData?.metadata?.jobId ||
-        citationData?.storagePath ||
-        citationId;
+        [data?.jobId, citationData?.tree?.jobId, citationData?.metadata?.jobId].find(
+          (id) => id && isCitationJobUuid(id)
+        ) ||
+        null;
       if (!currentJobId) {
         await logToTerminal('STEP 7 - FRONTEND LOAD', 'No jobId available, skipping PDF storage URL load', {
           propJobId: jobId,
@@ -881,7 +913,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     };
 
     loadPDFStorageUrl();
-  }, [data?.jobId, citationId, jobId])
+  }, [data?.jobId, citationId, isLogosChrome, jobId])
 
   const processNode = (node, isParent = false, index = 0) => {
     if (!node || typeof node !== "object") return null
@@ -889,7 +921,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     const actual = { ...meta, ...node }
     const relationshipData = actual.relationship?.relationship || actual.relationship;
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
-    const title = actual.title || id || "Untitled Paper"
+    const title = displayText(actual.title, id || "Untitled Paper")
     
     // Process authors data
     
@@ -919,14 +951,16 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         authors = [actual.author];
       }
     }
+
+    const authorNames = displayAuthors(authors, "").split(", ").filter(Boolean)
     
     return {
       id,
       title,
-      authors: authors,
-      abstract: actual.abstract || "No abstract available",
+      authors: authorNames,
+      abstract: displayText(actual.abstract, "No abstract available"),
       citations: actual.citations ?? 0,
-      year: actual.year || "",
+      year: displayText(actual.year, ""),
       url: actual.url || "#",
       doi: actual.doi ?? meta.doi ?? null,
       venue: actual.venue ?? meta.venue ?? null,
@@ -936,12 +970,43 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
       context: normalizePaperContext(actual.context),
       isParent,
+      nodeType: actual.nodeType || (isParent ? "paper" : "citation"),
+      savedPaperId: actual.savedPaperId || null,
+      citationKey: actual.citationKey || null,
+      citedByPaperIds: Array.isArray(actual.citedByPaperIds) ? actual.citedByPaperIds : [],
       index,
     }
   }
 
   const processData = (rawInput) => {
     try {
+      if (Array.isArray(rawInput?.nodes) && Array.isArray(rawInput?.links)) {
+        const isLogosLibrary = rawInput.type === "logos_library";
+        const processedNodes = rawInput.nodes
+          .map((node, i) => processNode(node, isLogosLibrary ? false : node.nodeType === "paper" && i === 0, i))
+          .filter(Boolean);
+        const processedData = {
+          id: rawInput.id,
+          title: rawInput.title || "Logos Canvas",
+          nodes: processedNodes,
+          links: rawInput.links,
+          /** No tree `children` for Logos — flat PKM graph (Obsidian-style); cited works live in `nodes`. */
+          children: isLogosLibrary ? [] : processedNodes.filter((node) => node.nodeType === "citation"),
+          metadata: {
+            ...(rawInput.metadata || {}),
+            ...(isLogosLibrary ? { logosNetwork: true } : {}),
+          },
+        };
+        setData(processedData);
+        setSelectedPaper(
+          isLogosLibrary
+            ? null
+            : processedNodes.find((n) => n.nodeType === "paper") || processedNodes[0] || null
+        );
+        setLoading(false);
+        return;
+      }
+
       const paperKb = rawInput?.paperKnowledgeBase ?? null
       const tree = rawInput?.tree || rawInput
       const relationships = rawInput?.relationships || {};
@@ -1134,22 +1199,20 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     }
   }
 
-  const handleNodeClick = (node) => {
+  const handleNodeClick = useCallback((node) => {
     if (!node || !node.id) {
       console.error("Invalid node data received in handleNodeClick:", node)
       return
     }
-    const nodeData = data.nodes.find((n) => n.id === node.id);
-    if (nodeData) {
-      setSelectedPaper(nodeData);
-      if (onSelectNode) onSelectNode(nodeData);
-      
-    } else {
-      setSelectedPaper(node);
-      if (onSelectNode) onSelectNode(node);
-      
+    const nodeData = data?.nodes?.find((n) => n.id === node.id) || node
+    if (data?.metadata?.logosNetwork) {
+      onGraphNodeFocus?.(nodeData)
+      setSelectedPaper(null)
+      return
     }
-  }
+    setSelectedPaper(nodeData)
+    if (onSelectNode) onSelectNode(nodeData)
+  }, [data, onGraphNodeFocus, onSelectNode])
 
   // Always refetch from API (skip local cache) so citation-tree children, refs, and
   // callouts stay in sync with the server job / extractor output — not a stale snapshot.
@@ -1275,47 +1338,86 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
       application: "bg-lime-500",
       unknown: "bg-gray-500",
     }
-    return colors[relationshipType?.toLowerCase()] || colors.unknown
+    const key = displayText(relationshipType, "unknown").toLowerCase()
+    return colors[key] || colors.unknown
   }
 
   // Process references for the accordion list with title grouping
   const processedReferences = useMemo(() => {
-    if (!data || !data.children) return []
-    
-    // Filter to only show actual references (papers), not individual callouts
-    const references = data.children
-      .filter(child => {
-        // Only include if it's a proper reference with title and not just a callout
-        // Also exclude the parent paper (isParent = true)
-        return child.title && 
-               child.title !== 'Untitled' && 
-               !child.isParent && 
-               !child.isCallout &&
-               child.relationship // Must have a relationship to be a valid reference
-      })
-      .map((child, index) => {
-        const callouts = child.callouts || []
-        const authors = Array.isArray(child.authors) ? child.authors : (child.authors ? [child.authors] : [])
-        const authorsString = authors.length > 0 ? authors.join(', ') : 'Unknown Authors'
-        
-        return {
-          id: child.id || `ref-${index}`,
-          title: child.title || 'Untitled',
-          authors: authorsString,
-          authorsList: Array.isArray(child.authors) ? child.authors : (child.authors ? [child.authors] : []),
-          year: child.year || '',
-          abstract: child.abstract,
-          url: child.url,
-          doi: child.doi,
-          rawText: child.rawText,
-          relationship: child.relationship,
-          context: child.context,
-          callouts: callouts,
-          calloutCount: callouts.length
-        }
-      })
-    
-    // Group references by title (case-insensitive, trimmed) - optimized
+    if (!data) return [];
+
+    let references = [];
+
+    if (data.metadata?.logosNetwork && Array.isArray(data.nodes)) {
+      references = data.nodes
+        .filter((n) => n.nodeType === "citation" && n.title && n.title !== "Untitled")
+        .map((child, index) => {
+          const authors = Array.isArray(child.authors)
+            ? child.authors
+            : child.authors
+              ? [child.authors]
+              : [];
+          const authorsString = displayAuthors(authors, "Unknown Authors");
+          return {
+            id: child.id || `ref-${index}`,
+            title: displayText(child.title, "Untitled"),
+            authors: authorsString,
+            authorsList: authorsString === "Unknown Authors" ? [] : authorsString.split(", ").filter(Boolean),
+            year: displayText(child.year, ""),
+            abstract: displayText(child.abstract, ""),
+            url: child.url,
+            doi: child.doi,
+            rawText: child.abstract,
+            relationship:
+              child.relationship || {
+                type: "citation_bridge",
+                description: "Work cited from your library",
+              },
+            context: normalizePaperContext(undefined),
+            callouts: [],
+            calloutCount: 0,
+          };
+        });
+    } else {
+      if (!data.children) return [];
+
+      references = data.children
+        .filter((child) => {
+          return (
+            child.title &&
+            child.title !== "Untitled" &&
+            !child.isParent &&
+            !child.isCallout &&
+            child.relationship
+          );
+        })
+        .map((child, index) => {
+          const callouts = child.callouts || [];
+          const authors = Array.isArray(child.authors)
+            ? child.authors
+            : child.authors
+              ? [child.authors]
+              : [];
+          const authorsString = displayAuthors(authors, "Unknown Authors");
+
+          return {
+            id: child.id || `ref-${index}`,
+            title: displayText(child.title, "Untitled"),
+            authors: authorsString,
+            authorsList: authorsString === "Unknown Authors" ? [] : authorsString.split(", ").filter(Boolean),
+            year: displayText(child.year, ""),
+            abstract: displayText(child.abstract, ""),
+            url: child.url,
+            doi: child.doi,
+            rawText: child.rawText,
+            relationship: child.relationship,
+            context: child.context,
+            callouts: callouts,
+            calloutCount: callouts.length,
+          };
+        });
+    }
+
     const groupedReferences = references.reduce((groups, ref) => {
       const normalizedTitle = ref.title.toLowerCase().trim()
       
@@ -1510,13 +1612,14 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
           margin-bottom: 0;
         }
       `}</style>
-    <div className="relative flex h-full w-full bg-[#1e1e1e]">
+    <div className={`relative flex h-full w-full ${isLogosChrome ? "bg-[#050505]" : "bg-[#1e1e1e]"}`}>
       <div className="flex-1 h-full relative" ref={containerRef}>
         <canvas 
           ref={canvasRef} 
           className="absolute inset-0 w-full h-full"
           style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', zIndex: 1 }}
         />
+        {!isLogosChrome && (
         <div className="absolute top-4 left-4 z-20">
           <div className="bg-[#2a2a2a] rounded-lg px-4 py-2 text-white font-medium shadow-lg">
             {data?.title || "Untitled"}
@@ -1568,6 +1671,8 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </div>
           )}
         </div>
+        )}
+        {!isLogosChrome && (
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
           {/* PDF Viewer Toggle Button - Temporarily hidden while feature is in development */}
           {/* {pdfStorageUrl && (
@@ -1602,6 +1707,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </button>
           </div>
         </div>
+        )}
         <div className="relative flex-1 z-10 w-full h-full">
           {showPDFViewer && pdfStorageUrl ? (
             // PDF Viewer Mode
@@ -1643,13 +1749,15 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             // Citation Graph Mode (default)
             (() => {
               // Log citation graph rendering to server terminal
-              logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Rendering citation graph mode', {
-                showPDFViewer: showPDFViewer,
-                pdfStorageUrl: pdfStorageUrl,
-                loading: loading,
-                error: error,
-                hasData: !!data
-              });
+              if (!isLogosChrome) {
+                logToTerminal('STEP 9 - TOGGLE DISPLAY', 'Rendering citation graph mode', {
+                  showPDFViewer: showPDFViewer,
+                  pdfStorageUrl: pdfStorageUrl,
+                  loading: loading,
+                  error: error,
+                  hasData: !!data
+                });
+              }
               
               return (
                 <>
@@ -1677,8 +1785,11 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
                       width={graphWidth}
                       height={graphHeight}
                       onNodeClick={handleNodeClick}
+                      onLinkClick={onGraphLinkFocus}
                       zoomLevel={zoomLevel}
-                      selectedNodeId={selectedPaper?.id}
+                      selectedNodeId={effectiveSelectedNodeId}
+                      focusPaperIds={focusPaperIds}
+                      focusClusterNodeId={focusClusterNodeId}
                     />
                   ) : (
                     <div className="flex w-full h-full items-center justify-center text-white/70">No citation data available</div>
@@ -1688,12 +1799,17 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             })()
           )}
         </div>
+        {!isLogosChrome && (
         <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30">
           <Dock>
             <DockIcon onClick={handleRefresh} title="Refresh">
               <RefreshCw className="h-5 w-5 text-white/80" />
             </DockIcon>
-            {data && data.children && data.children.length > 0 && (
+            {data &&
+              ((data.children && data.children.length > 0) ||
+                (data.metadata?.logosNetwork &&
+                  Array.isArray(data.nodes) &&
+                  data.nodes.some((n) => n.nodeType === "citation"))) && (
               <DockIcon
                 onClick={toggleReferenceList}
                 className={showReferenceList ? "bg-[#7AB627]/20" : ""}
@@ -1716,6 +1832,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
             </DockIcon>
           </Dock>
         </div>
+        )}
       </div>
       {/* Reference List Sidebar */}
       {showReferenceList && (
@@ -1818,7 +1935,7 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
         </div>
       )}
 
-      {selectedPaper && (
+      {selectedPaper && !data?.metadata?.logosNetwork && (
         <PaperDetailsSidebar 
           paper={selectedPaper}
           onClose={closeSidebar}

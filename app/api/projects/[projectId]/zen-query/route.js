@@ -10,7 +10,7 @@ export async function POST(request, { params }) {
     if (authResult.error) return authResult.error;
     const { user, supabase } = authResult;
     const { projectId } = await params;
-    const { query, conversationHistory } = await request.json();
+    const { query, conversationHistory, selectedPaperIds } = await request.json();
 
     if (!query || query.trim().length === 0) {
       return NextResponse.json({ error: 'Query is required' }, { status: 400 });
@@ -35,11 +35,24 @@ export async function POST(request, { params }) {
     console.log(`🧘 Zen mode query for project ${projectId}: "${query}"`);
 
     // Step 1: Retrieve relevant papers
-    const relevantPapers = await retrieveRelevantPapers(projectId, query, 10);
+    const selectedIds = Array.isArray(selectedPaperIds)
+      ? selectedPaperIds.filter((id) => typeof id === 'string' && id.length > 0)
+      : [];
+
+    if (selectedIds.length === 0) {
+      return NextResponse.json({
+        answer: "Select one or more papers in the Logos canvas first. I can only answer from the papers you explicitly selected.",
+        citations: [],
+        mode: 'zen',
+        papersUsed: []
+      });
+    }
+
+    const relevantPapers = await retrieveRelevantPapers(projectId, query, 10, selectedIds);
 
     if (relevantPapers.length === 0) {
       return NextResponse.json({
-        answer: "I don't have any papers in this knowledge base that are relevant to your query. Please add papers to the project first.",
+        answer: "I don't have information about this in the selected papers. Select different papers or add sources that cover this question.",
         citations: [],
         mode: 'zen',
         papersUsed: []

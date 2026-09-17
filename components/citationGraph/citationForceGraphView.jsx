@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { RefreshCw, Maximize2, Minimize2, ZoomIn, ZoomOut, Home } from "lucide-react"
 import CitationForceGraph from "./citationForceGraph"
 import { normalizePaperContext } from "@/lib/utils/paperContextShape"
+import { displayAuthors, displayText } from "@/lib/utils/displayText"
 import { buildRootPaperInsights } from "@/lib/utils/rootPaperInsights"
 import PaperDetailsSidebar from "../paperDetails/PaperDetailsSidebar"
 import { Dock, DockIcon } from "src/components/magicui/dock"
@@ -125,14 +126,15 @@ export default function CitationGraphView({ citationId, citationData, zoomLevel 
     const actual = { ...meta, ...node }
     const relationshipData = actual.relationship?.relationship || actual.relationship;
     const id = actual.id || `node-${String(index).padStart(2, "0")}`
-    const title = actual.title || id || "Untitled Paper"
+    const title = displayText(actual.title, id || "Untitled Paper")
+    const authorLine = displayAuthors(actual.authors, "")
     return {
       id,
       title,
-      authors: actual.authors || [],
-      abstract: actual.abstract || "No abstract available",
+      authors: authorLine ? authorLine.split(", ").filter(Boolean) : [],
+      abstract: displayText(actual.abstract, "No abstract available"),
       citations: actual.citations ?? 0,
-      year: actual.year || "",
+      year: displayText(actual.year, ""),
       url: actual.url || "#",
       relationship: isParent ? null : relationshipData || { type: "unknown", description: "Relationship type not specified." },
       context: normalizePaperContext(actual.context),

@@ -15,6 +15,10 @@ const nextConfig = {
   // "Cannot find module './pdf.worker.js'" in API routes (position-aware footnote parsing).
   serverExternalPackages: ['pdfjs-dist'],
 
+  outputFileTracingIncludes: {
+    '/api/**/*': ['./lib/paper_search/data/sjr-journals.json'],
+  },
+
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: true },
 

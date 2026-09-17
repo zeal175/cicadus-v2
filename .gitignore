@@ -33,3 +33,9 @@ next-env.d.ts
 
 # local demo embed checkpoint (can be large)
 /scripts/demo-embed-partial.json
+
+# extension build deps (source + dist are committed)
+/extension/node_modules
+
+# local Cursor/Claude worktrees
+/.claude/worktrees

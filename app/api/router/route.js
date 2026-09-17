@@ -57,6 +57,31 @@ function forwardBillingTimezoneHeaders(request) {
   return tz ? { "x-timezone": tz } : {};
 }
 
+function isConflictQuery(message = "") {
+  const text = String(message).toLowerCase();
+  const triggers = [
+    "where do my papers disagree",
+    "which papers contradict",
+    "conflicts in my library",
+    "papers that disagree",
+    "where do these papers disagree",
+    "which selected papers contradict",
+    "do these papers disagree",
+    "disagree with each other",
+    "contradict each other",
+    "contradict one another",
+    "conflicting claims",
+    "conflicting findings",
+    "find conflicts",
+    "scan for conflicts",
+    "tension between these papers",
+    "where do they disagree",
+    "contradictions between",
+    "any contradictions",
+  ];
+  return triggers.some((t) => text.includes(t));
+}
+
 // Note: Using centralized getApiBaseUrl from config
 
 export async function POST(request) {
@@ -202,7 +227,9 @@ export async function POST(request) {
       const singleQuotedMatch = message.match(/["'"]([^"']+)["'"]/); // Handle single quotes
       const forMatch = message.match(/for\s+(.+?)$/i);
       
-      if (doubleQuotedMatch) {
+      if (typeof payload.paperTitle === "string" && payload.paperTitle.trim()) {
+        paperTitle = payload.paperTitle.trim();
+      } else if (doubleQuotedMatch) {
         paperTitle = doubleQuotedMatch[1].trim();
       } else if (singleQuotedMatch) {
         paperTitle = singleQuotedMatch[1].trim();
@@ -274,6 +301,41 @@ export async function POST(request) {
         // Get conversation history for context
         const conversationHistory = payload.messages?.slice(0, -1) || [];
         const latestMessage = payload.messages?.[payload.messages.length - 1]?.content || message;
+        const selectedPaperIds = Array.isArray(payload.selectedPaperIds) ? payload.selectedPaperIds : [];
+
+        if (isConflictQuery(latestMessage)) {
+          const conflictRes = await fetchWithTimeout(`${baseUrl}/api/projects/${projectId}/conflicts`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Cookie": cookieHeader
+            },
+            body: JSON.stringify({ selectedPaperIds })
+          }, 120000, 1);
+
+          if (!conflictRes.ok) {
+            const errBody = await conflictRes.json().catch(() => ({}));
+            return NextResponse.json({
+              role: "assistant",
+              content: errBody.error || "I couldn't scan conflicts in your library right now.",
+              intent: "chat",
+              mode: "zen",
+              error: true,
+              id: crypto.randomUUID()
+            }, { status: conflictRes.status });
+          }
+
+          const conflictData = await conflictRes.json();
+          return NextResponse.json({
+            role: "assistant",
+            content: conflictData.answer,
+            intent: "chat",
+            mode: "zen",
+            conflicts: conflictData.conflicts || [],
+            projectId: conflictData.projectId,
+            id: crypto.randomUUID()
+          });
+        }
         
         // Zen mode queries need more time due to PDF processing, semantic search, and RAG context building
         const zenRes = await fetchWithTimeout(`${baseUrl}/api/projects/${projectId}/zen-query`, {
@@ -284,7 +346,8 @@ export async function POST(request) {
           },
           body: JSON.stringify({
             query: latestMessage,
-            conversationHistory: conversationHistory
+            conversationHistory: conversationHistory,
+            selectedPaperIds
           })
         }, 120000, 1); // 120 seconds timeout, 1 retry
 
@@ -354,7 +417,10 @@ export async function POST(request) {
           body: JSON.stringify({
             jobType: "citation_tree",
             title: paperTitle,
-            paperId: paperTitle // Use title as paperId for now
+            paperId: payload.arxivId || payload.doi || payload.semanticScholarId || payload.paperId || paperTitle,
+            doi: payload.doi || null,
+            arxivId: payload.arxivId || null,
+            semanticScholarId: payload.semanticScholarId || null,
           })
         }, 15000);
 

@@ -7,6 +7,7 @@ import { SequentialCitationProcessor } from '@/lib/sequentialProcessor.js'
 import PositionAwarePdfParser from '@/lib/positionAwarePdfParser.js'
 import { uploadPDFToStorage } from '@/lib/storage'
 import { resolveCitationMarker } from '@/lib/citationTreePayload.js'
+import { isBoilerplateTitle, titleFromFilename } from '@/lib/pdfTitleUtils.js'
 
 // Cloud Run Integration - Check if we should use Cloud Run service
 const USE_CLOUD_RUN = process.env.USE_CLOUD_RUN === 'true';
@@ -71,7 +72,7 @@ function extractArxivIdFromFilename(filename) {
  * Same arXiv API path as non-upload papers — canonical title, authors, abstract, year.
  * @returns {Promise<{ title: string, authors: string[], abstract: string, year: number|null } | null>}
  */
-async function fetchArxivApiMetadata(arxivIdRaw) {
+export async function fetchArxivApiMetadata(arxivIdRaw) {
   if (!arxivIdRaw || typeof arxivIdRaw !== 'string') return null;
   const arxivId = arxivIdRaw.replace(/^arxiv:/i, '').trim();
   if (!/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(arxivId)) return null;
@@ -143,8 +144,8 @@ export function extractMetadataFromPDFText(text, filename, options = {}) {
     const pdfInfo = options.pdfInfo || {};
     if (pdfInfo.Title) {
       const t = String(pdfInfo.Title).replace(/\s+/g, ' ').trim();
-      const looksLikeId = /^[\d.]+v?\d*$/i.test(t) || /^\d{4}\.\d{4,5}/.test(t);
-      if (t.length > 8 && t.length < 500 && !looksLikeId) {
+      const looksLikeId = /^[\d.]+v?\d*$/i.test(t) || /^\d{4}\.\d{4,5}/.test(t) || /^arXiv:\d{4}\.\d{4,5}/i.test(t);
+      if (t.length > 8 && t.length < 500 && !looksLikeId && !isBoilerplateTitle(t)) {
         metadata.title = t;
         console.log(`📝 Title from PDF document metadata (info): ${metadata.title.substring(0, 80)}...`);
       }
@@ -196,11 +197,14 @@ export function extractMetadataFromPDFText(text, filename, options = {}) {
         const isAuthorPattern = /university|department|college|institute|school|faculty/i.test(cleanLine);
         const isAbstractPattern = /^abstract/i.test(cleanLine);
         const isNumberPattern =
-          /^\d+\.\d+/.test(cleanLine) || /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanLine.trim()); // Skip arXiv IDs
+          /^\d+\.\d+/.test(cleanLine) || /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanLine.trim());
+        const isArxivHeader = /^arXiv:\d{4}\.\d{4,5}/i.test(cleanLine) || /^\d{4}\.\d{4,5}v\d/i.test(cleanLine);
         const isPageNumber = /^\d+$/.test(cleanLine);
         const isHeaderFooter = /page\s*\d+|vol\.?\s*\d+|issue\s*\d+/i.test(cleanLine);
+        // Skip sentences that start with transition/introductory phrases — these are from the abstract, not the title
+        const isTransitionPhrase = /^(Unlike|Although|However|While|In this|In recent|Despite|Furthermore|Moreover|In contrast|Recently|This paper|We propose|We present|Our work|Previous|Current|To address|For this|The main|It is|Here we)/i.test(cleanLine);
 
-        if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && !isPageNumber && !isHeaderFooter) {
+        if (!hasNonTitleWords && !isEmailPattern && !isAuthorPattern && !isAbstractPattern && !isNumberPattern && !isArxivHeader && !isPageNumber && !isHeaderFooter && !isTransitionPhrase) {
           // Enhanced title validation
           const wordCount = cleanLine.split(/\s+/).length;
           const hasCapitalStart = /^[A-Z]/.test(cleanLine);
@@ -211,7 +215,7 @@ export function extractMetadataFromPDFText(text, filename, options = {}) {
           if (hasCapitalStart && (wordCount >= 3 || hasAcademicWords || cleanLine.length > 50)) {
             // Additional validation: should not be all caps (likely a header)
             const allCapsRatio = (cleanLine.match(/[A-Z]/g) || []).length / cleanLine.length;
-            if (allCapsRatio < 0.8) { // Less than 80% caps
+            if (allCapsRatio < 0.8 && !isBoilerplateTitle(cleanLine)) { // Less than 80% caps
               metadata.title = cleanLine;
               console.log(`📝 Extracted title: ${metadata.title}`);
               break;
@@ -221,33 +225,37 @@ export function extractMetadataFromPDFText(text, filename, options = {}) {
       }
     }
 
-    // Enhanced fallback title detection
+    // Enhanced fallback: scan text up to the "Abstract" marker for a title-shaped line
     if (!metadata.title) {
-      console.log(`🔍 No title found with standard patterns, trying enhanced fallback approach...`);
-
-      // Try to find title in the first 100 characters of text (often contains title)
-      const firstChunk = text.substring(0, 500);
-      const sentences = firstChunk.split(/[.!?]+/).filter(s => s.trim().length > 20);
-
-      for (const sentence of sentences) {
-        const cleanSentence = sentence.trim();
-        if (cleanSentence.length > 25 && cleanSentence.length < 300 && /^[A-Z]/.test(cleanSentence)) {
-          // Skip obvious non-titles
-          const skipPatterns = ['@', 'University', 'Abstract', 'Introduction', /^\d+\.\d+/, 'Keywords', 'Summary'];
-          const shouldSkip = skipPatterns.some(pattern => {
-            if (typeof pattern === 'string') return cleanSentence.includes(pattern);
-            return pattern.test(cleanSentence);
-          });
-
-          if (!shouldSkip) {
-            const wordCount = cleanSentence.split(/\s+/).length;
-            if (wordCount >= 4) {
-              metadata.title = cleanSentence;
-              console.log(`📝 Enhanced fallback title found: ${metadata.title}`);
-              break;
-            }
+      console.log(`🔍 No title found in line scan, trying pre-abstract region fallback...`);
+      const preAbstract = text.split(/\bAbstract\b/i)[0] || text.substring(0, 400);
+      const fallbackLines = preAbstract.split('\n').map(l => l.trim()).filter(l => l.length > 10);
+      for (const line of fallbackLines.slice(0, 15)) {
+        if (
+          line.length >= 15 && line.length <= 220 &&
+          /^[A-Z]/.test(line) &&
+          !/^arXiv:/i.test(line) &&
+          !/^\d{4}\.\d{4,5}/.test(line) &&
+          !/^(Unlike|Although|However|While|In this|In recent|Despite|Furthermore|Moreover|The main|It is|We |This )/i.test(line) &&
+          !/@/.test(line) &&
+          !/university|department|college|institute/i.test(line) &&
+          !isBoilerplateTitle(line)
+        ) {
+          const wordCount = line.split(/\s+/).length;
+          if (wordCount >= 3 && wordCount <= 20) {
+            metadata.title = line;
+            console.log(`📝 Pre-abstract fallback title: ${metadata.title}`);
+            break;
           }
         }
+      }
+    }
+
+    if (!metadata.title) {
+      const fromFilename = titleFromFilename(filename);
+      if (fromFilename) {
+        metadata.title = fromFilename;
+        console.log(`📝 Title from filename fallback: ${metadata.title}`);
       }
     }
 
@@ -4226,8 +4234,7 @@ async function searchForArxivId(title) {
 
           // Check for exact match or very high similarity
           if (entryTitle === searchTitle ||
-            entryTitle.includes(searchTitle) ||
-            searchTitle.includes(entryTitle)) {
+            (entryTitle.length >= 24 && (entryTitle.includes(searchTitle) || searchTitle.includes(entryTitle)))) {
             console.log(`✅ Found matching paper: ${entryId}`);
             return entryId;
           }
@@ -4244,7 +4251,7 @@ async function searchForArxivId(title) {
           const similarity = matchedWords.length / Math.max(searchWords.length, entryWords.length);
           console.log(`📊 Similarity score: ${similarity.toFixed(2)} (${matchedWords.length}/${Math.max(searchWords.length, entryWords.length)} words)`);
 
-          if (similarity > 0.5) { // 50% word overlap threshold (lowered further)
+          if (similarity > 0.75) {
             console.log(`✅ Found similar paper: ${entryId} (similarity: ${similarity.toFixed(2)})`);
             return entryId;
           }
@@ -4337,79 +4344,71 @@ export async function buildCitationTreeFromContent(paperInput, options = {}) {
         console.log(`✅ Found arXiv ID from search: ${arxivId}`);
       } else {
         console.warn(
-          `⚠️ Could not resolve arXiv ID for "${paperInput}". Falling back to Semantic Scholar citation graph (no arXiv required).`
+          `⚠️ Could not resolve arXiv ID for "${paperInput}". Trying publisher PDF, then Semantic Scholar citation graph.`
         );
 
-        try {
-          const { SemanticCitationsByTitle, SemanticCitationsByDoi } = await import(
-            '@/lib/paper_search/semanticCitations.js'
-          );
-          const fields =
-            'paperId,title,abstract,authors,year,url,doi,venue,citationCount';
-          let refs = [];
-          if (options?.citationGraphDoi) {
-            refs = await SemanticCitationsByDoi(options.citationGraphDoi, { fields });
+        const journalDoi = options?.citationGraphDoi || null;
+        if (journalDoi) {
+          try {
+            const { resolvePaperPdf } = await import('@/lib/paper_search/pdfResolver.js');
+            const publisherPdf = await resolvePaperPdf(
+              {
+                doi: journalDoi,
+                title: options?.requestedTitle || paperInput,
+                url: `https://doi.org/${journalDoi}`,
+              },
+              { download: true, timeout: 25000 }
+            );
+            if (publisherPdf?.buffer) {
+              pdfBuffer = publisherPdf.buffer;
+              title = options?.requestedTitle || paperInput;
+              paperMetadata = {
+                title,
+                doi: journalDoi,
+                type: 'pdf_upload',
+                filename: `${String(journalDoi).replace(/[^\w.-]+/g, '_')}.pdf`,
+                authors: [],
+                abstract: '',
+                year: null,
+                url: `https://doi.org/${journalDoi}`,
+                pdfUrl: publisherPdf.pdfUrl || null,
+              };
+              try {
+                const { fetchCrossrefWorkByDoi } = await import(
+                  '@/lib/citationMetadataEnrichment.js'
+                );
+                const work = await fetchCrossrefWorkByDoi(journalDoi);
+                if (work?.title) {
+                  title = work.title;
+                  paperMetadata = {
+                    ...paperMetadata,
+                    title: work.title,
+                    authors: work.authors || [],
+                    year: work.year || null,
+                    abstract: work.abstract || '',
+                    url: work.url || paperMetadata.url,
+                    venue: work.venue || null,
+                  };
+                }
+              } catch (metaErr) {
+                console.warn(
+                  `⚠️ Crossref root metadata skipped: ${metaErr?.message || metaErr}`
+                );
+              }
+              console.log(
+                `📄 Publisher PDF ready for citation analysis (${pdfBuffer.length} bytes via ${publisherPdf.resolvedVia})`
+              );
+            }
+          } catch (pdfErr) {
+            console.warn(
+              `⚠️ Publisher PDF download failed: ${pdfErr?.message || pdfErr}`
+            );
           }
-          if ((!refs || refs.length === 0) && options?.citationGraphPmid) {
-            refs = await SemanticCitationsByTitle(paperInput, {
-              fields,
-              pmid: options.citationGraphPmid,
-            });
-          }
-          if (!refs || refs.length === 0) {
-            refs = await SemanticCitationsByTitle(paperInput, { fields });
-          }
+        }
 
-          const children = (refs || [])
-            .map((ref) => ref?.citedPaper || ref?.paper || ref)
-            .filter(Boolean)
-            .slice(0, 50)
-            .map((p, idx) => ({
-              id: p.paperId || p.doi || p.arxivId || p.id || `ref_${idx}_${Date.now()}`,
-              title: p.title || 'Untitled reference',
-              authors: Array.isArray(p.authors)
-                ? p.authors.map((a) => a?.name || a).filter(Boolean).join(', ')
-                : p.authors || '',
-              year: p.year || null,
-              abstract: p.abstract || '',
-              venue: p.venue || null,
-              doi: p.doi || null,
-              arxivId: p.arxivId || null,
-              url: p.url || (p.arxivId ? `https://arxiv.org/abs/${p.arxivId}` : null),
-              citations: '[]',
-              relationship: { type: 'reference', confidence: 0.6 },
-              children: [],
-            }));
-
-          return {
-            id: `s2_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
-            title: paperInput,
-            arxivId: null,
-            url: null,
-            pdfUrl: null,
-            doi: null,
-            venue: null,
-            links: null,
-            children,
-            recommendation: null,
-            generatedAt: new Date().toISOString(),
-            type: 'citation_tree',
-            authors: [],
-            abstract: '',
-            year: null,
-            filename: null,
-            uploadType: 'semantic_scholar_fallback',
-            pdfContent: '',
-            metadata: {
-              totalCitations: children.length,
-              extractionMethod: 'semantic_scholar_fallback',
-              arxivResolutionFailed: true,
-            },
-          };
-        } catch (fallbackErr) {
-          console.error('❌ Semantic Scholar fallback failed:', fallbackErr);
+        if (!pdfBuffer) {
           throw new Error(
-            `Could not find an arXiv ID for "${paperInput}", and fallback lookup failed. Try again later or provide an arXiv ID (YYYY.NNNNN).`
+            'Could not download the paper PDF. Citation relationship reasoning requires the full text — bibliography-only graphs are not returned.'
           );
         }
       }
@@ -4776,30 +4775,177 @@ export async function buildCitationTreeFromContent(paperInput, options = {}) {
   await reportProgress(75, 'Analyzing semantic relationships...');
   
   let citationsWithRelationships = citationsForRelationships;
-  
-  // Only run AI analysis if Gemini API key is available and we have citations
-  if (process.env.GEMINI_API_KEY && citationsForRelationships.length > 0) {
-    try {
-  console.log(`🔑 Using Gemini API key for relationship analysis: ${process.env.GEMINI_API_KEY.substring(0, 10)}...`);
-  const processor = new SequentialCitationProcessor(process.env.GEMINI_API_KEY);
-  
-      if (processor && processor.validator && processor.validator.model) {
-        await reportProgress(82, 'Validating citation relationships with Gemini...');
-        citationsWithRelationships = await processor.processCitationsSequentially(citationsForRelationships, rawText);
-        console.log(`✅ AI relationship analysis complete: ${citationsWithRelationships.length} citations processed`);
-        await reportProgress(90, `AI relationship analysis complete (${citationsWithRelationships.length} citations)`);
-      } else {
-        console.log('⚠️ SequentialCitationProcessor not properly initialized, skipping AI analysis');
-        await reportProgress(90, 'AI relationship analysis skipped');
+
+  if (citationsForRelationships.length > 0) {
+    await reportProgress(82, 'Validating citation relationships with Gemini...');
+    const { ensureCitationRelationshipReasoning } = await import(
+      '@/lib/citationRelationshipGuarantee.js'
+    );
+    citationsWithRelationships = await ensureCitationRelationshipReasoning(
+      citationsForRelationships,
+      rawText
+    );
+    console.log(
+      `✅ AI relationship analysis complete: ${citationsWithRelationships.length} citations processed`
+    );
+    await reportProgress(
+      90,
+      `AI relationship analysis complete (${citationsWithRelationships.length} citations)`
+    );
+  }
+
+  let semanticScholarSupplementAdded = 0;
+  // When PDF bibliography extraction is thin (OCR, unusual layout, or no "References" block),
+  // supplement from Semantic Scholar using DOI / arXiv / title so Logos graphs stay useful.
+  if (paperMetadata.type === 'pdf_upload') {
+    const pdfChildCount = citationsWithRelationships.length;
+    const shortPdfText = rawText.length < 2800;
+    const sparseThreshold = shortPdfText ? 22 : 14;
+    if (pdfChildCount < sparseThreshold) {
+      await reportProgress(88, 'Supplementing sparse references from Semantic Scholar...');
+      const normKey = (c) => {
+        const doi = String(c?.doi || '')
+          .toLowerCase()
+          .replace(/^https?:\/\/(dx\.)?doi\.org\//, '')
+          .trim();
+        if (doi) return `doi:${doi}`;
+        return `t:${String(c?.title || '')
+          .toLowerCase()
+          .replace(/\s+/g, ' ')
+          .replace(/[^a-z0-9\s-]/gi, '')
+          .trim()
+          .slice(0, 140)}`;
+      };
+      const rootTitleKey = normKey({ title: paperMetadata.title || title, doi: null });
+
+      const extractSsPaper = (row) => {
+        if (!row) return null;
+        if (row.citedPaper) {
+          const p = row.citedPaper;
+          return { ...p, doi: p.doi || p.externalIds?.DOI || null };
+        }
+        if (row.paper) {
+          const p = row.paper;
+          return { ...p, doi: p.doi || p.externalIds?.DOI || null };
+        }
+        if (row.title && (row.paperId || row.doi)) {
+          return { ...row, doi: row.doi || row.externalIds?.DOI || null };
+        }
+        return null;
+      };
+
+      const toAuthorsArray = (p) => {
+        if (!p?.authors) return ['Unknown'];
+        if (Array.isArray(p.authors)) {
+          return p.authors
+            .map((a) => (typeof a === 'string' ? a : a?.name))
+            .filter(Boolean);
+        }
+        if (typeof p.authors === 'string') return [p.authors];
+        return ['Unknown'];
+      };
+
+      const existingKeys = new Set(citationsWithRelationships.map(normKey));
+      const merged = [...citationsWithRelationships];
+      const maxTotal = 80;
+      const maxAdd = Math.min(45, maxTotal - merged.length);
+
+      try {
+        const { SemanticCitationsByTitle, SemanticCitationsByDoi, SemanticCitations } =
+          await import('@/lib/paper_search/semanticCitations.js');
+        const { fetchCrossrefWorkWithReferences } = await import(
+          '@/lib/citationMetadataEnrichment.js'
+        );
+        const fields =
+          'paperId,title,abstract,authors,year,url,externalIds,venue,citationCount';
+
+        let ssRows = [];
+        if (paperMetadata.doi) {
+          ssRows = await SemanticCitationsByDoi(paperMetadata.doi, { fields, limit: 200 });
+          if (!ssRows?.length) {
+            const cr = await fetchCrossrefWorkWithReferences(paperMetadata.doi);
+            if (cr?.references?.length) {
+              ssRows = cr.references;
+            }
+          }
+        }
+        if ((!ssRows || ssRows.length === 0) && resolvedPdfArxivId) {
+          ssRows = await SemanticCitations(resolvedPdfArxivId, {
+            title: paperMetadata.title || title,
+            fields,
+          });
+        }
+        if ((!ssRows || ssRows.length === 0) && arxivId) {
+          ssRows = await SemanticCitations(arxivId, {
+            title: paperMetadata.title || title,
+            fields,
+          });
+        }
+        const qTitle = String(paperMetadata.title || title || '').trim();
+        if ((!ssRows || ssRows.length === 0) && qTitle.length > 10) {
+          ssRows = await SemanticCitationsByTitle(qTitle, { fields });
+        }
+
+        let added = 0;
+        for (const row of ssRows || []) {
+          if (added >= maxAdd || merged.length >= maxTotal) break;
+          const p = extractSsPaper(row);
+          if (!p?.title) continue;
+
+          const child = {
+            id: p.paperId || p.doi || `s2-sup-${Date.now()}-${added}`,
+            title: p.title,
+            authors: toAuthorsArray(p),
+            year: p.year != null ? Number(p.year) || p.year : null,
+            venue: p.venue || '',
+            url: p.url || (p.doi ? `https://doi.org/${p.doi}` : ''),
+            doi: p.doi || '',
+            rawText: '',
+            context: '',
+            contextConfidence: 0,
+            confidence: 0.48,
+            source: 'semantic_scholar_supplement',
+            citationMarker: null,
+            relationship: {
+              type: 'reference',
+              description:
+                'Reference from Semantic Scholar (added because PDF bibliography extraction was sparse)',
+              confidence: 0.52,
+              method: 'semantic_scholar_supplement',
+            },
+          };
+
+          const k = normKey(child);
+          if (!k || k === 't:' || existingKeys.has(k)) continue;
+          if (k === rootTitleKey) continue;
+
+          existingKeys.add(k);
+          merged.push(child);
+          added += 1;
+        }
+
+        if (added > 0) {
+          semanticScholarSupplementAdded = added;
+          citationsWithRelationships = merged;
+          console.log(
+            `📚 Semantic Scholar supplement: +${added} refs (PDF pipeline had ${pdfChildCount}; threshold ${sparseThreshold})`
+          );
+          const { ensureCitationRelationshipReasoning } = await import(
+            '@/lib/citationRelationshipGuarantee.js'
+          );
+          citationsWithRelationships = await ensureCitationRelationshipReasoning(
+            citationsWithRelationships,
+            rawText
+          );
+        } else {
+          console.log(
+            `📚 Semantic Scholar supplement: no rows added (PDF had ${pdfChildCount} refs; tried DOI/arXiv/title)`
+          );
+        }
+      } catch (supErr) {
+        console.warn(`⚠️ Semantic Scholar supplement failed: ${supErr?.message || supErr}`);
       }
-    } catch (error) {
-      console.error(`❌ AI relationship analysis failed: ${error.message}`);
-      console.log('🔄 Continuing without AI analysis...');
-      await reportProgress(90, 'AI relationship analysis failed, continuing...');
     }
-  } else {
-    console.log('⚠️ No Gemini API key or no citations, skipping AI analysis');
-    await reportProgress(90, 'AI relationship analysis skipped');
   }
 
   // Step 10: Generate paper recommendation
@@ -4881,7 +5027,8 @@ export async function buildCitationTreeFromContent(paperInput, options = {}) {
         metadataExtracted: !!(paperMetadata.title && paperMetadata.authors && paperMetadata.abstract),
         citationsExtracted: allCitations.length,
         citationsProcessed: processedCitations.length,
-        relationshipsAnalyzed: citationsWithRelationships.filter(c => c.relationship && c.relationship.type !== 'unknown').length
+        relationshipsAnalyzed: citationsWithRelationships.filter(c => c.relationship && c.relationship.type !== 'unknown').length,
+        semanticScholarSupplementAdded,
       }
     }
   };

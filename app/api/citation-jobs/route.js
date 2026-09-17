@@ -19,7 +19,24 @@ export async function POST(request) {
     if (authResult.error) return authResult.error;
     const { user, supabase } = authResult;
 
-    const { jobType, title, paperId, researchJobId, messagePayload, pdfContent, filename } = await request.json();
+    const {
+      jobType,
+      title,
+      paperId,
+      researchJobId,
+      messagePayload,
+      pdfContent,
+      filename,
+      savedPaperId: savedPaperIdRaw,
+      doi: doiRaw,
+      arxivId: arxivIdRaw,
+      semanticScholarId: semanticScholarIdRaw,
+    } = await request.json();
+
+    let savedPaperId = null;
+    if (typeof savedPaperIdRaw === "string" && savedPaperIdRaw.trim()) {
+      savedPaperId = savedPaperIdRaw.trim();
+    }
 
     // Validate required fields
     if (!jobType || !['research', 'citation_tree', 'chat', 'pdfUpload'].includes(jobType)) {
@@ -61,17 +78,50 @@ export async function POST(request) {
     const cleanTitle = title.trim();
     const cleanPaperId = paperId ? paperId.trim() : null;
 
+    /** DB title for citation_tree + library upload — suffix keeps pdf_upload jobs distinct per saved paper */
+    let jobTitle = cleanTitle;
+    if (jobType === "citation_tree" && savedPaperId) {
+      jobTitle = `${cleanTitle} · ${savedPaperId.slice(0, 8)}`;
+    }
+
+    // Logos library: one active citation job per saved_papers row
+    if (jobType === "citation_tree" && savedPaperId) {
+      const { data: logoDup, error: logoDupErr } = await supabase
+        .from("citation_jobs")
+        .select("id, status")
+        .eq("user_id", user.id)
+        .eq("job_type", "citation_tree")
+        .contains("message_payload", { logosSavedPaperId: savedPaperId })
+        .in("status", ["pending", "processing"])
+        .maybeSingle();
+
+      if (logoDupErr && logoDupErr.code !== "PGRST116") {
+        console.error("Error checking for Logos duplicate job:", logoDupErr);
+        return NextResponse.json({ error: "Database error" }, { status: 500 });
+      }
+
+      if (logoDup?.id) {
+        return NextResponse.json({
+          jobId: logoDup.id,
+          status: logoDup.status,
+          message: `Job already exists with status: ${logoDup.status}`,
+          isExisting: true,
+        });
+      }
+    }
+
     // Check for existing pending/processing job with same parameters
     // For chat jobs, skip duplicate checking since each conversation is unique
     // (checking would require comparing entire messagePayload which is too large)
     let existingJob = null;
     if (jobType !== 'chat') {
+      const duplicateTitle = jobType === 'citation_tree' ? jobTitle : cleanTitle;
       let existingJobQuery = supabase
         .from('citation_jobs')
         .select('id, status, created_at, job_type')
         .eq('user_id', user.id)
         .eq('job_type', jobType)
-        .eq('title', cleanTitle)
+        .eq('title', duplicateTitle)
         .in('status', ['pending', 'processing']);
 
       // For citation_tree jobs, also check paperId
@@ -137,7 +187,7 @@ export async function POST(request) {
     const jobData = {
       user_id: user.id,
       job_type: jobType,
-      title: cleanTitle,
+      title: jobType === 'citation_tree' ? jobTitle : cleanTitle,
       status: 'pending',
       progress: 0,
       progress_message: 'Starting...'
@@ -148,6 +198,16 @@ export async function POST(request) {
       jobData.paper_id = cleanPaperId;
       if (researchJobId) {
         jobData.research_job_id = researchJobId;
+      }
+      const visualizePayload = {
+        visualizeDoi: typeof doiRaw === "string" ? doiRaw.trim() : null,
+        visualizeArxivId: typeof arxivIdRaw === "string" ? arxivIdRaw.trim() : null,
+        visualizeSemanticScholarId: typeof semanticScholarIdRaw === "string" ? semanticScholarIdRaw.trim() : null,
+      };
+      if (savedPaperId) {
+        jobData.message_payload = { logosSavedPaperId: savedPaperId, ...visualizePayload };
+      } else if (visualizePayload.visualizeDoi || visualizePayload.visualizeArxivId || visualizePayload.visualizeSemanticScholarId) {
+        jobData.message_payload = visualizePayload;
       }
       // PDF content is passed in memory, not stored in database
     }
@@ -223,10 +283,10 @@ export async function POST(request) {
       return NextResponse.json({ error: "Failed to create job" }, { status: 500 });
     }
 
-    console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${cleanTitle}"`);
+    console.log(`✅ Created ${jobType} job ${job.id} for user ${user.id}: "${jobData.title}"`);
     console.log(`🔍 Job data:`, jobData);
 
-    // Trigger background processing (fire and forget)
+    // Trigger background processing (fire and forget). Always pass readable title to processors (not suffixed DB title).
     triggerBackgroundProcessing(job.id, jobType, cleanTitle, cleanPaperId, messagePayload, pdfContent, filename).catch(error => {
       console.error(`Failed to trigger background processing for job ${job.id}:`, error);
       // Update job status to error if triggering fails

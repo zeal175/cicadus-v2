@@ -2,6 +2,7 @@
 import { Button } from "@/components/ui/button"
 import { ExternalLink, Download } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { displayAuthors, displayRelationshipLabel, displayText } from "@/lib/utils/displayText"
 
 export default function PaperDetails({ paper }) {
   // Add debugging to help diagnose issues
@@ -22,22 +23,15 @@ export default function PaperDetails({ paper }) {
     console.warn("No relationship data found in paper object")
   }
 
-  const formatAuthors = (authors) => {
-    if (!authors) return "Unknown"
-    if (typeof authors === "string") return authors
-    if (Array.isArray(authors)) {
-      return authors
-        .map((author) => (typeof author === "string" ? author : author.name || author.author || ""))
-        .filter(Boolean)
-        .join(", ")
-    }
-    return "Unknown"
-  }
+  const formatAuthors = (authors) => displayAuthors(authors, "Unknown")
 
-  const displayTitle = (paper.title && paper.title.trim()) || paper.id || "Untitled"
-  const displayAbstract = paper.abstract?.trim() || "No abstract available"
-  const displayAuthors = formatAuthors(paper.authors)
-  const displayYear = paper.year || "Unknown year"
+  const displayTitle = displayText(paper.title, displayText(paper.id, "Untitled"))
+  const displayAbstract = displayText(paper.abstract, "No abstract available")
+  const displayAuthorsLine = formatAuthors(paper.authors)
+  const displayYear = displayText(paper.year, "Unknown year")
+  const relationshipLabel = displayRelationshipLabel(
+    paper.relationship?.type || paper.relationship?.relationshipType
+  )
 
   // FigJam-style color based on relationship type
   let relationshipColor = "#FF7262" // Default red for background
@@ -70,7 +64,7 @@ export default function PaperDetails({ paper }) {
       <h2 className="text-xl font-semibold text-white mb-2">{displayTitle}</h2>
 
       <div className="mb-4">
-        <div className="text-sm text-gray-400 mb-1">{displayAuthors}</div>
+        <div className="text-sm text-gray-400 mb-1">{displayAuthorsLine}</div>
         <div className="flex items-center space-x-2">
           <span className="text-sm text-gray-500">{displayYear}</span>
           {!!paper.citations && (
@@ -120,12 +114,12 @@ export default function PaperDetails({ paper }) {
               }}
             >
               <span className="capitalize font-semibold" style={{ color: relationshipColor }}>
-                {paper.relationship.type || paper.relationship.relationshipType}
+                {relationshipLabel}
               </span>
-              {paper.relationship.reason ? (
-                <span className="text-white/80">{`: ${paper.relationship.reason}`}</span>
-              ) : paper.relationship.explanation ? (
-                <span className="text-white/80">{`: ${paper.relationship.explanation}`}</span>
+              {displayText(paper.relationship.reason) ? (
+                <span className="text-white/80">{`: ${displayText(paper.relationship.reason)}`}</span>
+              ) : displayText(paper.relationship.explanation) ? (
+                <span className="text-white/80">{`: ${displayText(paper.relationship.explanation)}`}</span>
               ) : (
                 ""
               )}
